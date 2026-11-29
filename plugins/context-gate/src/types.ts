@@ -10,7 +10,7 @@
  */
 
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { TurnSubscriptionRecord } from './turn-subscriptions.ts'
+import type { TurnSubscriptionRecord, TurnWatcherView } from './turn-subscriptions.ts'
 
 /** Map key of the session scope in the Host's per-session records. */
 export type ScopeKey = string
@@ -68,6 +68,13 @@ export interface EventLogEntry {
   readonly at: number
   /** Host explanation: a failure reason, a dedupe or TTL drop, or the target count. */
   readonly detail?: string
+}
+
+/** Turn-subscription panel data for one session and its group. */
+export interface TurnListSnapshot {
+  readonly subscriptions: readonly TurnSubscriptionRecord[]
+  readonly watchers: readonly TurnWatcherView[]
+  readonly members: readonly SessionInfo[]
 }
 
 /** What `contextGate/list` answers for one session. */

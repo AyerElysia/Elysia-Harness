@@ -20,6 +20,7 @@ import type {
   EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
   GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
+  TurnListSnapshot,
 } from './types.ts'
 import { ContextBus, type ContextDefaults } from './context-bus.ts'
 import { ContextGateStore } from './state.ts'
@@ -30,7 +31,7 @@ import { GroupService, normalizeGroupName } from './groups.ts'
 import { SessionTools, type SessionDeliveryRequest } from './session-tools.ts'
 import { TurnSubscriptions, TurnSubscriptionError, extractCompletedTurn } from './turn-subscriptions.ts'
 import type {
-  TurnCursor, TurnDelivery, TurnEndReason, TurnLogEvent, TurnSubscriptionRecord, TurnUnsubscribeResult, TurnWatcherView,
+  TurnCursor, TurnDelivery, TurnEndReason, TurnLogEvent, TurnSubscriptionRecord, TurnUnsubscribeResult,
 } from './turn-subscriptions.ts'
 import {
   ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, SESSION_MESSAGE_KIND, SESSION_MESSAGE_SOURCE, TIMER_EVENT_KIND,
@@ -160,8 +161,11 @@ export class ContextGate extends TypertRemoteService {
   async list(sessionId: string): Promise<ContextSnapshot> {
     try {
       await this.ready
-      const agent = this.requireAgent(sessionId)
-      return this.buildSnapshot(agent.session.id)
+      // A cold known Session still has a queue, subscription state, and log;
+      // reading them must not require a live Agent (the Conversation may be
+      // reopened before its first turn).
+      await this.requireKnownSession(sessionId)
+      return this.buildSnapshot(sessionId)
     } catch (error: unknown) {
       fail(error)
     }
@@ -816,21 +820,26 @@ export class ContextGate extends TypertRemoteService {
   }
 
   /** Turn subscriptions owned by one session plus watchers of its turns. */
-  async turnList(sessionId: string): Promise<{
-    readonly subscriptions: readonly TurnSubscriptionRecord[]
-    readonly watchers: readonly TurnWatcherView[]
-  }> {
+  @Remote('turnList')
+  async turnList(sessionId: string): Promise<TurnListSnapshot> {
     await this.ready
     await this.requireKnownSession(sessionId)
     try {
       const turns = this.requireTurns()
-      return { subscriptions: turns.list(sessionId), watchers: turns.watchers(sessionId) }
+      let members: readonly SessionInfo[] = []
+      try {
+        members = await this.requireSessionTools().list(sessionId, new AbortController().signal)
+      } catch {
+        // A cold/reduced composition still shows the subscription list.
+      }
+      return { subscriptions: turns.list(sessionId), watchers: turns.watchers(sessionId), members }
     } catch (error: unknown) {
       this.failTurn(error)
     }
   }
 
   /** Add one or more same-group source sessions to the caller's turn subscription. */
+  @Remote('turnSubscribe')
   async turnSubscribe(
     sessionId: string,
     sources: readonly string[],
@@ -846,6 +855,7 @@ export class ContextGate extends TypertRemoteService {
   }
 
   /** Remove a turn subscription, selected sources, or every subscription of the caller. */
+  @Remote('turnUnsubscribe')
   async turnUnsubscribe(
     sessionId: string,
     selector: { readonly subscriptionId?: string; readonly sources?: readonly string[] },
@@ -860,6 +870,7 @@ export class ContextGate extends TypertRemoteService {
   }
 
   /** Pause or resume one owned turn subscription. */
+  @Remote('turnPause')
   async turnSetEnabled(sessionId: string, subscriptionId: string, enabled: boolean): Promise<TurnSubscriptionRecord> {
     await this.ready
     await this.requireKnownSession(sessionId)

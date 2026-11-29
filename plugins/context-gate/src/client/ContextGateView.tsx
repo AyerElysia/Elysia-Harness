@@ -11,7 +11,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, EventLogEntry, EventOutcome, EventParameterSchema,
   EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleTrigger, TimerDraft, TimerInstance,
-  TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind,
+  TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind, TurnListSnapshot,
 } from '../types.ts'
 import { OUTCOME_LABEL_KEYS, type ContextGateLocaleKey } from './locales.ts'
 import css from './ContextGatePage.module.css'
@@ -109,6 +109,10 @@ export interface EventsViewProps extends ViewShellProps {
   readonly onRuleCancel: (id: string) => void
   readonly onRuleSubscribed: (id: string, subscribed: boolean) => void
   readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
+  readonly turnList?: TurnListSnapshot | undefined
+  readonly onTurnSubscribe?: ((sources: readonly string[], wake: boolean) => void) | undefined
+  readonly onTurnUnsubscribe?: ((subscriptionId: string, sources?: readonly string[]) => void) | undefined
+  readonly onTurnPause?: ((subscriptionId: string, enabled: boolean) => void) | undefined
 }
 
 /** One log row: when the event ended up this way, its kind, and the detail. */
@@ -914,14 +918,91 @@ function normalizeRuleSchedule(
 export function EventsView({
   t, pending, failure, snapshot, sessionId, draft, pendingKind,
   onToggle, onParams, onSubscribeFuture, onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
-  onRuleSubscribed, ruleResult,
+  onRuleSubscribed, ruleResult, turnList, onTurnSubscribe, onTurnUnsubscribe, onTurnPause,
 }: EventsViewProps): ReactNode {
   const [creating, setCreating] = useState(false)
   const [editingRule, setEditingRule] = useState<EventRule | undefined>(undefined)
+  const [turnSources, setTurnSources] = useState<readonly string[]>([])
+  const [turnWake, setTurnWake] = useState(true)
   const rules = snapshot.rules ?? []
+  const members = (turnList?.members ?? []).filter(member => member.sessionId !== sessionId)
+  const subscriptions = turnList?.subscriptions ?? []
   return (
     <ViewShell t={t} pending={pending || pendingKind !== undefined} failure={failure}>
       <div className={css.page} data-context-gate-panel>
+        <section className={css.section} data-context-gate-turn-subscriptions>
+          <h2 className={css.sectionTitle}>{t('turnSubscriptionsTitle')}</h2>
+          <p className={css.hint}>{t('turnSubscriptionsHint')}</p>
+          {turnList === undefined ? (
+            <p className={css.hint}>{t('loading')}</p>
+          ) : (
+            <>
+              {members.length === 0 ? <p className={css.hint}>{t('turnNoSources')}</p> : (
+                <div className={css.field}>
+                  <label className={css.fieldLabel} htmlFor="turn-sources">{t('turnSources')}</label>
+                  <select
+                    id="turn-sources"
+                    className={css.select}
+                    multiple
+                    value={[...turnSources]}
+                    onChange={(event) => {
+                      setTurnSources([...event.currentTarget.selectedOptions].map(option => option.value))
+                    }}
+                  >
+                    {members.map(member => (
+                      <option key={member.sessionId} value={member.sessionId}>
+                        {member.title ?? member.sessionId}{member.running ? ' · running' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <label className={css.inlineLabel}>
+                <input type="checkbox" checked={turnWake} onChange={(event) => { setTurnWake(event.currentTarget.checked) }} />
+                {t('turnWake')}
+              </label>
+              <span className={css.formActions}>
+                <button
+                  type="button"
+                  className={css.secondary}
+                  disabled={pending || turnSources.length === 0 || onTurnSubscribe === undefined}
+                  onClick={() => {
+                    onTurnSubscribe?.(turnSources, turnWake)
+                    setTurnSources([])
+                  }}
+                >{t('turnSubscribe')}</button>
+              </span>
+              {subscriptions.length === 0 ? <p className={css.hint}>{t('turnEmpty')}</p> : null}
+              <ul className={css.contextList}>
+                {subscriptions.map(subscription => (
+                  <li key={subscription.id} className={css.contextRow} data-turn-subscription={subscription.id}>
+                    <span className={css.badgeRow}>
+                      <span className={css.contextName}>{subscription.id}</span>
+                      <span className={subscription.enabled ? css.badgeOk : css.badgeMuted}>
+                        {subscription.enabled ? t('turnEnabled') : t('turnPaused')}
+                      </span>
+                      <span className={css.badgeMuted}>{t('turnSourceCount', { count: String(subscription.sources.length) })}</span>
+                    </span>
+                    <p className={css.contextDescription}>
+                      {subscription.sources.map(source => `${source.sessionId} @ turn ${String(source.cursor.turn)}`).join(' · ')}
+                    </p>
+                    <span className={css.formActions}>
+                      <button type="button" className={css.secondary} disabled={pending} onClick={() => { onTurnPause?.(subscription.id, !subscription.enabled) }}>
+                        {subscription.enabled ? t('turnPause') : t('turnResume')}
+                      </button>
+                      <button type="button" className={css.secondary} disabled={pending} onClick={() => { onTurnUnsubscribe?.(subscription.id) }}>
+                        {t('turnUnsubscribe')}
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {(turnList?.watchers.length ?? 0) === 0 ? null : (
+                <p className={css.hint}>{t('turnWatchers', { count: String(turnList?.watchers.length ?? 0) })}</p>
+              )}
+            </>
+          )}
+        </section>
         <p className={css.hint}>{t('subscriptionsHint')}</p>
         {snapshot.contexts.length === 0 ? <p className={css.hint}>{t('emptyContexts')}</p> : null}
         <ul className={css.contextList}>

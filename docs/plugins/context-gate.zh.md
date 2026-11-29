@@ -309,7 +309,7 @@ kind: agent.script.<ruleId>
 
 | 视图 | 内容 |
 |---|---|
-| 事件 | 来源 kind、订阅、订阅参数、自定义事件规则、规则生成事件订阅 |
+| 事件 | 来源 kind、订阅、订阅参数、Turn 消息订阅、自定义事件规则、规则生成事件订阅 |
 | 定时 | 当前会话 timer、timer preset、absence、HTTP 轮询允许列表、批量清理 |
 | 日志 | published / queued / delivered / consumed / failed / dropped |
 
@@ -330,6 +330,7 @@ ContextGate 不注册工具页、预设页或健康页。
 - `session_read` 渲染请求范围内全部消息，并区分人类输入、助手回复、上下文注入与跨会话消息，跨会话消息显示 envelope 来源；
 - `session_create` 支持 `initialMessage`（创建后立即入队，使新会话可见）并记录 `createdBySessionId`；`session_list` / 结果都返回创建者；
 - turn 来源只能选择当前群组内的会话；订阅者与来源都必须已入组；
+- `事件` 视图提供 Turn 消息订阅区：选择同群组来源、启停和取消，订阅列表显示来源 cursor；
 - `turn_subscribe` 为一个订阅者维护多个来源；每个来源有独立 `{turn, seq}` cursor；多个订阅者可观察同一来源；
 - turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
 - turn 消息通过 ContextGate 队列投递，带 `TurnEnvelope`（订阅 id、发送者/接收者、messageId、群组 conversationId、turn、结束 seq 与原因）；持久化 cursor 防止重启重复；

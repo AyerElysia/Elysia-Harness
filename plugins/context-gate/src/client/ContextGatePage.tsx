@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, ContextEntry, ContextSnapshot, EventParameterValues, EventRule, EventRuleDraft, TimerDraft,
-  TimerSnapshot,
+  TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
 import type { ContextGateApi } from './api.ts'
 import { notifyContextChanged, subscribeContextChanged } from './context-events.ts'
@@ -47,6 +47,7 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
   const [request, setRequest] = useState(0)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [timers, setTimers] = useState<TimerSnapshot | undefined>(undefined)
+  const [turnList, setTurnList] = useState<TurnListSnapshot | undefined>(undefined)
   const [draft, setDraft] = useState<Readonly<Record<string, boolean>>>({})
   const [pendingKind, setPendingKind] = useState<string | undefined>(undefined)
   const [pending, setPending] = useState(false)
@@ -69,6 +70,12 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     if (tab === 'timers') {
       void api.timers(controller.signal).then(
         (snapshot) => { if (current) setTimers(snapshot) },
+        (error: unknown) => { if (current) setFailure(describeFailure(error, t)) },
+      )
+    }
+    if (tab === 'events') {
+      void api.turnList(controller.signal).then(
+        (snapshot) => { if (current) setTurnList(snapshot) },
         (error: unknown) => { if (current) setFailure(describeFailure(error, t)) },
       )
     }
@@ -156,6 +163,21 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
 
   const subscribeFuture = (kind: string, params: EventParameterValues): void => {
     void run(() => api.subscribeFuture(kind, params, new AbortController().signal))
+  }
+
+  const subscribeTurns = (sources: readonly string[], wake: boolean): void => {
+    void run(() => api.turnSubscribe(sources, wake, new AbortController().signal))
+  }
+
+  const unsubscribeTurns = (subscriptionId: string, sources?: readonly string[]): void => {
+    void run(() => api.turnUnsubscribe({
+      subscriptionId,
+      ...(sources === undefined ? {} : { sources }),
+    }, new AbortController().signal))
+  }
+
+  const pauseTurns = (subscriptionId: string, enabled: boolean): void => {
+    void run(() => api.turnPause(subscriptionId, enabled, new AbortController().signal))
   }
 
   const createRule = (rule: EventRuleDraft): void => {
@@ -291,6 +313,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onRuleCancel={cancelRule}
           onRuleSubscribed={setRuleSubscribed}
           ruleResult={ruleResult}
+          turnList={turnList}
+          onTurnSubscribe={subscribeTurns}
+          onTurnUnsubscribe={unsubscribeTurns}
+          onTurnPause={pauseTurns}
         />
       ) : null}
       {load.status === 'ready' && tab === 'log' ? (

@@ -15,8 +15,9 @@ import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextOrigin, ContextSnapshot, EventLogEntry,
   EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleTestResult, TimerDraft,
   TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings,
-  GroupPickerSnapshot, GroupSnapshot, SessionGroup,
+  GroupPickerSnapshot, GroupSnapshot, SessionGroup, TurnListSnapshot,
 } from '../types.ts'
+import type { TurnSubscriptionRecord, TurnUnsubscribeResult } from '../turn-subscriptions.ts'
 
 /** One refused Remote call, carrying the Host's stable code. */
 export class ContextGateRemoteError extends Error {
@@ -80,6 +81,17 @@ export interface ContextGateApi {
   updateSettings(hosts: readonly string[], signal: AbortSignal): Promise<GateSettings>
   /** Bulk-remove definitions. */
   cleanup(filter: CleanupFilter, signal: AbortSignal): Promise<CleanupResult>
+  /** Read turn subscriptions and same-group candidate members. */
+  turnList(signal: AbortSignal): Promise<TurnListSnapshot>
+  /** Add same-group sources to the caller's turn subscription. */
+  turnSubscribe(sources: readonly string[], wake: boolean, signal: AbortSignal): Promise<TurnSubscriptionRecord>
+  /** Remove a turn subscription or selected sources. */
+  turnUnsubscribe(selector: {
+    readonly subscriptionId?: string
+    readonly sources?: readonly string[]
+  }, signal: AbortSignal): Promise<TurnUnsubscribeResult>
+  /** Pause or resume one turn subscription. */
+  turnPause(subscriptionId: string, enabled: boolean, signal: AbortSignal): Promise<TurnSubscriptionRecord>
 }
 
 /** Group-management operations; the page and hero picker use these without a conversation view. */
@@ -129,6 +141,10 @@ const ENDPOINTS = {
   settings: 'contextGate/settings',
   updateSettings: 'contextGate/updateSettings',
   cleanup: 'contextGate/cleanup',
+  turnList: 'contextGate/turnList',
+  turnSubscribe: 'contextGate/turnSubscribe',
+  turnUnsubscribe: 'contextGate/turnUnsubscribe',
+  turnPause: 'contextGate/turnPause',
   groups: 'contextGate/groups',
   groupPicker: 'contextGate/groupPicker',
   createGroup: 'contextGate/createGroup',
@@ -298,6 +314,13 @@ function isGroupPickerSnapshot(value: unknown): value is GroupPickerSnapshot {
     && isOptionalString(value['ownedGroupId'])
 }
 
+function isTurnListSnapshot(value: unknown): value is TurnListSnapshot {
+  return isRecord(value)
+    && Array.isArray(value['subscriptions'])
+    && Array.isArray(value['watchers'])
+    && Array.isArray(value['members'])
+}
+
 function isCleanupResult(value: unknown): value is CleanupResult {
   if (!isRecord(value) || !isRecord(value['removed'])) return false
   return ['timer', 'preset', 'absence', 'rule'].every(kind => {
@@ -441,6 +464,28 @@ export function createContextGateApi(
       const value = await invoke(ENDPOINTS.cleanup, { sessionId, filter }, signal)
       if (!isCleanupResult(value)) throw new Error('context-gate/invalid-cleanup-response')
       return value
+    },
+    async turnList(signal) {
+      const value = await invoke(ENDPOINTS.turnList, { sessionId }, signal)
+      if (!isTurnListSnapshot(value)) throw new Error('context-gate/invalid-turn-list-response')
+      return value
+    },
+    async turnSubscribe(sources, wake, signal) {
+      const value = await invoke(ENDPOINTS.turnSubscribe, { sessionId, sources, wake }, signal)
+      if (!isRecord(value) || typeof value['id'] !== 'string') throw new Error('context-gate/invalid-turn-response')
+      return value as unknown as TurnSubscriptionRecord
+    },
+    async turnUnsubscribe(selector, signal) {
+      const value = await invoke(ENDPOINTS.turnUnsubscribe, { sessionId, selector }, signal)
+      if (!isRecord(value) || !Array.isArray(value['removedSubscriptionIds']) || !Array.isArray(value['removedSources'])) {
+        throw new Error('context-gate/invalid-turn-unsubscribe-response')
+      }
+      return value as unknown as TurnUnsubscribeResult
+    },
+    async turnPause(subscriptionId, enabled, signal) {
+      const value = await invoke(ENDPOINTS.turnPause, { sessionId, subscriptionId, enabled }, signal)
+      if (!isRecord(value) || typeof value['id'] !== 'string') throw new Error('context-gate/invalid-turn-response')
+      return value as unknown as TurnSubscriptionRecord
     },
   }
   let target = apiCache.get(rpc as object)

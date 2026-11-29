@@ -159,6 +159,25 @@ describe('context gate views', () => {
     expect(markup).toContain('保存参数')
   })
 
+  it('renders the turn subscription section even when no context kind is registered', () => {
+    const markup = renderEvents({
+      snapshot: { contexts: [], events: [], rules: [] },
+      turnList: {
+        subscriptions: [{
+          id: 'turn-1', subscriberSessionId: 's1', groupId: 'g1',
+          sources: [{ sessionId: 's2', cursor: { turn: 2, seq: 9 } }],
+          enabled: true, wake: true, createdAt: 1, updatedAt: 1,
+        }],
+        watchers: [],
+        members: [{ sessionId: 's2', title: '目标会话', running: false, blank: false, updatedAt: 1 }],
+      },
+    })
+    expect(markup).toContain('data-context-gate-turn-subscriptions')
+    expect(markup).toContain('Turn 消息订阅')
+    expect(markup).toContain('turn-1')
+    expect(markup).toContain('目标会话')
+  })
+
   it('renders custom-event rules with their actions and generated kind', () => {
     const markup = renderEvents()
     expect(markup).toContain('自定义事件规则')
@@ -208,7 +227,7 @@ describe('context gate views', () => {
   })
 
   it('explains empty event, timer, and log surfaces', () => {
-    expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('没有可订阅的上下文事件。')
+    expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('没有可订阅的其他上下文事件。')
     expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [], settings: { httpPollAllowedHosts: [], updatedAt: 0 } } })).toContain('当前会话还没有定时器。')
     expect(renderLog({ snapshot: { contexts: [], events: [] } })).toContain('还没有事件记录。')
   })

@@ -128,7 +128,9 @@ ContextGate. A live target receives it at its next pre-step; a known but
 offline group member keeps it in the durable queue until it next runs. Sending
 never renames a target, so a blank title stays blank.
 
-`turn_subscribe` watches same-group source sessions. A subscription has one
+The Events view exposes a Turn subscription panel for selecting same-group
+sources, pausing, resuming, and removing subscriptions. `turn_subscribe` watches
+same-group source sessions. A subscription has one
 durable `{turn, seq}` cursor per source; on `turn/end` the engine extracts only
 assistant text inside that turn and queues it for the subscriber with a
 `TurnEnvelope` and ContextGate `delivered`/`consumed` logging. A restart resumes

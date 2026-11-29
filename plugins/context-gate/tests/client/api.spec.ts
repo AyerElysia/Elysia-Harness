@@ -59,6 +59,7 @@ describe('context gate Remote adapter', () => {
       'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'cleanup', 'createAbsence', 'createRule',
       'createTimer', 'createTimerPreset', 'deleteTimerPreset', 'list', 'pauseRule', 'pauseTimer',
       'setContext', 'setRuleSubscribed', 'setSubscriptionParams', 'subscribeFuture', 'testRule', 'timers',
+      'turnList', 'turnPause', 'turnSubscribe', 'turnUnsubscribe',
       'updateAbsence', 'updateRule', 'updateSettings', 'updateTimer', 'updateTimerPreset',
     ])
   })
