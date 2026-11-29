@@ -730,6 +730,12 @@ export interface GroupOption {
 export interface GroupPickerSnapshot {
   readonly options: readonly GroupOption[]
   readonly selectedGroupId?: string
+  /**
+   * The caller's current group when the caller owns it. Leaving then transfers
+   * ownership to the earliest-joined remaining member instead of creating an
+   * ownerless group.
+   */
+  readonly ownedGroupId?: string
 }
 
 /** One member shown by the session tools. */

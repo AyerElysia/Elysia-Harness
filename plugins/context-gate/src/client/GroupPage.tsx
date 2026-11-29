@@ -26,9 +26,10 @@ const NO_GROUP = '::no-group'
 const CREATE_GROUP = '::create-group'
 
 /** Renderless tracker that feeds the active Session and its group membership. */
-export function GroupTracker({ api, sessionId, useSessions }: {
+export function GroupTracker({ api, sessionId, t, useSessions }: {
   readonly api: GroupApi
   readonly sessionId: string
+  readonly t: ContextGateTranslate
   readonly useSessions: PropsRuntime<'conversation.session.header.utilities'>['useSessions']
 }): ReactNode {
   // The tracker is mounted by the Conversation, so this read is the selected
@@ -62,14 +63,21 @@ export function GroupTracker({ api, sessionId, useSessions }: {
       // unmounts this tracker, but the panel still manages this session.
     }
   }, [api, sessionId, activeMain])
-  return null
+  return (
+    <span className={css.headerGroupSlot} data-context-gate-header-group>
+      <GroupPicker api={api} sessionId={sessionId} t={t} />
+    </span>
+  )
 }
 
-/** New-conversation group picker: one compact chip, menu, and one-line creation. */
-export function GroupPicker({ api, sessionId, t }: {
+/** New-conversation and management-page group picker: one compact chip, menu,
+ * and one-line creation. */
+export function GroupPicker({ api, sessionId, t, onChange }: {
   readonly api: GroupApi
   readonly sessionId: string
   readonly t: ContextGateTranslate
+  /** Notified after every successful membership or creation change. */
+  readonly onChange?: () => void
 }): ReactNode {
   const [snapshot, setSnapshot] = useState<GroupPickerSnapshot | undefined>(undefined)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -110,6 +118,7 @@ export function GroupPicker({ api, sessionId, t }: {
       await action()
       await load()
       refreshSessionGroup(sessionId)
+      onChange?.()
     } catch (error: unknown) {
       setFailure(describeFailure(error, t))
     } finally {
@@ -126,8 +135,11 @@ export function GroupPicker({ api, sessionId, t }: {
 
   const items: MenuEntry[] = [
     { type: 'label', id: 'context-gate-group-label', text: t('groupPickerLabel') },
-    { id: NO_GROUP, label: t('groupNone') },
   ]
+  if (snapshot?.ownedGroupId !== undefined) {
+    items.push({ type: 'label', id: 'context-gate-group-owner-hint', text: t('groupOwnerLeaveHint') })
+  }
+  items.push({ id: NO_GROUP, label: t('groupNone') })
   if (options.length > 0) {
     items.push({ type: 'separator', id: 'context-gate-group-separator' })
     for (const option of options) {
@@ -268,19 +280,21 @@ export function GroupPage({ api, t, useSessions }: {
     .find(session => (session.retainedBy.mainView ?? 0) > 0)?.id) as string | undefined
   const sessionId = retainedSessionId ?? currentSession.getSnapshot()
   const [snapshot, setSnapshot] = useState<GroupSnapshot | undefined>(undefined)
-  const [name, setName] = useState('')
   const [member, setMember] = useState('')
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
   const [renaming, setRenaming] = useState<{ readonly id: string; readonly value: string } | undefined>(undefined)
 
-  const load = useCallback(async (): Promise<void> => {
+  // `surface` keeps the first read silent: a brand-new Conversation may not be
+  // Catalogue-visible yet, and an empty group list is not a failure. A real
+  // refusal is shown only after a gesture.
+  const load = useCallback(async (surface = false): Promise<void> => {
     if (sessionId === undefined) return
     try {
       setSnapshot(await api.groups(sessionId))
     } catch (error: unknown) {
-      setFailure(describeFailure(error, t))
+      if (surface) setFailure(describeFailure(error, t))
     }
   }, [api, sessionId, t])
   useEffect(() => {
@@ -294,7 +308,7 @@ export function GroupPage({ api, t, useSessions }: {
     setFailure(undefined)
     try {
       await action()
-      await load()
+      await load(true)
       if (sessionId !== undefined) refreshSessionGroup(sessionId)
     } catch (error: unknown) {
       setFailure(describeFailure(error, t))
@@ -316,18 +330,16 @@ export function GroupPage({ api, t, useSessions }: {
         <h2 className={css.sectionTitle}>{t('groupsTitle')}</h2>
         <p className={css.hint}>{t('groupsHint')}</p>
         {failure === undefined ? null : <p className={css.failure} role="alert">{failure}</p>}
-        <div className={css.groupCreate}>
-          <input className={css.input} value={name} placeholder={t('groupCreatePlaceholder')} onChange={(event) => { setName(event.currentTarget.value) }} />
-          <button
-            type="button"
-            className={css.secondary}
-            disabled={busy || name.trim() === '' || groups.length > 0}
-            onClick={() => {
-              const value = name.trim()
-              void run(async () => { await api.create(sessionId, value); setName('') })
-            }}
-          >{t('groupCreate')}</button>
+        <div className={css.inline} data-context-gate-group-switch>
+          <span className={css.inlineLabel}>{t('groupCurrentLabel')}</span>
+          <GroupPicker
+            api={api}
+            sessionId={sessionId}
+            t={t}
+            onChange={() => { void load(true) }}
+          />
         </div>
+        <p className={css.hint}>{t('groupSwitchHint')}</p>
         {groups.length === 0 ? <p className={css.hint}>{t('groupEmpty')}</p> : null}
         <ul className={css.contextList}>
           {groups.map(group => (

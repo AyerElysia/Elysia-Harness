@@ -68,4 +68,23 @@ describe('session group page', () => {
     expect(markup).not.toContain('请先打开一个会话')
     currentSession.set(undefined)
   })
+
+  it('reuses the compact picker for switching and creating from the management page', () => {
+    currentSession.set('s1')
+    const useSessions = ((selector: (state: { byId: Record<string, never> }) => unknown): unknown =>
+      selector({ byId: {} })) as never
+    const markup = renderToStaticMarkup(createElement(GroupPage, {
+      api: api(),
+      t,
+      useSessions,
+    }))
+    expect(markup).toContain('data-context-gate-group-switch')
+    expect(markup).toContain('data-context-gate-group-picker')
+    expect(markup).toContain('当前群组')
+    expect(markup).toContain('aria-label="会话群组：无群组"')
+    // No duplicate permanent creation form and no initial service failure.
+    expect(markup).not.toContain('placeholder="会话群组名称"')
+    expect(markup).not.toContain('群组服务暂时不可用')
+    currentSession.set(undefined)
+  })
 })

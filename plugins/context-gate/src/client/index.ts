@@ -85,9 +85,10 @@ export function apply(ctx: Context): void {
     id: 'context-gate-session-tracker',
     order: 90,
     locale: NS,
-    inject: (sessionId: SessionId): { readonly api: GroupApi; readonly sessionId: string } => ({
+    inject: (sessionId: SessionId): { readonly api: GroupApi; readonly sessionId: string; readonly t: typeof t } => ({
       api: groupApi,
       sessionId,
+      t,
     }),
   }, GroupTracker))
   ctx.slots.inject('conversation.hero.options', () => ctx.slots.register({

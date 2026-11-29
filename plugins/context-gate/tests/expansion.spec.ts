@@ -103,6 +103,95 @@ describe('session groups and targets', () => {
     const after = await env.ctx.contextGate.groupPicker('cold-session')
     expect(after.options).toEqual([{ id: groupId, name: '冷会话组' }])
     expect(after.selectedGroupId).toBe(groupId)
+    expect(after.ownedGroupId).toBe(groupId)
+  })
+
+  it('switches a member directly between groups without clearing to no group', async () => {
+    const env = await setup()
+    await env.harness.create(SessionId('s3'), { provider: 'mock', model: 'mock' })
+    const first = await env.ctx.contextGate.createGroup('s1', '甲组')
+    const firstId = first.groups[0]?.id as string
+    const second = await env.ctx.contextGate.createGroup('s3', '乙组')
+    const secondId = second.groups[0]?.id as string
+    await env.ctx.contextGate.addGroupMember('s1', firstId, 's2')
+    expect((await env.ctx.contextGate.groupPicker('s2')).selectedGroupId).toBe(firstId)
+
+    // The reported regression: this used to fail with GROUP_FORBIDDEN because
+    // the member is not the owner of the target group.
+    await env.ctx.contextGate.assignSessionGroup('s2', secondId)
+
+    const own = await env.ctx.contextGate.groupSnapshot('s2')
+    expect(own.sessionGroup['s2']).toBe(secondId)
+    expect(own.groups.map(group => group.id)).toEqual([secondId])
+    const firstOwnerView = await env.ctx.contextGate.groupSnapshot('s1')
+    expect(firstOwnerView.groups.find(group => group.id === firstId)?.memberSessionIds).toEqual(['s1'])
+    const picker = await env.ctx.contextGate.groupPicker('s2')
+    expect(picker.options.map(option => option.id)).toEqual([firstId, secondId])
+    expect(picker.selectedGroupId).toBe(secondId)
+    expect(picker.ownedGroupId).toBeUndefined()
+  })
+
+  it('leaves one group and joins another directly from the picker page flow', async () => {
+    const env = await setup()
+    await env.harness.create(SessionId('s3'), { provider: 'mock', model: 'mock' })
+    const first = await env.ctx.contextGate.createGroup('s1', '甲组')
+    const firstId = first.groups[0]?.id as string
+    const second = await env.ctx.contextGate.createGroup('s3', '乙组')
+    const secondId = second.groups[0]?.id as string
+    await env.ctx.contextGate.addGroupMember('s1', firstId, 's2')
+
+    await env.ctx.contextGate.assignSessionGroup('s2', null)
+    expect((await env.ctx.contextGate.groupPicker('s2')).selectedGroupId).toBeUndefined()
+    expect((await env.ctx.contextGate.groupSnapshot('s2')).groups).toHaveLength(0)
+    await env.ctx.contextGate.assignSessionGroup('s2', secondId)
+    expect((await env.ctx.contextGate.groupPicker('s2')).selectedGroupId).toBe(secondId)
+  })
+
+  it('hands a group to the earliest-joined member when its owner switches away', async () => {
+    const env = await setup()
+    await env.harness.create(SessionId('s3'), { provider: 'mock', model: 'mock' })
+    await env.harness.create(SessionId('s4'), { provider: 'mock', model: 'mock' })
+    const first = await env.ctx.contextGate.createGroup('s1', '甲组')
+    const firstId = first.groups[0]?.id as string
+    await env.ctx.contextGate.addGroupMember('s1', firstId, 's2')
+    await env.ctx.contextGate.addGroupMember('s1', firstId, 's3')
+    const second = await env.ctx.contextGate.createGroup('s4', '乙组')
+    const secondId = second.groups[0]?.id as string
+
+    await env.ctx.contextGate.assignSessionGroup('s1', secondId)
+
+    const heirView = await env.ctx.contextGate.groupSnapshot('s2')
+    const handed = heirView.groups.find(group => group.id === firstId)
+    expect(handed?.ownerSessionId).toBe('s2')
+    expect(handed?.memberSessionIds).toEqual(['s2', 's3'])
+    expect((await env.ctx.contextGate.groupSnapshot('s1')).sessionGroup['s1']).toBe(secondId)
+    expect((await env.ctx.contextGate.groupPicker('s2')).ownedGroupId).toBe(firstId)
+    expect((await env.ctx.contextGate.groupPicker('s1')).ownedGroupId).toBeUndefined()
+  })
+
+  it('deletes a group whose only member and owner leaves', async () => {
+    const env = await setup()
+    const first = await env.ctx.contextGate.createGroup('s1', '甲组')
+    const firstId = first.groups[0]?.id as string
+    await env.ctx.contextGate.assignSessionGroup('s1', null)
+    expect((await env.ctx.contextGate.groupPicker('s1')).options).toEqual([])
+    expect((await env.ctx.contextGate.groupPicker('s1')).selectedGroupId).toBeUndefined()
+    expect((await env.ctx.contextGate.groupSnapshot('s1')).groups).toHaveLength(0)
+    expect((await env.ctx.contextGate.groupPicker('s1')).ownedGroupId).toBeUndefined()
+    // The deleted identity is gone, so a stale chip cannot rejoin it.
+    await expect(env.ctx.contextGate.assignSessionGroup('s1', firstId))
+      .rejects.toMatchObject({ code: 'contextGate/GROUP_UNKNOWN' })
+  })
+
+  it('creates a group for an existing session and exposes it as selected in the picker', async () => {
+    const env = await setup()
+    expect((await env.ctx.contextGate.groupPicker('s2')).options).toEqual([])
+    await env.ctx.contextGate.createGroup('s2', '现有会话组')
+    const picker = await env.ctx.contextGate.groupPicker('s2')
+    expect(picker.options.map(option => option.name)).toEqual(['现有会话组'])
+    expect(picker.selectedGroupId).toBeDefined()
+    expect(picker.selectedGroupId).toBe(picker.ownedGroupId)
+    expect((await env.ctx.contextGate.groupSnapshot('s2')).sessionGroup['s2']).toBe(picker.selectedGroupId)
   })
 })
 

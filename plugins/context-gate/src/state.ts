@@ -934,13 +934,51 @@ export class ContextGateStore {
     })
   }
 
-  /** Assign or clear one session's group, keeping the one-group invariant. */
+  /**
+   * Assign one session to a target group, or clear its membership, in one
+   * durable write. A session that leaves a group it owns hands ownership to the
+   * earliest-joined remaining member; a group left with no members is deleted.
+   * This keeps the one-group invariant without ever leaving an ownerless group.
+   * @param sessionId - session changing its own membership.
+   * @param groupId - target group, or null to leave every group.
+   * @param at - mutation time.
+   */
   async assignSessionGroup(sessionId: string, groupId: string | null, at: number): Promise<void> {
-    if (groupId === null) {
-      await this.removeSessionFromAnyGroup(sessionId, at)
-      return
+    if (groupId !== null && this.group(groupId) === undefined) {
+      throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(groupId)} does not exist`, { groupId })
     }
-    await this.addGroupMember(groupId, sessionId, at)
+    await this.change((document) => {
+      const current = document.groups?.groups ?? []
+      const sessionGroup: Record<string, string> = { ...(document.groups?.sessionGroup ?? {}) }
+      delete sessionGroup[sessionId]
+      const groups: SessionGroup[] = []
+      for (const entry of current) {
+        if (groupId !== null && entry.id === groupId) {
+          groups.push({
+            ...entry,
+            memberSessionIds: [...new Set([...entry.memberSessionIds, sessionId])],
+            updatedAt: at,
+          })
+          continue
+        }
+        if (!entry.memberSessionIds.includes(sessionId)) {
+          groups.push(entry)
+          continue
+        }
+        const members = entry.memberSessionIds.filter(member => member !== sessionId)
+        const heir = members[0]
+        if (heir === undefined) continue
+        groups.push(entry.ownerSessionId === sessionId
+          ? { ...entry, ownerSessionId: heir, memberSessionIds: members, updatedAt: at }
+          : { ...entry, memberSessionIds: members, updatedAt: at })
+      }
+      const kept = new Set(groups.map(entry => entry.id))
+      for (const [memberId, memberGroupId] of Object.entries(sessionGroup)) {
+        if (!kept.has(memberGroupId)) delete sessionGroup[memberId]
+      }
+      if (groupId !== null) sessionGroup[sessionId] = groupId
+      return { ...document, groups: { groups, sessionGroup } }
+    })
   }
 
   /** Remove one session from whichever group holds it. */

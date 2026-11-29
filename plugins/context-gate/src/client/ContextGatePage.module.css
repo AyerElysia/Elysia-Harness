@@ -338,6 +338,13 @@
 /* New-conversation group selector: the same row height and quiet target as the
    official workspace chip. The menu carries the list; creation is a transient
    one-line form, never a permanent block. */
+.headerGroupSlot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 220px;
+}
+
 .groupPicker {
   display: flex;
   align-items: center;

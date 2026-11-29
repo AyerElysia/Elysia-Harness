@@ -79,9 +79,12 @@ export class GroupService {
   /** Picker payload for one session: every joinable group plus its current membership. */
   picker(sessionId: string): GroupPickerSnapshot {
     const selectedGroupId = this.store.groupOf(sessionId)
+    const selectedGroup = selectedGroupId === undefined ? undefined : this.store.group(selectedGroupId)
+    const ownedGroupId = selectedGroup?.ownerSessionId === sessionId ? selectedGroupId : undefined
     return {
       options: this.options(),
       ...(selectedGroupId === undefined ? {} : { selectedGroupId }),
+      ...(ownedGroupId === undefined ? {} : { ownedGroupId }),
     }
   }
 
@@ -122,6 +125,16 @@ export class GroupService {
       throw new ContextGateError('GROUP_INVALID', 'a session may belong to at most one session group', {
         sessionId: ownerSessionId,
         groupId: existing,
+      })
+    }
+    // A session that owns a group it no longer belongs to (a document written by
+    // an older build) still counts as associated: it must delete that group
+    // first, otherwise it would own two groups at once.
+    const owned = this.store.groups().find(group => group.ownerSessionId === ownerSessionId)
+    if (owned !== undefined) {
+      throw new ContextGateError('GROUP_INVALID', 'the session still owns a session group; delete it before creating another', {
+        sessionId: ownerSessionId,
+        groupId: owned.id,
       })
     }
     return await this.store.createGroup(ownerSessionId, normalizeGroupName(name), Date.now())
@@ -165,20 +178,33 @@ export class GroupService {
     await this.store.deleteGroup(groupId)
   }
 
-  /** Assign the caller's session to a group it owns or may join, or clear it. */
+  /**
+   * Move the caller's own session directly into a group it may join, or clear
+   * its membership.
+   *
+   * Membership rule: only a session may change its own group, and it may switch
+   * straight from one existing group to another without clearing to 无群组
+   * first. Joining never requires ownership of the target group.
+   *
+   * Group-owner leave rule: when the caller owns its current group, leaving
+   * hands ownership to the earliest-joined remaining member, so the group stays
+   * manageable and is never left ownerless. A group the caller alone belonged to
+   * is deleted, exactly as if its last member had deleted it. Management of
+   * *other* members stays owner-only; this method never moves another session.
+   * @param sessionId - the session changing its own membership.
+   * @param groupId - target group identity, or null to leave every group.
+   * @throws `GROUP_UNKNOWN` when the target group does not exist.
+   */
   async assignSelf(sessionId: string, groupId: string | null): Promise<void> {
+    const current = this.store.groupOf(sessionId)
     if (groupId === null) {
-      await this.store.removeSessionFromAnyGroup(sessionId, Date.now())
+      if (current === undefined) return
+      await this.store.assignSessionGroup(sessionId, null, Date.now())
       return
     }
-    const group = this.requireGroup(groupId)
-    const current = this.store.groupOf(sessionId)
     if (current === groupId) return
-    if (current !== undefined && group.ownerSessionId !== sessionId) {
-      throw new ContextGateError('GROUP_FORBIDDEN', 'only the group owner may move a grouped session into another group', {
-        sessionId, groupId,
-      })
-    }
+    // Validate before writing so an unknown target leaves the current membership intact.
+    this.requireGroup(groupId)
     await this.store.assignSessionGroup(sessionId, groupId, Date.now())
   }
 

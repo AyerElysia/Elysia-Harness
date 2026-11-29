@@ -295,6 +295,7 @@ function isGroupPickerSnapshot(value: unknown): value is GroupPickerSnapshot {
   return isRecord(value)
     && Array.isArray(value['options']) && value['options'].every(isGroupOption)
     && isOptionalString(value['selectedGroupId'])
+    && isOptionalString(value['ownedGroupId'])
 }
 
 function isCleanupResult(value: unknown): value is CleanupResult {
