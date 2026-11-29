@@ -1,5 +1,5 @@
 /**
- * Model tools of the context gate: all 19 ids register with Chinese
+ * Model tools of the context gate: all expanded ids register with Chinese
  * descriptions, stay visible without VillV-Helix, and disappear on unmount.
  */
 import { describe, expect, it } from 'vitest'
@@ -16,10 +16,11 @@ import { sleep } from './helpers.ts'
 
 const TOOL_IDS = [
   'timer_create', 'timer_list', 'timer_update', 'timer_pause', 'timer_cancel',
-  'timer_preset_create', 'timer_preset_list', 'timer_preset_adopt',
+  'timer_preset_create', 'timer_preset_list', 'timer_preset_update', 'timer_preset_delete', 'timer_preset_adopt',
   'absence_create', 'absence_list', 'absence_update', 'absence_cancel',
   'event_rule_create', 'event_rule_list', 'event_rule_update', 'event_rule_test',
-  'event_rule_pause', 'event_rule_resume', 'event_rule_cancel',
+  'event_rule_pause', 'event_rule_resume', 'event_rule_cancel', 'event_rule_subscribe', 'event_rule_unsubscribe',
+  'session_list', 'session_read', 'session_send', 'session_create', 'context_cleanup',
 ]
 
 describe('context gate tools', () => {

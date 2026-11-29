@@ -11,7 +11,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, EventLogEntry, EventOutcome, EventParameterSchema,
   EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleTrigger, TimerDraft, TimerInstance,
-  TimerPreset, TimerSchedule, TimerSnapshot,
+  TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind,
 } from '../types.ts'
 import { OUTCOME_LABEL_KEYS, type ContextGateLocaleKey } from './locales.ts'
 import css from './ContextGatePage.module.css'
@@ -107,6 +107,7 @@ export interface EventsViewProps extends ViewShellProps {
   readonly onRuleTest: (id: string) => void
   readonly onRulePause: (id: string, paused: boolean) => void
   readonly onRuleCancel: (id: string) => void
+  readonly onRuleSubscribed: (id: string, subscribed: boolean) => void
   readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
 }
 
@@ -506,6 +507,10 @@ interface TimerFormInitial {
   readonly content: string
   readonly wake: boolean
   readonly schedule: TimerSchedule
+  readonly tag?: string
+  readonly maxFires?: number
+  readonly autoDelete?: boolean
+  readonly targetSession?: string
 }
 
 function initialTimerForm(initial: TimerFormInitial | undefined): {
@@ -562,13 +567,23 @@ function TimerForm({
   const [wake, setWake] = useState(initial?.wake ?? true)
   const [kind, setKind] = useState<'at' | 'after' | 'every' | 'rrule'>(start.kind)
   const [schedule, setSchedule] = useState(start.fields)
+  const [tag, setTag] = useState(initial?.tag ?? '')
+  const [maxFires, setMaxFires] = useState(initial?.maxFires === undefined ? '' : String(initial.maxFires))
+  const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
+  const [targetSession, setTargetSession] = useState(initial?.targetSession ?? '')
   return (
     <form
       className={css.form}
       onSubmit={(event) => {
         event.preventDefault()
         const base = scheduleFromForm(kind, schedule)
-        onSubmit({ ...base, name, content, wake })
+        onSubmit({
+          ...base, name, content, wake,
+          ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
+          ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
+          autoDelete,
+          ...(targetSession.trim() === '' ? {} : { targetSession: targetSession.trim() }),
+        })
       }}
     >
       {withName ? (
@@ -586,6 +601,22 @@ function TimerForm({
         <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
         {t('wakeLabel')}
       </label>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="timer-tag">{t('tagLabel')}</label>
+        <input id="timer-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+      </div>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="timer-max">{t('maxFires')}</label>
+        <input id="timer-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
+      </div>
+      <label className={css.inlineLabel}>
+        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+        {t('autoDelete')}
+      </label>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="timer-target">{t('targetSession')}</label>
+        <input id="timer-target" className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
+      </div>
       <div className={css.formActions}>
         <button type="submit" className={css.secondary}>{submitLabel}</button>
         <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
@@ -638,6 +669,11 @@ function RuleForm({
   const [where, setWhere] = useState(initial === undefined || initial.where.length === 0 ? '' : JSON.stringify(initial.where))
   const [script, setScript] = useState(initial?.script?.source ?? '')
   const [wake, setWake] = useState(initial?.wake ?? true)
+  const [maxFires, setMaxFires] = useState(initial === undefined ? '' : String(initial.maxFires))
+  const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
+  const [autoSubscribe, setAutoSubscribe] = useState(initial?.autoSubscribe !== false)
+  const [tag, setTag] = useState(initial?.tag ?? '')
+  const [targetSession, setTargetSession] = useState('')
   const [error, setError] = useState<string | undefined>(undefined)
   const submit = (event: { preventDefault(): void }): void => {
     event.preventDefault()
@@ -665,6 +701,11 @@ function RuleForm({
       ...(conditions === undefined ? {} : { where: conditions }),
       ...(script.trim() === '' ? {} : { script: { source: script } }),
       wake,
+      ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
+      autoDelete,
+      autoSubscribe,
+      ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
+      ...(targetSession.trim() === '' ? {} : { targetSession: targetSession.trim() }),
       ...(triggerKind === 'webhook' && secret !== '' ? { webhookSecret: secret } : {}),
     })
   }
@@ -758,6 +799,27 @@ function RuleForm({
         <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
         {t('wakeLabel')}
       </label>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="rule-max">{t('maxFires')}</label>
+        <input id="rule-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
+      </div>
+      <label className={css.inlineLabel}>
+        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+        {t('autoDelete')}
+      </label>
+      <label className={css.inlineLabel}>
+        <input type="checkbox" checked={autoSubscribe} onChange={(event) => { setAutoSubscribe(event.currentTarget.checked) }} />
+        {t('autoSubscribe')}
+      </label>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="rule-tag">{t('tagLabel')}</label>
+        <input id="rule-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+      </div>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor="rule-target">{t('targetSession')}</label>
+        <input id="rule-target" className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
+      </div>
+      <p className={css.hint}>{t('webhookLimited')}</p>
       {error === undefined ? null : <p className={css.failure} role="alert">{error}</p>}
       <div className={css.formActions}>
         <button type="submit" className={css.secondary}>{t('submit')}</button>
@@ -778,6 +840,9 @@ function AbsenceEditForm({
 }): ReactNode {
   const [kinds, setKinds] = useState(absence.kinds.join(', '))
   const [quietSeconds, setQuietSeconds] = useState(String(Math.max(1, Math.round(absence.quietMs / 1000))))
+  const [tag, setTag] = useState(absence.tag ?? '')
+  const [maxFireText, setMaxFireText] = useState(absence.maxFires === undefined ? '' : String(absence.maxFires))
+  const [autoDelete, setAutoDelete] = useState(absence.autoDelete ?? false)
   return (
     <form
       className={css.form}
@@ -787,6 +852,9 @@ function AbsenceEditForm({
           ...(absence.name === undefined ? {} : { name: absence.name }),
           kinds: kinds.split(',').map(part => part.trim()).filter(Boolean),
           quietMs: Number(quietSeconds) * 1000,
+          ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
+          ...(maxFireText.trim() === '' ? {} : { maxFires: Number(maxFireText) }),
+          autoDelete,
         })
       }}
     >
@@ -810,6 +878,18 @@ function AbsenceEditForm({
           onChange={(event) => { setQuietSeconds(event.currentTarget.value) }}
         />
       </div>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor={`absence-edit-tag-${absence.id}`}>{t('tagLabel')}</label>
+        <input id={`absence-edit-tag-${absence.id}`} className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+      </div>
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor={`absence-edit-max-${absence.id}`}>{t('maxFires')}</label>
+        <input id={`absence-edit-max-${absence.id}`} className={css.input} type="number" min={0} value={maxFireText} onChange={(event) => { setMaxFireText(event.currentTarget.value) }} />
+      </div>
+      <label className={css.inlineLabel}>
+        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+        {t('autoDelete')}
+      </label>
       <div className={css.formActions}>
         <button type="submit" className={css.secondary}>{t('save')}</button>
         <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
@@ -833,7 +913,8 @@ function normalizeRuleSchedule(
 /** Render the 事件 view: subscriptions, parameters, and custom rules. */
 export function EventsView({
   t, pending, failure, snapshot, sessionId, draft, pendingKind,
-  onToggle, onParams, onSubscribeFuture, onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel, ruleResult,
+  onToggle, onParams, onSubscribeFuture, onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
+  onRuleSubscribed, ruleResult,
 }: EventsViewProps): ReactNode {
   const [creating, setCreating] = useState(false)
   const [editingRule, setEditingRule] = useState<EventRule | undefined>(undefined)
@@ -878,6 +959,9 @@ export function EventsView({
                     <span className={css.badgeMuted}>{t('ruleNextDue', { time: new Date(rule.nextDueAt).toISOString() })}</span>
                   )}
                   <code className={css.contextId}>{t('ruleGeneratedKind', { kind: `agent.script.${rule.id.replaceAll('-', '').toLowerCase()}` })}</code>
+                  <span className={rule.autoSubscribe === false ? css.badgeMuted : css.badgeOk}>
+                    {rule.autoSubscribe === false ? t('unsubscribe') : t('subscribed')}
+                  </span>
                 </span>
                 {rule.lastError === undefined ? null : <p className={css.failure}>{rule.lastError}</p>}
                 {ruleResult?.id === rule.id ? <p className={css.notice}>{t('ruleTestResult', { detail: ruleResult.detail })}</p> : null}
@@ -888,6 +972,9 @@ export function EventsView({
                   {rule.trigger.kind === 'composite' ? null : (
                     <button type="button" className={css.secondary} disabled={pending} onClick={() => { setEditingRule(rule) }}>{t('edit')}</button>
                   )}
+                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRuleSubscribed(rule.id, rule.autoSubscribe === false) }}>
+                    {rule.autoSubscribe === false ? t('subscribe') : t('unsubscribe')}
+                  </button>
                   <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRuleTest(rule.id) }}>{t('ruleTest')}</button>
                   <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRulePause(rule.id, rule.enabled) }}>
                     {rule.enabled ? t('rulePause') : t('ruleResume')}
@@ -939,6 +1026,8 @@ export interface TimersViewProps extends ViewShellProps {
   readonly onCreateAbsence: (draft: AbsenceDraft) => void
   readonly onUpdateAbsence: (id: string, draft: AbsenceDraft) => void
   readonly onCancelAbsence: (id: string) => void
+  readonly onUpdateSettings: (hosts: readonly string[]) => void
+  readonly onCleanup: (filter: import('../types.ts').CleanupFilter) => void
 }
 
 function timerTitle(t: T, timer: TimerInstance): string {
@@ -949,6 +1038,7 @@ function timerTitle(t: T, timer: TimerInstance): string {
 export function TimersView({
   t, pending, failure, snapshot, onCreateTimer, onUpdateTimer, onPauseTimer, onCancelTimer,
   onCreatePreset, onUpdatePreset, onAdoptPreset, onDeletePreset, onCreateAbsence, onUpdateAbsence, onCancelAbsence,
+  onUpdateSettings, onCleanup,
 }: TimersViewProps): ReactNode {
   const [creatingTimer, setCreatingTimer] = useState(false)
   const [editingTimer, setEditingTimer] = useState<string | undefined>(undefined)
@@ -957,6 +1047,15 @@ export function TimersView({
   const [editingAbsence, setEditingAbsence] = useState<string | undefined>(undefined)
   const [absenceKinds, setAbsenceKinds] = useState('*')
   const [quiet, setQuiet] = useState('300')
+  const [absenceTag, setAbsenceTag] = useState('')
+  const [absenceMax, setAbsenceMax] = useState('')
+  const [absenceAutoDelete, setAbsenceAutoDelete] = useState(false)
+  const [absenceTarget, setAbsenceTarget] = useState('')
+  const [allowlist, setAllowlist] = useState(snapshot.settings.httpPollAllowedHosts.join('\n'))
+  const [cleanupName, setCleanupName] = useState('')
+  const [cleanupTag, setCleanupTag] = useState('')
+  const [cleanupKinds, setCleanupKinds] = useState<readonly CleanupKind[]>(['timer', 'preset', 'absence', 'rule'])
+  const [cleanupConfirm, setCleanupConfirm] = useState(false)
   return (
     <ViewShell t={t} pending={pending} failure={failure}>
       <div className={css.page} data-context-gate-panel>
@@ -975,6 +1074,8 @@ export function TimersView({
                       : t('timerNextDue', { time: new Date(timer.nextDueAt).toISOString() })}
                   </span>
                   <span className={css.badgeMuted}>{scheduleText(t, timer.schedule)}</span>
+                  <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(timer.firedCount) })}</span>
+                  {timer.tag === undefined ? null : <span className={css.badgeMuted}>#{timer.tag}</span>}
                 </span>
                 <p className={css.contextDescription}>{timer.content}</p>
                 <span className={css.formActions}>
@@ -989,7 +1090,7 @@ export function TimersView({
                     t={t}
                     submitLabel={t('save')}
                     withName
-                    initial={{ name: timer.name, content: timer.content, wake: timer.wake, schedule: timer.schedule }}
+                    initial={{ name: timer.name, content: timer.content, wake: timer.wake, schedule: timer.schedule, ...(timer.tag === undefined ? {} : { tag: timer.tag }), ...(timer.maxFires === undefined ? {} : { maxFires: timer.maxFires }), ...(timer.autoDelete === undefined ? {} : { autoDelete: timer.autoDelete }) }}
                     onCancel={() => { setEditingTimer(undefined) }}
                     onSubmit={(draft) => { setEditingTimer(undefined); onUpdateTimer(timer.id, draft) }}
                   />
@@ -1020,6 +1121,7 @@ export function TimersView({
                 <span className={css.badgeRow}>
                   <span className={css.contextName}>{preset.name}</span>
                   <span className={css.badgeMuted}>{scheduleText(t, preset.schedule)}</span>
+                  {preset.tag === undefined ? null : <span className={css.badgeMuted}>#{preset.tag}</span>}
                 </span>
                 <p className={css.contextDescription}>{preset.content}</p>
                 <span className={css.formActions}>
@@ -1032,7 +1134,7 @@ export function TimersView({
                     t={t}
                     submitLabel={t('save')}
                     withName
-                    initial={{ name: preset.name, content: preset.content, wake: preset.wake, schedule: preset.schedule }}
+                    initial={{ name: preset.name, content: preset.content, wake: preset.wake, schedule: preset.schedule, ...(preset.tag === undefined ? {} : { tag: preset.tag }) }}
                     onCancel={() => { setEditingPreset(undefined) }}
                     onSubmit={(draft) => { setEditingPreset(undefined); onUpdatePreset(preset.id, draft) }}
                   />
@@ -1066,6 +1168,7 @@ export function TimersView({
                     {absence.fired ? t('absenceFired') : t('absenceArmed')}
                   </span>
                   <span className={css.badgeMuted}>{t('absenceLastSeen', { time: new Date(absence.lastSeenAt).toISOString() })}</span>
+                  {absence.tag === undefined ? null : <span className={css.badgeMuted}>#{absence.tag}</span>}
                 </span>
                 <p className={css.contextDescription}>{absence.kinds.join(' / ')} · {String(Math.round(absence.quietMs / 1000))}s</p>
                 <span className={css.formActions}>
@@ -1090,6 +1193,10 @@ export function TimersView({
               onCreateAbsence({
                 kinds: absenceKinds.split(',').map(part => part.trim()).filter(Boolean),
                 quietMs: Number(quiet) * 1000,
+                ...(absenceTag.trim() === '' ? {} : { tag: absenceTag.trim() }),
+                ...(absenceMax.trim() === '' ? {} : { maxFires: Number(absenceMax) }),
+                autoDelete: absenceAutoDelete,
+                ...(absenceTarget.trim() === '' ? {} : { targetSession: absenceTarget.trim() }),
               })
             }}
           >
@@ -1101,10 +1208,99 @@ export function TimersView({
               <label className={css.fieldLabel} htmlFor="absence-quiet">{t('quietSeconds')}</label>
               <input id="absence-quiet" className={css.input} type="number" min={1} value={quiet} onChange={(event) => { setQuiet(event.currentTarget.value) }} />
             </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="absence-tag">{t('tagLabel')}</label>
+              <input id="absence-tag" className={css.input} value={absenceTag} onChange={(event) => { setAbsenceTag(event.currentTarget.value) }} />
+            </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="absence-max">{t('maxFires')}</label>
+              <input id="absence-max" className={css.input} type="number" min={0} value={absenceMax} onChange={(event) => { setAbsenceMax(event.currentTarget.value) }} />
+            </div>
+            <label className={css.inlineLabel}>
+              <input type="checkbox" checked={absenceAutoDelete} onChange={(event) => { setAbsenceAutoDelete(event.currentTarget.checked) }} />
+              {t('autoDelete')}
+            </label>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="absence-target">{t('targetSession')}</label>
+              <input id="absence-target" className={css.input} value={absenceTarget} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setAbsenceTarget(event.currentTarget.value) }} />
+            </div>
             <div className={css.formActions}>
               <button type="submit" className={css.secondary}>{t('absenceCreate')}</button>
             </div>
           </form>
+        </section>
+
+        <section className={css.section}>
+          <h2 className={css.sectionTitle}>{t('settingsTitle')}</h2>
+          <p className={css.hint}>{t('allowlistHint')}</p>
+          <p className={css.hint}>{t('webhookLimited')}</p>
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor="http-allowlist">{t('allowlistTitle')}</label>
+            <textarea id="http-allowlist" className={css.textarea} value={allowlist} onChange={(event) => { setAllowlist(event.currentTarget.value) }} />
+          </div>
+          <div className={css.formActions}>
+            <button
+              type="button"
+              className={css.secondary}
+              disabled={pending}
+              onClick={() => { onUpdateSettings(allowlist.split(/\r?\n/).map(host => host.trim()).filter(host => host !== '')) }}
+            >{t('saveSettings')}</button>
+          </div>
+        </section>
+
+        <section className={css.section}>
+          <h2 className={css.sectionTitle}>{t('cleanupTitle')}</h2>
+          <p className={css.hint}>{t('cleanupHint')}</p>
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor="cleanup-name">{t('cleanupName')}</label>
+            <input id="cleanup-name" className={css.input} value={cleanupName} onChange={(event) => { setCleanupName(event.currentTarget.value) }} />
+          </div>
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor="cleanup-tag">{t('cleanupTag')}</label>
+            <input id="cleanup-tag" className={css.input} value={cleanupTag} onChange={(event) => { setCleanupTag(event.currentTarget.value) }} />
+          </div>
+          <div className={css.inline}>
+            {(['timer', 'preset', 'absence', 'rule'] as const).map(kind => (
+              <label key={kind} className={css.inlineLabel}>
+                <input
+                  type="checkbox"
+                  checked={cleanupKinds.includes(kind)}
+                  onChange={(event) => {
+                    setCleanupKinds(current => event.currentTarget.checked
+                      ? [...current, kind]
+                      : current.filter(entry => entry !== kind))
+                  }}
+                />
+                {kind}
+              </label>
+            ))}
+          </div>
+          <div className={css.formActions}>
+            <button
+              type="button"
+              className={css.secondary}
+              disabled={pending || (cleanupName.trim() === '' && cleanupTag.trim() === '')}
+              onClick={() => {
+                if (!cleanupConfirm) { setCleanupConfirm(true); return }
+                setCleanupConfirm(false)
+                onCleanup({
+                  kinds: cleanupKinds,
+                  ...(cleanupName.trim() === '' ? {} : { name: cleanupName.trim() }),
+                  ...(cleanupTag.trim() === '' ? {} : { tag: cleanupTag.trim() }),
+                })
+              }}
+            >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupRun')}</button>
+            <button
+              type="button"
+              className={css.secondary}
+              disabled={pending}
+              onClick={() => {
+                if (!cleanupConfirm) { setCleanupConfirm(true); return }
+                setCleanupConfirm(false)
+                onCleanup({ testData: true, kinds: cleanupKinds })
+              }}
+            >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupTestData')}</button>
+          </div>
         </section>
       </div>
     </ViewShell>

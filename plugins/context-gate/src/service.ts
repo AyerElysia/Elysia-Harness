@@ -15,14 +15,17 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextEventInput, ContextKindRegistration,
-  ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues, EventRule, EventRuleDraft,
-  EventRulePatch, PublishReceipt, RuleTestResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupResult, ContextEntry, ContextEventInput,
+  ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
+  EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot, GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
+  SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
 } from './types.ts'
 import { ContextBus, type ContextDefaults } from './context-bus.ts'
 import { ContextGateStore } from './state.ts'
 import { TimeEngine } from './time-engine.ts'
 import { RuleEngine } from './rules.ts'
+import { GroupService, normalizeGroupName } from './groups.ts'
+import { SessionTools } from './session-tools.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -93,6 +96,8 @@ export class ContextGate extends TypertRemoteService {
   private bus: ContextBus | undefined
   private engine: TimeEngine | undefined
   private rules: RuleEngine | undefined
+  private groups: GroupService | undefined
+  private sessionTools: SessionTools | undefined
   private scheduleTimer: ReturnType<typeof setInterval> | undefined
   private pumpChain: Promise<void> = Promise.resolve()
   private closed = false
@@ -219,7 +224,12 @@ export class ContextGate extends TypertRemoteService {
         })
       }
       await this.requireStore().setContext(sessionId, kind, true)
-      await this.requireStore().addFutureSubscription(kind, validateParameterValues(resolved.parameters, params, sessionId), Date.now())
+      await this.requireStore().addFutureSubscription(
+        kind,
+        validateParameterValues(resolved.parameters, params, sessionId),
+        Date.now(),
+        this.requireGroups().groupIdOf(sessionId) ?? '@ungrouped',
+      )
     } catch (error: unknown) {
       fail(error)
     }
@@ -268,11 +278,12 @@ export class ContextGate extends TypertRemoteService {
    * @returns the stored timer.
    */
   @Remote('createTimer')
-  async createTimer(sessionId: string, draft: TimerDraft): Promise<TimerInstance> {
+  async createTimer(sessionId: string, draft: TimerDraft, targetSession?: string): Promise<TimerInstance> {
     try {
       await this.ready
-      this.requireAgent(sessionId)
-      return await this.requireEngine().createTimer(sessionId, draft)
+      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      this.requireAgent(target)
+      return await this.requireEngine().createTimer(target, draft)
     } catch (error: unknown) {
       fail(error)
     }
@@ -407,11 +418,12 @@ export class ContextGate extends TypertRemoteService {
    * @returns the stored watcher.
    */
   @Remote('createAbsence')
-  async createAbsence(sessionId: string, draft: AbsenceDraft): Promise<AbsenceTimer> {
+  async createAbsence(sessionId: string, draft: AbsenceDraft, targetSession?: string): Promise<AbsenceTimer> {
     try {
       await this.ready
-      this.requireAgent(sessionId)
-      return await this.requireEngine().createAbsence(sessionId, draft)
+      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      this.requireAgent(target)
+      return await this.requireEngine().createAbsence(target, draft)
     } catch (error: unknown) {
       fail(error)
     }
@@ -475,11 +487,12 @@ export class ContextGate extends TypertRemoteService {
    * @returns the stored rule.
    */
   @Remote('createRule')
-  async createRule(sessionId: string, draft: EventRuleDraft): Promise<EventRule> {
+  async createRule(sessionId: string, draft: EventRuleDraft, targetSession?: string): Promise<EventRule> {
     try {
       await this.ready
-      this.requireAgent(sessionId)
-      return await this.requireRules().create(sessionId, draft)
+      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      this.requireAgent(target)
+      return await this.requireRules().create(target, draft)
     } catch (error: unknown) {
       fail(error)
     }
@@ -582,6 +595,188 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
+  /** Explicitly subscribe or unsubscribe the owner to a generated rule kind. */
+  @Remote('setRuleSubscribed')
+  async setRuleSubscribed(sessionId: string, id: string, subscribed: boolean): Promise<EventRule> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      return await this.requireRules().setSubscribed(sessionId, id, subscribed)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** List session groups visible to the caller. */
+  @Remote('groups')
+  async groupSnapshot(sessionId: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      return this.enrichGroups(this.requireGroups().snapshotFor(sessionId))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** New-conversation picker data: joinable group names plus the caller's membership. */
+  @Remote('groupPicker')
+  async groupPicker(sessionId: string): Promise<GroupPickerSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      return this.requireGroups().picker(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Create one session group owned by the caller. */
+  @Remote('createGroup')
+  async createGroup(sessionId: string, name: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireGroups().create(sessionId, name)
+      return this.requireGroups().snapshotFor(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Rename one group owned by the caller. */
+  @Remote('renameGroup')
+  async renameGroup(sessionId: string, groupId: string, name: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireGroups().rename(sessionId, groupId, normalizeGroupName(name))
+      return this.requireGroups().snapshotFor(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Delete one group owned by the caller. */
+  @Remote('deleteGroup')
+  async deleteGroup(sessionId: string, groupId: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireGroups().deleteGroup(sessionId, groupId)
+      return this.requireGroups().snapshotFor(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Add one member to a group owned by the caller. */
+  @Remote('addGroupMember')
+  async addGroupMember(sessionId: string, groupId: string, targetSessionId: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireKnownSession(targetSessionId)
+      await this.requireGroups().addMember(sessionId, groupId, targetSessionId)
+      return this.requireGroups().snapshotFor(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Remove one member from a group owned by the caller. */
+  @Remote('removeGroupMember')
+  async removeGroupMember(sessionId: string, groupId: string, targetSessionId: string): Promise<GroupSnapshot> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireGroups().removeMember(sessionId, groupId, targetSessionId)
+      return this.requireGroups().snapshotFor(sessionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Assign the caller's own session to a group it owns or may join, or clear it. */
+  @Remote('assignSessionGroup')
+  async assignSessionGroup(sessionId: string, groupId: string | null): Promise<void> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      await this.requireGroups().assignSelf(sessionId, groupId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Persistent Host settings. */
+  @Remote('settings')
+  async settings(): Promise<GateSettings> {
+    try {
+      await this.ready
+      return this.requireStore().settings()
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Replace the HTTP-poll allowlist. */
+  @Remote('updateSettings')
+  async updateSettings(sessionId: string, httpPollAllowedHosts: readonly string[]): Promise<GateSettings> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      const hosts = [...new Set(httpPollAllowedHosts.map(host => host.trim().toLowerCase()).filter(host => host !== ''))]
+      return await this.requireStore().setHttpAllowedHosts(hosts, Date.now())
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Bulk-remove timer, preset, absence, and rule definitions matching a selector. */
+  @Remote('cleanup')
+  async cleanup(sessionId: string, filter: CleanupFilter): Promise<CleanupResult> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      return await this.runCleanup(sessionId, filter)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Session tools: group members. */
+  async sessionList(sessionId: string, signal: AbortSignal): Promise<readonly SessionInfo[]> {
+    await this.ready
+    this.requireAgent(sessionId)
+    return await this.requireSessionTools().list(sessionId, signal)
+  }
+
+  /** Session tools: one history page. */
+  async sessionRead(sessionId: string, targetSessionId: string, maxMessages: number, signal: AbortSignal): Promise<{
+    readonly sessionId: string
+    readonly messages: readonly SessionMessage[]
+    readonly hasMore: boolean
+  }> {
+    await this.ready
+    this.requireAgent(sessionId)
+    return await this.requireSessionTools().read(sessionId, targetSessionId, maxMessages, signal)
+  }
+
+  /** Session tools: direct send. */
+  async sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal): Promise<readonly SessionSendResult[]> {
+    await this.ready
+    this.requireAgent(sessionId)
+    return await this.requireSessionTools().send(sessionId, targets, text, signal)
+  }
+
+  /** Session tools: create one new conversation. */
+  async sessionCreate(sessionId: string, spec: Parameters<SessionTools['create']>[1], signal: AbortSignal): Promise<SessionCreateResult> {
+    await this.ready
+    this.requireAgent(sessionId)
+    return await this.requireSessionTools().create(sessionId, spec, signal)
+  }
+
   /** Open the document, compose the bus and engines, and own their teardown. */
   private async start(): Promise<void> {
     const store = await ContextGateStore.open(this.config.stateDir)
@@ -598,6 +793,14 @@ export class ContextGate extends TypertRemoteService {
       // A migrated record predates this build's future-subscription feature.
       store.markSessionSeen(sessionId, 0)
     }
+    if (store.settings().updatedAt === 0 && this.config.ruleHttpAllowedHosts.length > 0) {
+      await store.setHttpAllowedHosts(this.config.ruleHttpAllowedHosts, Date.now())
+    }
+    const groups = new GroupService(store)
+    this.ctx.inject(['sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'llm'], (scoped) => {
+      this.sessionTools = new SessionTools(scoped, store, groups)
+      scoped.effect(() => () => { this.sessionTools = undefined }, 'context-gate.session-tools')
+    })
     const bus = new ContextBus({
       ctx: this.ctx,
       store,
@@ -623,7 +826,7 @@ export class ContextGate extends TypertRemoteService {
       bus,
       onError: (message) => { this.ctx.logger.warn(`context-gate: ${message}`) },
       maxRulesPerSession: this.config.maxRulesPerSession,
-      httpAllowedHosts: this.config.ruleHttpAllowedHosts,
+      httpAllowedHosts: () => store.settings().httpPollAllowedHosts,
       httpTimeoutMs: this.config.ruleHttpTimeoutMs,
       httpMaxBytes: this.config.ruleHttpMaxBytes,
     })
@@ -631,6 +834,7 @@ export class ContextGate extends TypertRemoteService {
     this.bus = bus
     this.engine = engine
     this.rules = rules
+    this.groups = groups
     bus.attach()
     rules.start()
     this.ctx.effect(
@@ -653,6 +857,7 @@ export class ContextGate extends TypertRemoteService {
         bus.dispose()
         this.bus = undefined
         this.store = undefined
+        this.groups = undefined
       }, () => {
         rules.dispose()
         this.rules = undefined
@@ -660,6 +865,7 @@ export class ContextGate extends TypertRemoteService {
         bus.dispose()
         this.bus = undefined
         this.store = undefined
+        this.groups = undefined
       })
     }, 'context-gate.lifecycle')
     await engine.recover()
@@ -715,12 +921,137 @@ export class ContextGate extends TypertRemoteService {
    * @returns the live Agent.
    * @throws ContextGateError `SESSION_NOT_FOUND` when no Agent owns the id.
    */
+  /** Resolve the definition owner for a cross-session create request. */
+  private targetOwner(callerSessionId: string, targetSessionId: string | undefined): string {
+    const target = targetSessionId ?? callerSessionId
+    if (target !== callerSessionId) {
+      this.requireGroups().assertSameGroup(callerSessionId, target)
+      if (this.agentOf(target) === undefined) {
+        throw new ContextGateError('SESSION_OUT_OF_GROUP', `target session ${JSON.stringify(target)} is not live`, {
+          callerSessionId, targetSessionId: target,
+        })
+      }
+    }
+    return target
+  }
+
+  /** Bulk-remove matching definitions and purge rule-generated routing. */
+  private async runCleanup(callerSessionId: string, filter: CleanupFilter): Promise<CleanupResult> {
+    const kinds = new Set<CleanupKind>(filter.kinds ?? ['timer', 'preset', 'absence', 'rule'])
+    for (const kind of kinds) {
+      if (kind !== 'timer' && kind !== 'preset' && kind !== 'absence' && kind !== 'rule') {
+        throw new ContextGateError('CLEANUP_INVALID', `cleanup kind ${JSON.stringify(kind)} is invalid`, { kind })
+      }
+    }
+    const name = filter.name?.trim().toLowerCase()
+    const tag = filter.tag?.trim().toLowerCase()
+    const testData = filter.testData === true
+    if (!testData && (name === undefined || name === '') && (tag === undefined || tag === '')) {
+      throw new ContextGateError('CLEANUP_INVALID', 'cleanup needs name, tag, or testData=true')
+    }
+    const scope = this.cleanupScope(callerSessionId)
+    const inScope = (ownerSessionId: string | undefined): boolean => ownerSessionId !== undefined && scope.has(ownerSessionId)
+    const matches = (item: { readonly name?: string; readonly tag?: string }): boolean => {
+      if (testData) {
+        const itemTag = item.tag?.toLowerCase() ?? ''
+        const itemName = item.name?.toLowerCase() ?? ''
+        return itemTag.startsWith('test') || itemName.startsWith('test') || itemName.startsWith('测试')
+      }
+      if (name !== undefined && name !== '' && !(item.name?.toLowerCase().includes(name) ?? false)) return false
+      if (tag !== undefined && tag !== '' && !(item.tag?.toLowerCase().includes(tag) ?? false)) return false
+      return true
+    }
+    const store = this.requireStore()
+    const rules = this.requireRules()
+    const removed: Record<CleanupKind, string[]> = { timer: [], preset: [], absence: [], rule: [] }
+    if (kinds.has('timer')) {
+      for (const timer of store.timers()) {
+        if (!inScope(timer.ownerSessionId)) continue
+        if (!matches(timer)) continue
+        await store.purgeDirectQueue('agent.timer', 'timerId', timer.id)
+        await store.removeTimer(timer.id)
+        removed.timer.push(timer.id)
+      }
+    }
+    if (kinds.has('preset')) {
+      for (const preset of store.presets()) {
+        if (!inScope(preset.ownerSessionId)) continue
+        if (!matches(preset)) continue
+        await store.removePreset(preset.id)
+        removed.preset.push(preset.id)
+      }
+    }
+    if (kinds.has('absence')) {
+      for (const absence of store.absences()) {
+        if (!inScope(absence.ownerSessionId)) continue
+        if (!matches({ ...absence, name: absence.name ?? '' })) continue
+        await store.purgeDirectQueue('agent.absence', 'absenceId', absence.id)
+        await store.removeAbsence(absence.id)
+        removed.absence.push(absence.id)
+      }
+    }
+    if (kinds.has('rule')) {
+      for (const rule of store.rules()) {
+        if (!inScope(rule.ownerSessionId)) continue
+        if (!matches(rule)) continue
+        await rules.removeRule(rule.id)
+        removed.rule.push(rule.id)
+      }
+    }
+    return { removed }
+  }
+
+  /** Sessions whose definitions a cleanup run may remove: the caller and its one session group. */
+  private cleanupScope(callerSessionId: string): ReadonlySet<string> {
+    const scope = new Set<string>([callerSessionId])
+    const groupId = this.requireGroups().groupIdOf(callerSessionId)
+    if (groupId === undefined) return scope
+    const group = this.requireGroups().requireGroup(groupId)
+    scope.add(group.ownerSessionId)
+    for (const memberId of group.memberSessionIds) scope.add(memberId)
+    return scope
+  }
+
   private requireAgent(sessionId: string): Agent {
     const agent = this.agentOf(sessionId)
     if (agent === undefined) {
       throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} is not live`, { sessionId })
     }
     return agent
+  }
+
+  /**
+   * Validate a Session identity for group management. A blank or cold Session
+   * has no live Agent, so this accepts any Session the Host catalog still
+   * knows; group state is not message history and must work before the first turn.
+   * @param sessionId - Session the caller names.
+   * @throws ContextGateError `SESSION_NOT_FOUND` or `GROUP_INVALID` for an unknown or blank id.
+   */
+  private async requireKnownSession(sessionId: string): Promise<void> {
+    if (typeof sessionId !== 'string' || sessionId.trim() === '') {
+      throw new ContextGateError('GROUP_INVALID', 'session id must be a non-empty string')
+    }
+    if (this.agentOf(sessionId) !== undefined) return
+    try {
+      const sessions = this.ctx.get('sessions') as { get(id: SessionId): unknown } | undefined
+      if (sessions?.get(SessionId(sessionId)) !== undefined) return
+    } catch {
+      // The optional Host Session store is absent in reduced compositions.
+    }
+    try {
+      const controller = this.ctx.get('sessionController') as {
+        list(request: { readonly cursor?: string }, signal: AbortSignal): Promise<{
+          readonly items: readonly { readonly sessionId: string }[]
+        }>
+      } | undefined
+      if (controller !== undefined) {
+        const listed = await controller.list({}, new AbortController().signal)
+        if (listed.items.some(item => item.sessionId === sessionId)) return
+      }
+    } catch {
+      // Catalog failures must not turn an otherwise valid group read into a different failure.
+    }
+    throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} is not known`, { sessionId })
   }
 
   private agentOf(sessionId: string): Agent | undefined {
@@ -753,6 +1084,43 @@ export class ContextGate extends TypertRemoteService {
   private requireRules(): RuleEngine {
     if (this.rules === undefined) throw new Error('context-gate is not ready')
     return this.rules
+  }
+
+  /** Add live titles and running state to group members for the management page. */
+  private enrichGroups(snapshot: GroupSnapshot): GroupSnapshot {
+    let titles: { get(session: unknown): { readonly title: string } | undefined } | undefined
+    try {
+      titles = this.ctx.get('sessionTitle') as typeof titles
+    } catch {
+      titles = undefined
+    }
+    return {
+      ...snapshot,
+      groups: snapshot.groups.map(group => ({
+        ...group,
+        members: group.members.map((member) => {
+          const live = this.ctx.agents.get(SessionId(member.sessionId))
+          const title = live === undefined ? undefined : titles?.get(live.session)?.title
+          return live === undefined
+            ? member
+            : {
+              ...member,
+              running: true,
+              ...(title === undefined ? {} : { title }),
+            }
+        }),
+      })),
+    }
+  }
+
+  private requireGroups(): GroupService {
+    if (this.groups === undefined) throw new Error('context-gate is not ready')
+    return this.groups
+  }
+
+  private requireSessionTools(): SessionTools {
+    if (this.sessionTools === undefined) throw new Error('context-gate is not ready')
+    return this.sessionTools
   }
 }
 

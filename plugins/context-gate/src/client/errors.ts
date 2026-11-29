@@ -26,6 +26,11 @@ export const ERROR_KEYS: Readonly<Record<string, ContextGateLocaleKey>> = {
   'contextGate/WEBHOOK_INVALID': 'errorRule',
   'contextGate/PARAM_INVALID': 'errorParams',
   'contextGate/PARAM_UNKNOWN': 'errorParams',
+  'contextGate/GROUP_INVALID': 'groupInvalid',
+  'contextGate/GROUP_UNKNOWN': 'groupUnknown',
+  'contextGate/GROUP_FORBIDDEN': 'groupForbidden',
+  'contextGate/SESSION_OUT_OF_GROUP': 'groupOutOfScope',
+  'contextGate/TARGET_OUT_OF_GROUP': 'groupOutOfScope',
 }
 
 /**

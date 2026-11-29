@@ -1,6 +1,6 @@
 # ElyH Context Gate
 
-> 状态：2026-11-28。`@elysia/context-gate` 是 ElyH 的上下文事件平台：
+> 状态：2026-11-29。`@elysia/context-gate` 是 ElyH 的上下文事件平台：
 > 事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及
 > 每会话时间事件和自定义事件规则。
 >
@@ -157,14 +157,15 @@ absence    某类事件一段时间未发生
 ```
 
 - RRULE / 时区使用通用库；
-- 支持到秒；
+- RRULE 最小粒度为 1 分钟，秒级间隔使用 `everySeconds`；
 - 每个 timer 有 owner session；
 - 同一会话可有多个 timer；
 - timer 到期只注入 owner；
 - timer 不注册为可订阅 kind；
 - 秒级 timer 有频率、数量、合并和过期保护；
 - 重启后重建 nextDue；
-- 错过多轮只补一次。
+- 错过多轮只补一次；
+- `maxFires` + `autoDelete` 达到上限后删除定义并清理待投递队列，历史日志保留。
 
 ### TimerPreset
 
@@ -221,6 +222,9 @@ EventRule
   visibility
   cooldownMs
   maxFires
+  autoDelete?
+  autoSubscribe?
+  tag?
   expiresAt
 ```
 
@@ -355,22 +359,20 @@ updatedAt
 - 内部/外部触发器、组合触发；
 - `事件 | 定时 | 日志` 三视图；
 - timer/absence/rule 工具和面板编辑；
-- manager 类型、限流和状态 v2 迁移。
-
-待实现：
-
+- manager 类型、限流和状态 v2 迁移；
 - 会话群组数据与群组管理页；
 - `session_list` / `session_read` / `session_send` / `session_create`；
 - 跨会话 `targetSession` 和群组越权校验；
 - turn 来源的群组选择；
-- 无群组会话隐藏 ContextGate 三视图。
+- 无群组会话隐藏 ContextGate 三视图；
+- 新建会话的紧凑群组选择器（默认无群组，选择后归属真实新会话）。
 
 已知边界：
 
 - webhook 入口是 `contextGate/webhook` 这个已认证 Remote 方法，不是公开的 HTTP URL 路由；外部推送应使用 HTTP poll 或后续增加 HTTP route。
 - `not` 组合当前只接受一个内部事件子触发器；组合不能嵌套。
 - 脚本使用 worker thread + `vm` 作为容器，不是正式安全沙箱认证。
-- HTTP poll 的 host allowlist 默认为空，需要显式配置。
+- HTTP poll 的 host allowlist 默认为空，需要显式配置；`定时` 视图提供持久化编辑，动态生效。
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只提供提示。
 - 不读取、不拦截原生 DSH Schedule。
 

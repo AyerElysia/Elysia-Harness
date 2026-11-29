@@ -162,6 +162,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     void run(() => api.createRule(rule, new AbortController().signal))
   }
 
+  const setRuleSubscribed = (id: string, subscribed: boolean): void => {
+    void run(() => api.setRuleSubscribed(id, subscribed, new AbortController().signal))
+  }
+
   const updateRule = (id: string, rule: EventRuleDraft, previous: EventRule): void => {
     void run(() => api.updateRule(id, {
       name: rule.name,
@@ -172,6 +176,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
         ? (previous.script === undefined ? {} : { script: null })
         : { script: rule.script }),
       ...(rule.wake === undefined ? {} : { wake: rule.wake }),
+      ...(rule.maxFires === undefined ? {} : { maxFires: rule.maxFires }),
+      ...(rule.autoDelete === undefined ? {} : { autoDelete: rule.autoDelete }),
+      ...(rule.autoSubscribe === undefined ? {} : { autoSubscribe: rule.autoSubscribe }),
+      ...(rule.tag === undefined ? {} : { tag: rule.tag }),
       ...(rule.webhookSecret === undefined ? {} : { webhookSecret: rule.webhookSecret }),
     }, new AbortController().signal))
   }
@@ -240,11 +248,22 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
       ...(draftAbsence.name === undefined ? {} : { name: draftAbsence.name }),
       kinds: draftAbsence.kinds,
       quietMs: draftAbsence.quietMs,
+      ...(draftAbsence.tag === undefined ? {} : { tag: draftAbsence.tag }),
+      ...(draftAbsence.maxFires === undefined ? {} : { maxFires: draftAbsence.maxFires }),
+      ...(draftAbsence.autoDelete === undefined ? {} : { autoDelete: draftAbsence.autoDelete }),
     }, new AbortController().signal))
   }
 
   const cancelAbsence = (id: string): void => {
     void run(() => api.cancelAbsence(id, new AbortController().signal))
+  }
+
+  const updateSettings = (hosts: readonly string[]): void => {
+    void run(() => api.updateSettings(hosts, new AbortController().signal))
+  }
+
+  const cleanup = (filter: import('../types.ts').CleanupFilter): void => {
+    void run(() => api.cleanup(filter, new AbortController().signal))
   }
 
   return (
@@ -270,6 +289,7 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onRuleTest={testRule}
           onRulePause={pauseRule}
           onRuleCancel={cancelRule}
+          onRuleSubscribed={setRuleSubscribed}
           ruleResult={ruleResult}
         />
       ) : null}
@@ -294,6 +314,8 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onCreateAbsence={createAbsence}
           onUpdateAbsence={updateAbsence}
           onCancelAbsence={cancelAbsence}
+          onUpdateSettings={updateSettings}
+          onCleanup={cleanup}
         />
       ) : null}
     </div>

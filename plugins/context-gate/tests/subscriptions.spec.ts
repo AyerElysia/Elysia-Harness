@@ -105,8 +105,11 @@ describe('future-session subscriptions', () => {
       kind: 'demo.future', nameZh: '未来事件', description: 'future subscription source',
     })
     onTestFinished(() => { dispose() })
+    const group = await env.ctx.contextGate.createGroup('s1', '未来订阅组')
+    const groupId = group.groups[0]?.id as string
     await env.ctx.contextGate.subscribeFuture('s1', 'demo.future', {})
     const second = await env.harness.create(SessionId('s2'), { provider: 'mock', model: 'mock' })
+    await env.ctx.contextGate.addGroupMember('s1', groupId, 's2')
     const receipt = await env.ctx.contextGate.publish({
       kind: 'demo.future', source: 'test', summary: 'for future sessions', params: {},
     })
@@ -123,8 +126,11 @@ describe('future-session subscriptions', () => {
       kind: 'demo.override', nameZh: '未来覆盖事件', description: 'future subscription source',
     })
     onTestFinished(() => { dispose() })
+    const group = await env.ctx.contextGate.createGroup('s1', '未来覆盖组')
+    const groupId = group.groups[0]?.id as string
     await env.ctx.contextGate.subscribeFuture('s1', 'demo.override', {})
     const second = await env.harness.create(SessionId('s2'), { provider: 'mock', model: 'mock' })
+    await env.ctx.contextGate.addGroupMember('s1', groupId, 's2')
     await env.ctx.contextGate.setContext(second.session.id, 'demo.override', false)
     const receipt = await env.ctx.contextGate.publish({
       kind: 'demo.override', source: 'test', summary: 'only s1', params: {},

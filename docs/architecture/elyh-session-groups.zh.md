@@ -1,6 +1,6 @@
 # ElyH 会话群组
 
-> 状态：2026-11-29 决策固化；尚未实现。
+> 状态：2026-11-29 决策固化并已实现；Host 群组状态、群组管理 API/页面、Session 工具、新建会话选择器和 ContextGate 标签门槛均已落地。
 >
 > 本文定义 ElyH 的「会话群组」，不是 DSH 官方的 Agent 群组。UI 文案统一使用
 > **会话群组**，不简写为“群组”，避免和官方概念混淆。
@@ -236,7 +236,7 @@ Channel-IM / Ayla-Channel:
 
 Session-Communication 不再是独立包，不再有独立 standalone/manage 开关。
 
-## 10. 待实现顺序
+## 10. 实现顺序
 
 1. 群组数据模型与 Host API；
 2. 新建会话的群组下拉框和群组管理页；

@@ -12,7 +12,7 @@ Per-plugin contract: [`docs/plugins/context-gate.zh.md`](../../docs/plugins/cont
 ## Event layers
 
 ```text
-Layer 1  source plugins (Channel-IM / Ayla-Channel / Session-Communication)
+Layer 1  source plugins (Channel-IM / Ayla-Channel)
          register kinds and publish trigger events; multi-session subscriptions
 Layer 2  ContextGate custom rules/scripts; generated agent.script.* events; multi-session subscriptions
 Layer 3  ContextGate per-session time events; timer / timer preset / absence; no subscriptions
@@ -32,8 +32,9 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 | Time engine | once / after / RRULE / seconds / timezone / absence; own scheduler, no native DSH Schedule |
 | Timer presets | templates; adoption creates independent per-session instances, never fan-out |
 | Custom events | declarative conditions over internal DSH events, time, absence, HTTP poll, webhook; isolated scripts |
-| Manager | Channel-IM / Ayla-Channel / Session-Communication; manage switch only while mounted |
-| UI | `事件 | 定时 | 日志` views; independent of the tool editing mode |
+| Manager | Channel-IM / Ayla-Channel; manage switch only while mounted |
+| Session groups | one group per session, owner-managed members, group-scoped session tools and targets |
+| UI | `事件 | 定时 | 日志` views, group management page, new-conversation group picker; independent of the tool editing mode |
 | Error log | published / queued / delivered / consumed / failed / dropped |
 
 ## Time events
@@ -52,6 +53,9 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 - Each timer persists its own schedule `anchorAt`; firing never changes it, so
   a bare RRULE without DTSTART cannot drift. Replacing the schedule or resuming
   a paused timer moves the anchor.
+- RRULE has a one-minute minimum; use `everySeconds` for second intervals.
+- `maxFires` plus `autoDelete` remove a timer/absence after the limit and purge
+  its pending direct queue; the event log stays.
 
 ## Custom event rules
 
@@ -70,19 +74,36 @@ the security boundary. A failing script is recorded on the rule and does not
 fail ContextGate or other rules. Rule updates are hot-reloaded by re-registering
 the generated kind and trigger schedule.
 
-HTTP poll rules are denied unless the hostname is in
-`ruleHttpAllowedHosts`; the default is empty. Redirects are refused, responses
-are size-bounded, and webhook secrets are stored only as SHA-256 hashes.
+HTTP poll rules are denied unless the hostname is in the persistent
+`httpPollAllowedHosts` setting; the default is empty and the `定时` view owns
+the editor. Redirects are refused, responses are size-bounded, and webhook
+secrets are stored only as SHA-256 hashes. Webhook is an authenticated
+`contextGate/webhook` Remote method, not a public HTTP route; external push
+uses HTTP poll unless a public route is added later.
+
+Rules default to `autoSubscribe: true` for their generated kind. Explicit
+subscribe/unsubscribe tools and a view checkbox override that. `autoDelete`
+with `maxFires` removes the rule, unregisters the generated kind, and purges
+subscriptions/queues, leaving history.
 
 ## Model tools
 
 ```text
 timer_create  timer_list  timer_update  timer_pause  timer_cancel
-timer_preset_create  timer_preset_list  timer_preset_adopt
+timer_preset_create  timer_preset_list  timer_preset_update  timer_preset_delete  timer_preset_adopt
 absence_create  absence_list  absence_update  absence_cancel
 event_rule_create  event_rule_list  event_rule_update  event_rule_test
 event_rule_pause  event_rule_resume  event_rule_cancel
+event_rule_subscribe  event_rule_unsubscribe
+session_list  session_read  session_send  session_create
+context_cleanup
 ```
+
+List tools return operation fields (`type`, `enabled`, `nextDue`, `firedCount`,
+`remainingFires`, `tag`, `autoDelete`). `session_*` is limited to the caller's
+session group; `session_create` selects the group, preset, workspace/cwd,
+title, and host-supported model settings. `context_cleanup` removes definitions
+by kinds/name/tag or `testData`, keeping history.
 
 Every description states the semantic split: a pure time event uses `timer_*`;
 a condition or script over events uses `event_rule_*`. Chinese display names are
@@ -91,9 +112,10 @@ supplied as tool metadata and registered with VillV-Helix when it is mounted.
 ## Modes
 
 Context Gate is a manager, not a standalone source. It has no manage switch.
-Channel-IM, Ayla-Channel, and Session-Communication may run standalone when this
-manager is absent; the manage switch only appears while the manager service is
-available. Modes are explicit and mutually exclusive.
+Channel-IM and Ayla-Channel may run standalone when this manager is absent; the
+manage switch only appears while the manager service is available. Modes are
+explicit and mutually exclusive. Session-Communication is merged here and has
+no package or standalone mode.
 
 ## Views
 
@@ -107,11 +129,16 @@ With the tool editing mode off:
 事件 | 定时 | 日志
 ```
 
-The three views register unconditionally at orders 22 / 23 / 24. `定时` is a
-separate view, not a section of `事件`. No view renders an in-page tab strip;
-the native Conversation tab strip owns navigation. Timers, timer presets,
-absence reminders, and non-composite rules can be edited inline; editing a
-preset leaves adopted timers unchanged.
+The three views exist for grouped sessions at orders 22 / 23 / 24 and are
+absent for ungrouped sessions. `定时` is a separate view, not a section of
+`事件`; it also hosts the persistent HTTP-poll allowlist and bulk cleanup.
+No view renders an in-page tab strip; the native Conversation tab strip owns
+navigation. Timers, timer presets, absence reminders, and non-composite rules
+can be edited inline; editing a preset leaves adopted timers unchanged. The
+ElyH sidebar owns the session-group management page. The new-conversation hero
+offers one compact group chip (default `无群组`) that opens a menu; creation is a
+transient one-line form after choosing `新建会话群组`, not a permanent input or
+hint block.
 
 ## State
 
@@ -121,9 +148,11 @@ file     = context-gate-state.json
 ```
 
 The document holds subscriptions and parameter values, queues, the bounded
-event log, timer instances/presets/absence watchers and `lastSeenByKind`, and
-rule definitions/runtime. Version 1 documents (subscriptions, queues, log) are
-migrated on read. It is separate from `villv-helix-state.json`.
+event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule
+definitions/runtime, session groups (`groups` + `sessionGroup`), and persistent
+Host settings (`httpPollAllowedHosts`). Version 1 documents (subscriptions,
+queues, log) are migrated on read. It is separate from
+`villv-helix-state.json`.
 
 ## Configuration
 
@@ -136,7 +165,7 @@ migrated on read. It is separate from `villv-helix-state.json`.
 | `maxPresets` | 64 | Shared preset library ceiling |
 | `maxAbsencesPerSession` | 32 | Absence watchers per session |
 | `maxRulesPerSession` | 64 | Rules per session |
-| `ruleHttpAllowedHosts` | `[]` | HTTP-poll hostname allowlist |
+| `ruleHttpAllowedHosts` | `[]` | Initial HTTP-poll hostname allowlist; the persisted setting wins after first save |
 | `ruleHttpTimeoutMs` / `ruleHttpMaxBytes` | 10000 / 65536 | Poll timeout and response ceiling |
 
 ## Development
@@ -151,5 +180,6 @@ pnpm run bundle
 
 Host and client tests cover mount/unmount, envelope compatibility,
 multi-session subscriptions and params, future subscriptions, queues/injection,
-timers/RRULE/restart, presets, absence, custom rules/scripts/webhooks, tab order,
-and tool registration.
+timers/RRULE/restart, presets, absence, custom rules/scripts/webhooks, session
+groups and cross-group refusal, auto-delete, cleanup, settings persistence,
+generated-kind subscriptions, tab order, and tool registration.

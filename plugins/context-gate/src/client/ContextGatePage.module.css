@@ -335,6 +335,131 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* New-conversation group selector: the same row height and quiet target as the
+   official workspace chip. The menu carries the list; creation is a transient
+   one-line form, never a permanent block. */
+.groupPicker {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.groupMenu {
+  min-width: 0;
+}
+
+.groupChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(100%, 220px);
+  min-height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.groupChip[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .groupChip:not(:disabled):hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.groupChip:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.groupChipLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupChevron {
+  flex: none;
+  color: var(--dsw-alias-label-caption);
+}
+
+.groupCreateInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.groupCreateInput {
+  width: 136px;
+  height: 28px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-sm);
+  padding: 0 8px;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+
+.groupCreateInput:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.groupIconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.groupIconButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.groupIconButton:not(:disabled):hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.groupFailure {
+  max-width: 180px;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-state-error-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupCreate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 /* A context view owns the whole content band while it is mounted, exactly like
    the tool panel: hide the conversation composer and its spacer. */
 :global(body:has([data-context-gate-panel])) :global([data-composer-seat]) {

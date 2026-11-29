@@ -22,8 +22,8 @@ import { isAbsolute, join } from 'node:path'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {
   AbsenceTimer, ContextEvent, ContextOrigin, EventLogEntry, EventOutcome, EventRule,
-  EventParameterValues, FutureSubscription, GateDocument, InternalEventName, QueueRecord, RuleCondition,
-  RuleScript, RuleTrigger, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
+  EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName, QueueRecord,
+  RuleCondition, RuleScript, RuleTrigger, SessionGroup, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
 } from './types.ts'
 import { INTERNAL_EVENT_NAMES } from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
@@ -55,6 +55,8 @@ function emptyDocument(): GateDocument {
     futureSubscriptions: [],
     timers: { instances: [], presets: [], absence: [], lastSeenByKind: {} },
     rules: { definitions: [] },
+    groups: { groups: [], sessionGroup: {} },
+    settings: { httpPollAllowedHosts: [], updatedAt: 0 },
     updatedAt: new Date(0).toISOString(),
   }
 }
@@ -306,6 +308,13 @@ function parseTimerInstance(value: unknown, label: string, file: string): TimerI
     createdAt,
     updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
     ...(expiresAt === undefined ? {} : { expiresAt }),
+    ...(optionalString(value['tag'], `${label}.tag`, file) === undefined
+      ? {}
+      : { tag: value['tag'] as string }),
+    ...(optionalNumber(value['maxFires'], `${label}.maxFires`, file) === undefined
+      ? {}
+      : { maxFires: value['maxFires'] as number }),
+    ...(value['autoDelete'] === true ? { autoDelete: true } : {}),
   }
 }
 
@@ -321,6 +330,9 @@ function parseTimerPreset(value: unknown, label: string, file: string): TimerPre
     wake: value['wake'] === true,
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     ...(updatedAt === undefined ? {} : { updatedAt }),
+    ...(optionalString(value['tag'], `${label}.tag`, file) === undefined
+      ? {}
+      : { tag: value['tag'] as string }),
   }
 }
 
@@ -340,6 +352,16 @@ function parseAbsence(value: unknown, label: string, file: string): AbsenceTimer
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
     ...(lastFiredAt === undefined ? {} : { lastFiredAt }),
+    ...(value['firedCount'] === undefined
+      ? {}
+      : { firedCount: requiredNumber(value['firedCount'], `${label}.firedCount`, file) }),
+    ...(optionalString(value['tag'], `${label}.tag`, file) === undefined
+      ? {}
+      : { tag: value['tag'] as string }),
+    ...(optionalNumber(value['maxFires'], `${label}.maxFires`, file) === undefined
+      ? {}
+      : { maxFires: value['maxFires'] as number }),
+    ...(value['autoDelete'] === true ? { autoDelete: true } : {}),
   }
 }
 
@@ -441,6 +463,11 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
       : { sessionIds: stringArray(sessionIds, `${label}.visibility.sessionIds`, file) },
     cooldownMs: value['cooldownMs'] === undefined ? 0 : requiredNumber(value['cooldownMs'], `${label}.cooldownMs`, file),
     maxFires: value['maxFires'] === undefined ? 0 : requiredNumber(value['maxFires'], `${label}.maxFires`, file),
+    ...(value['autoDelete'] === true ? { autoDelete: true } : {}),
+    ...(value['autoSubscribe'] === undefined ? {} : { autoSubscribe: value['autoSubscribe'] !== false }),
+    ...(optionalString(value['tag'], `${label}.tag`, file) === undefined
+      ? {}
+      : { tag: value['tag'] as string }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
     enabled: value['enabled'] !== false,
     ...(optionalString(value['webhookTokenHash'], `${label}.webhookTokenHash`, file) === undefined
@@ -470,11 +497,55 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
 function parseFutureSubscription(value: unknown, label: string, file: string): FutureSubscription {
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const params = parseParameterValues(value['params'], `${label}.params`, file) ?? {}
+  const groupId = optionalString(value['groupId'], `${label}.groupId`, file)
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     kind: requiredString(value['kind'], `${label}.kind`, file),
     params,
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
+    ...(groupId === undefined ? {} : { groupId }),
+  }
+}
+
+function parseGroups(value: unknown, file: string): GroupDocument {
+  if (value === undefined) return { groups: [], sessionGroup: {} }
+  if (!isRecord(value)) throw invalid(file, '"groups" must be an object')
+  const groups: SessionGroup[] = []
+  const rawGroups = value['groups']
+  if (rawGroups !== undefined) {
+    if (!Array.isArray(rawGroups)) throw invalid(file, 'groups.groups must be an array')
+    for (const [index, entry] of rawGroups.entries()) {
+      if (!isRecord(entry)) throw invalid(file, `groups.groups[${String(index)}] is not an object`)
+      groups.push({
+        id: requiredString(entry['id'], `groups.groups[${String(index)}].id`, file),
+        name: requiredString(entry['name'], `groups.groups[${String(index)}].name`, file),
+        ownerSessionId: requiredString(entry['ownerSessionId'], `groups.groups[${String(index)}].ownerSessionId`, file),
+        memberSessionIds: stringArray(entry['memberSessionIds'], `groups.groups[${String(index)}].memberSessionIds`, file),
+        createdAt: requiredNumber(entry['createdAt'], `groups.groups[${String(index)}].createdAt`, file),
+        updatedAt: requiredNumber(entry['updatedAt'], `groups.groups[${String(index)}].updatedAt`, file),
+      })
+    }
+  }
+  const sessionGroup: Record<string, string> = {}
+  const rawMap = value['sessionGroup']
+  if (rawMap !== undefined) {
+    if (!isRecord(rawMap)) throw invalid(file, 'groups.sessionGroup must be an object')
+    for (const [sessionId, groupId] of Object.entries(rawMap)) {
+      if (typeof groupId !== 'string' || groupId === '') throw invalid(file, `groups.sessionGroup.${sessionId} must be a non-empty string`)
+      sessionGroup[sessionId] = groupId
+    }
+  }
+  return { groups, sessionGroup }
+}
+
+function parseSettings(value: unknown, file: string): GateSettings {
+  if (value === undefined) return { httpPollAllowedHosts: [], updatedAt: 0 }
+  if (!isRecord(value)) throw invalid(file, '"settings" must be an object')
+  return {
+    httpPollAllowedHosts: value['httpPollAllowedHosts'] === undefined
+      ? []
+      : stringArray(value['httpPollAllowedHosts'], 'settings.httpPollAllowedHosts', file),
+    updatedAt: value['updatedAt'] === undefined ? 0 : requiredNumber(value['updatedAt'], 'settings.updatedAt', file),
   }
 }
 
@@ -554,6 +625,8 @@ function parseDocument(value: unknown, file: string): GateDocument {
     futureSubscriptions: future,
     timers: { instances, presets, absence, lastSeenByKind },
     rules: { definitions },
+    groups: parseGroups(value['groups'], file),
+    settings: parseSettings(value['settings'], file),
     updatedAt: typeof value['updatedAt'] === 'string' ? value['updatedAt'] : new Date(0).toISOString(),
   }
 }
@@ -652,7 +725,11 @@ export class ContextGateStore {
       return { enabled: explicit, params: session?.params?.[kind] ?? {}, future: false }
     }
     const firstSeenAt = session?.firstSeenAt ?? 0
-    const rule = this.document.futureSubscriptions.find(candidate => candidate.kind === kind && candidate.createdAt < firstSeenAt)
+    const currentGroup = this.groupOf(sessionId)
+    const rule = this.document.futureSubscriptions.find(candidate =>
+      candidate.kind === kind
+      && candidate.createdAt < firstSeenAt
+      && (candidate.groupId === undefined || candidate.groupId === currentGroup))
     if (rule !== undefined) return { enabled: true, params: rule.params, future: true }
     return { enabled: false, params: {}, future: false }
   }
@@ -743,8 +820,8 @@ export class ContextGateStore {
    * @param createdAt - rule creation time.
    * @returns the stored rule.
    */
-  async addFutureSubscription(kind: string, params: EventParameterValues, createdAt: number): Promise<FutureSubscription> {
-    const rule: FutureSubscription = { id: randomUUID(), kind, params, createdAt }
+  async addFutureSubscription(kind: string, params: EventParameterValues, createdAt: number, groupId?: string): Promise<FutureSubscription> {
+    const rule: FutureSubscription = { id: randomUUID(), kind, params, createdAt, ...(groupId === undefined ? {} : { groupId }) }
     await this.change(document => ({ ...document, futureSubscriptions: [...document.futureSubscriptions, rule] }))
     return rule
   }
@@ -759,6 +836,217 @@ export class ContextGateStore {
       ...document,
       futureSubscriptions: document.futureSubscriptions.filter(rule => rule.id !== id),
     }))
+  }
+
+  /** Every session group, in creation order. */
+  groups(): readonly SessionGroup[] {
+    return this.document.groups?.groups ?? []
+  }
+
+  /** One group by identity. */
+  group(id: string): SessionGroup | undefined {
+    return this.groups().find(group => group.id === id)
+  }
+
+  /** Group id a session belongs to, or undefined. */
+  groupOf(sessionId: string): string | undefined {
+    return this.document.groups?.sessionGroup[sessionId]
+  }
+
+  /** Session-id to group-id map. */
+  groupMap(): Readonly<Record<string, string>> {
+    return this.document.groups?.sessionGroup ?? {}
+  }
+
+  /** Groups one session owns or belongs to. */
+  groupsFor(sessionId: string): readonly SessionGroup[] {
+    return this.groups().filter(group => group.ownerSessionId === sessionId || group.memberSessionIds.includes(sessionId))
+  }
+
+  /** Create one group with the caller as owner and member. */
+  async createGroup(ownerSessionId: string, name: string, at: number): Promise<SessionGroup> {
+    const group: SessionGroup = {
+      id: randomUUID(),
+      name,
+      ownerSessionId,
+      memberSessionIds: [ownerSessionId],
+      createdAt: at,
+      updatedAt: at,
+    }
+    await this.change(document => ({
+      ...document,
+      groups: {
+        groups: [...(document.groups?.groups ?? []), group],
+        sessionGroup: { ...(document.groups?.sessionGroup ?? {}), [ownerSessionId]: group.id },
+      },
+    }))
+    return group
+  }
+
+  /** Rename one group. */
+  async renameGroup(id: string, name: string, at: number): Promise<SessionGroup> {
+    const group = this.group(id)
+    if (group === undefined) {
+      throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(id)} does not exist`, { groupId: id })
+    }
+    const next = { ...group, name, updatedAt: at }
+    await this.putGroup(next)
+    return next
+  }
+
+  /** Add one member and move it out of any previous group. */
+  async addGroupMember(groupId: string, sessionId: string, at: number): Promise<SessionGroup> {
+    const group = this.group(groupId)
+    if (group === undefined) {
+      throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(groupId)} does not exist`, { groupId })
+    }
+    await this.change((document) => {
+      const groups = (document.groups?.groups ?? []).map((entry) => {
+        const members = entry.id === groupId
+          ? [...new Set([...entry.memberSessionIds, sessionId])]
+          : entry.memberSessionIds.filter(member => member !== sessionId)
+        return entry.id === groupId || entry.memberSessionIds.includes(sessionId)
+          ? { ...entry, memberSessionIds: members, ...(entry.id === groupId ? { updatedAt: at } : {}) }
+          : entry
+      })
+      const sessionGroup = { ...(document.groups?.sessionGroup ?? {}), [sessionId]: groupId }
+      return {
+        ...document,
+        groups: { groups, sessionGroup },
+      }
+    })
+    return this.group(groupId) as SessionGroup
+  }
+
+  /** Remove one member from a group and leave it ungrouped. */
+  async removeGroupMember(groupId: string, sessionId: string, at: number): Promise<void> {
+    const group = this.group(groupId)
+    if (group === undefined) {
+      throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(groupId)} does not exist`, { groupId })
+    }
+    await this.change((document) => {
+      const groups = (document.groups?.groups ?? []).map(entry => entry.id === groupId
+        ? { ...entry, memberSessionIds: entry.memberSessionIds.filter(member => member !== sessionId), updatedAt: at }
+        : entry)
+      const sessionGroup = { ...(document.groups?.sessionGroup ?? {}) }
+      if (sessionGroup[sessionId] === groupId) delete sessionGroup[sessionId]
+      return { ...document, groups: { groups, sessionGroup } }
+    })
+  }
+
+  /** Assign or clear one session's group, keeping the one-group invariant. */
+  async assignSessionGroup(sessionId: string, groupId: string | null, at: number): Promise<void> {
+    if (groupId === null) {
+      await this.removeSessionFromAnyGroup(sessionId, at)
+      return
+    }
+    await this.addGroupMember(groupId, sessionId, at)
+  }
+
+  /** Remove one session from whichever group holds it. */
+  async removeSessionFromAnyGroup(sessionId: string, at: number): Promise<void> {
+    await this.change((document) => {
+      const groups = (document.groups?.groups ?? []).map(entry => entry.memberSessionIds.includes(sessionId)
+        ? { ...entry, memberSessionIds: entry.memberSessionIds.filter(member => member !== sessionId), updatedAt: at }
+        : entry)
+      const sessionGroup = { ...(document.groups?.sessionGroup ?? {}) }
+      delete sessionGroup[sessionId]
+      return { ...document, groups: { groups, sessionGroup } }
+    })
+  }
+
+  /** Delete one group; members become ungrouped and keep their data. */
+  async deleteGroup(id: string): Promise<void> {
+    if (this.group(id) === undefined) {
+      throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(id)} does not exist`, { groupId: id })
+    }
+    await this.change((document) => {
+      const sessionGroup: Record<string, string> = {}
+      for (const [sessionId, groupId] of Object.entries(document.groups?.sessionGroup ?? {})) {
+        if (groupId !== id) sessionGroup[sessionId] = groupId
+      }
+      return {
+        ...document,
+        groups: {
+          groups: (document.groups?.groups ?? []).filter(group => group.id !== id),
+          sessionGroup,
+        },
+      }
+    })
+  }
+
+  private async putGroup(group: SessionGroup): Promise<void> {
+    await this.change(document => ({
+      ...document,
+      groups: {
+        groups: (document.groups?.groups ?? []).map(entry => entry.id === group.id ? group : entry),
+        sessionGroup: { ...(document.groups?.sessionGroup ?? {}) },
+      },
+    }))
+  }
+
+  /** Persistent Host settings. */
+  settings(): GateSettings {
+    return this.document.settings ?? { httpPollAllowedHosts: [], updatedAt: 0 }
+  }
+
+  /** Replace the HTTP-poll hostname allowlist. */
+  async setHttpAllowedHosts(hosts: readonly string[], at: number): Promise<GateSettings> {
+    const settings = { httpPollAllowedHosts: [...hosts], updatedAt: at }
+    await this.change(document => ({ ...document, settings }))
+    return settings
+  }
+
+  /**
+   * Remove every subscription, parameter value, queue entry, and future rule of one kind.
+   * Event-log history stays intact.
+   */
+  async purgeKind(kind: string): Promise<void> {
+    await this.change((document) => {
+      const sessions: Record<string, SessionRecord> = {}
+      for (const [sessionId, session] of Object.entries(document.sessions)) {
+        const contexts = Object.fromEntries(Object.entries(session.contexts).filter(([key]) => key !== kind))
+        const params = session.params === undefined
+          ? undefined
+          : Object.fromEntries(Object.entries(session.params).filter(([key]) => key !== kind))
+        sessions[sessionId] = {
+          ...session,
+          contexts,
+          ...(params === undefined ? {} : { params }),
+        }
+      }
+      const queues: Record<string, QueueRecord> = {}
+      for (const [sessionId, queue] of Object.entries(document.queues)) {
+        queues[sessionId] = {
+          ...queue,
+          events: queue.events.filter(event => event.kind !== kind),
+        }
+      }
+      return {
+        ...document,
+        sessions,
+        queues,
+        futureSubscriptions: document.futureSubscriptions.filter(rule => rule.kind !== kind),
+      }
+    })
+  }
+
+  /** Remove queued direct events of one definition family and identity. */
+  async purgeDirectQueue(kind: string, key: 'timerId' | 'absenceId', id: string): Promise<void> {
+    await this.change((document) => {
+      const queues: Record<string, QueueRecord> = {}
+      for (const [sessionId, queue] of Object.entries(document.queues)) {
+        queues[sessionId] = {
+          ...queue,
+          events: queue.events.filter(event => !(
+            event.kind === kind
+            && isRecord(event.params)
+            && event.params[key] === id
+          )),
+        }
+      }
+      return { ...document, queues }
+    })
   }
 
   /**

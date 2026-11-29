@@ -1,6 +1,6 @@
 # @elysia/context-gate
 
-> 状态：当前启用；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则和三视图已落地。会话群组、Session 工具和会话创建是已固化目标，尚未实现。
+> 状态：当前启用；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、会话群组、Session 工具和会话创建均已落地。
 >
 > 本文是 ContextGate 的正式契约；包级快速说明见
 > [`plugins/context-gate/README.md`](../../plugins/context-gate/README.md)。
@@ -150,7 +150,7 @@ Agent 忙时不强行开第二轮；事件等待 pre-step 或 idle。
 ## 6. 时间引擎
 
 ContextGate 自己实现时间引擎，不依赖 DSH 原生 Schedule。
-重复规则使用通用 RRULE / 时区库，支持到秒。
+重复规则使用通用 RRULE / 时区库；RRULE 最小粒度为 1 分钟，需要秒级间隔时使用 `everySeconds`。
 
 ### 6.1 TimerInstance
 
@@ -168,6 +168,10 @@ wake
 enabled
 nextDueAt
 lastFiredAt
+firedCount
+maxFires?
+autoDelete?
+tag?
 ```
 
 - 创建在哪个会话，就属于哪个会话；
@@ -177,18 +181,21 @@ lastFiredAt
 - 秒级最小 1 秒；
 - 高频 timer 走 batch，不逐 tick 唤醒；
 - 错过多轮只补一次；
-- 重启后重建 nextDue。
+- 重启后重建 nextDue；
+- `maxFires` + `autoDelete` 达到次数后删除定义并清理该 timer 的待投递队列；
+- `tag` 用于批量清理，历史日志保留。
 
 ### 6.2 TimerPreset
 
 ```text
-TimerPreset = schedule / content 模板
+TimerPreset = schedule / content 模板 + tag?
 ```
 
 - 其他会话“采用”preset 后生成自己的 TimerInstance；
 - 每个实例独立 nextDue、状态、暂停；
 - 同一 preset 被多个会话采用不会 fan-out；
 - 修改 preset 不自动改已采用实例；
+- 删除 preset 不删除已采用 timer；
 - 需要同步时显式“从 preset 更新”。
 
 “采用 preset”不是事件订阅。
@@ -202,6 +209,10 @@ AbsenceTimer
   quietMs
   lastSeenAt
   fired
+  firedCount?
+  maxFires?
+  autoDelete?
+  tag?
 ```
 
 - 全局记录每个 kind 的 lastSeen；
@@ -238,6 +249,9 @@ EventRule
   visibility
   cooldownMs
   maxFires
+  autoDelete?
+  autoSubscribe?
+  tag?
   expiresAt
 ```
 
@@ -271,7 +285,9 @@ kind: agent.script.<ruleId>
 - 只有生成事件注册为可订阅 kind；
 - 原始 `tool/call` 等内部事件不直接出现在面板；
 - 生成事件允许多会话订阅，初始可见性由 owner 决定；
-- 不允许规则消费自己生成的因果链，防自触发循环。
+- 不允许规则消费自己生成的因果链，防自触发循环；
+- `autoSubscribe` 默认 true，创建后自动订阅 owner；显式订阅/取消订阅工具与面板按钮可覆盖；
+- `autoDelete` + `maxFires` 达到次数后删除规则、注销生成 kind、清理订阅与队列，历史日志保留。
 
 ## 8. 视图
 
@@ -289,8 +305,8 @@ kind: agent.script.<ruleId>
 
 | 视图 | 内容 |
 |---|---|
-| 事件 | 来源 kind、订阅、订阅参数、自定义事件规则 |
-| 定时 | 当前会话 timer、timer preset、absence |
+| 事件 | 来源 kind、订阅、订阅参数、自定义事件规则、规则生成事件订阅 |
+| 定时 | 当前会话 timer、timer preset、absence、HTTP 轮询允许列表、批量清理 |
 | 日志 | published / queued / delivered / consumed / failed / dropped |
 
 `定时` 是独立标签，不塞进 `事件`。
@@ -309,7 +325,9 @@ ContextGate 不注册工具页、预设页或健康页。
 - 创建 timer/absence/rule 可传 `targetSession`，目标必须在同一群组；
 - `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；
-- 群组管理页在 ElyH 侧栏，第一阶段只管理群组。
+- 群组管理页在 ElyH 侧栏，第一阶段只管理群组；
+- 新会话创建区提供群组选择器，默认无群组，可内联新建；
+- 会话群组状态与 Host 持久化设置共同驱动视图显隐和群组页刷新。
 
 群组数据状态：
 
@@ -331,6 +349,8 @@ timer_pause
 timer_cancel
 timer_preset_create
 timer_preset_list
+timer_preset_update
+timer_preset_delete
 timer_preset_adopt
 absence_create
 absence_list
@@ -348,6 +368,8 @@ event_rule_test
 event_rule_pause
 event_rule_resume
 event_rule_cancel
+event_rule_subscribe
+event_rule_unsubscribe
 ```
 
 Session：
@@ -357,9 +379,12 @@ session_list
 session_read
 session_send
 session_create
+context_cleanup
 ```
 
 群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供，不作为独立模型工具暴露。
+
+列表工具返回 `id` / `name` / `type` / `enabled` / `nextDue` / `firedCount` / `remainingFires` 等操作字段。
 
 创建 timer / absence / rule 时可选 `targetSession`；不传默认当前会话，传入必须同群组。
 
@@ -401,7 +426,9 @@ rules:
 groups:
   groups
   sessionGroup
-updatedAt
+settings:
+  httpPollAllowedHosts
+  updatedAt
 ```
 
 旧版 `payload` 文档无需版本升级即可读取；新字段可选。
@@ -475,7 +502,8 @@ pnpm run bundle
 - webhook 当前是 `contextGate/webhook` 已认证 Remote 方法，不是公开 HTTP URL；外部推送使用 HTTP poll，或后续单独增加 HTTP route。
 - `not` 组合只接受一个内部事件子触发器；组合不能嵌套。
 - 脚本使用 worker thread + `vm` 作为容器，不是正式安全沙箱认证。
-- HTTP poll 的 host allowlist 默认为空，需要显式配置。
+- HTTP poll 的 host allowlist 默认为空，需要显式配置；设置在 `定时` 视图持久化到 Host，动态生效。
+- 自动删除达到上限的定义时，会清理其待投递队列与规则订阅；历史日志保留。
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只显示提示。
 
 ## 17. 相关文档

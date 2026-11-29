@@ -13,6 +13,9 @@ export default defineConfig({
   root: import.meta.dirname,
   plugins: [standardDecoratorPlugin()],
   server: { fs: { allow: [harnessRoot] } },
+  // `@deepseek-ai/dsh-client-ui-primitives` resolves through the vendored
+  // package and would otherwise load a second React copy in these specs.
+  resolve: { dedupe: ['react', 'react-dom'] },
   test: {
     include: ['tests/**/*.spec.ts'],
     maxWorkers: 1,

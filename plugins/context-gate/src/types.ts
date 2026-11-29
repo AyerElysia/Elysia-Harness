@@ -313,6 +313,8 @@ export interface FutureSubscription {
   readonly params: EventParameterValues
   /** Creation time; only sessions first seen later are matched. */
   readonly createdAt: number
+  /** Group scope; omitted means globally future-scoped (legacy). */
+  readonly groupId?: string
 }
 
 /** Absolute, relative, recurring, or second-interval firing rule. */
@@ -358,6 +360,12 @@ export interface TimerInstance {
   readonly updatedAt: number
   /** Optional expiry; no firing happens after it. */
   readonly expiresAt?: number
+  /** Searchable cleanup tag. */
+  readonly tag?: string
+  /** Maximum firings; 0 means unlimited. */
+  readonly maxFires?: number
+  /** Remove the definition after `maxFires` when true. */
+  readonly autoDelete?: boolean
 }
 
 /** A reusable timer template; adoption creates an independent instance. */
@@ -378,6 +386,8 @@ export interface TimerPreset {
   readonly createdAt: number
   /** Last template change; adopted instances are unaffected. */
   readonly updatedAt?: number
+  /** Searchable cleanup tag. */
+  readonly tag?: string
 }
 
 /** A global quiet-period watcher owned by one session. */
@@ -404,6 +414,14 @@ export interface AbsenceTimer {
   readonly updatedAt: number
   /** Last firing time. */
   readonly lastFiredAt?: number
+  /** Completed firings. */
+  readonly firedCount?: number
+  /** Searchable cleanup tag. */
+  readonly tag?: string
+  /** Maximum firings; 0 means unlimited. */
+  readonly maxFires?: number
+  /** Remove the watcher after `maxFires` when true. */
+  readonly autoDelete?: boolean
 }
 
 /** Input for one timer creation. */
@@ -426,6 +444,14 @@ export interface TimerDraft {
   readonly everySeconds?: number
   /** Optional expire instant. */
   readonly expiresAt?: string
+  /** Searchable cleanup tag. */
+  readonly tag?: string
+  /** Maximum firings; 0 means unlimited. */
+  readonly maxFires?: number
+  /** Delete the timer after `maxFires`. */
+  readonly autoDelete?: boolean
+  /** Target session; defaults to the caller, must share its group. */
+  readonly targetSession?: string
 }
 
 /** Partial timer change; a schedule field replaces the whole schedule. */
@@ -440,6 +466,9 @@ export interface TimerPatch {
   readonly timeZone?: string
   readonly everySeconds?: number
   readonly expiresAt?: string | null
+  readonly tag?: string | null
+  readonly maxFires?: number
+  readonly autoDelete?: boolean
 }
 
 /** Input for one absence watcher. */
@@ -450,6 +479,14 @@ export interface AbsenceDraft {
   readonly kinds: readonly string[]
   /** Quiet period in milliseconds. */
   readonly quietMs: number
+  /** Searchable cleanup tag. */
+  readonly tag?: string
+  /** Maximum firings; 0 means unlimited. */
+  readonly maxFires?: number
+  /** Delete the watcher after `maxFires`. */
+  readonly autoDelete?: boolean
+  /** Target session; defaults to the caller, must share its group. */
+  readonly targetSession?: string
 }
 
 /** Partial absence change. */
@@ -458,6 +495,9 @@ export interface AbsencePatch {
   readonly kinds?: readonly string[]
   readonly quietMs?: number
   readonly enabled?: boolean
+  readonly tag?: string | null
+  readonly maxFires?: number
+  readonly autoDelete?: boolean
 }
 
 /** Internal DSH events a rule may observe. Raw payloads are never exposed to subscribers. */
@@ -537,6 +577,12 @@ export interface EventRule {
   readonly cooldownMs: number
   /** Maximum number of firings; 0 means unlimited. */
   readonly maxFires: number
+  /** Remove the rule after `maxFires` when true. */
+  readonly autoDelete?: boolean
+  /** Subscribe the owner to the generated kind automatically; defaults to true. */
+  readonly autoSubscribe?: boolean
+  /** Searchable cleanup tag. */
+  readonly tag?: string
   /** Optional expiry instant. */
   readonly expiresAt?: number
   /** False pauses the rule without losing it. */
@@ -572,6 +618,11 @@ export interface EventRuleDraft {
   readonly visibility?: ContextVisibility
   readonly cooldownMs?: number
   readonly maxFires?: number
+  readonly autoDelete?: boolean
+  readonly autoSubscribe?: boolean
+  readonly tag?: string
+  /** Target session; defaults to the caller, must share its group. */
+  readonly targetSession?: string
   readonly expiresAt?: string
   /** Plain secret for a webhook rule; only its hash is stored. */
   readonly webhookSecret?: string
@@ -588,6 +639,9 @@ export interface EventRulePatch {
   readonly visibility?: ContextVisibility
   readonly cooldownMs?: number
   readonly maxFires?: number
+  readonly autoDelete?: boolean
+  readonly autoSubscribe?: boolean
+  readonly tag?: string | null
   readonly expiresAt?: string | null
   readonly webhookSecret?: string
 }
@@ -602,6 +656,8 @@ export interface TimerSnapshot {
   readonly absences: readonly AbsenceTimer[]
   /** Server time the snapshot was built. */
   readonly now: number
+  /** Persistent Host settings shown in the timer view. */
+  readonly settings: GateSettings
 }
 
 /** What a rule test run reports. */
@@ -634,6 +690,105 @@ export interface RuleTriggerContext {
   readonly turn?: number
 }
 
+/** One ElyH session group; a session belongs to at most one. */
+export interface SessionGroup {
+  readonly id: string
+  readonly name: string
+  readonly ownerSessionId: string
+  readonly memberSessionIds: readonly string[]
+  readonly createdAt: number
+  readonly updatedAt: number
+}
+
+/** Session-group state. */
+export interface GroupDocument {
+  readonly groups: readonly SessionGroup[]
+  /** Session id to group id. */
+  readonly sessionGroup: Readonly<Record<string, string>>
+}
+
+/** Host-owned runtime settings that survive restarts. */
+export interface GateSettings {
+  /** Hostnames the HTTP-poll trigger may reach; empty denies every URL. */
+  readonly httpPollAllowedHosts: readonly string[]
+  readonly updatedAt: number
+}
+
+/** One group plus its resolved members for the management page. */
+export interface GroupSnapshot {
+  readonly groups: readonly (SessionGroup & { readonly members: readonly SessionInfo[] })[]
+  readonly sessionGroup: Readonly<Record<string, string>>
+}
+
+/** One joinable group identity shown by the new-conversation picker. */
+export interface GroupOption {
+  readonly id: string
+  readonly name: string
+}
+
+/** New-conversation picker data: every group name and the caller's membership. */
+export interface GroupPickerSnapshot {
+  readonly options: readonly GroupOption[]
+  readonly selectedGroupId?: string
+}
+
+/** One member shown by the session tools. */
+export interface SessionInfo {
+  readonly sessionId: string
+  readonly title?: string
+  readonly cwd?: string
+  readonly running: boolean
+  readonly blank: boolean
+  readonly updatedAt: number
+  readonly groupId?: string
+  readonly groupName?: string
+}
+
+/** One visible historical message. */
+export interface SessionMessage {
+  readonly seq: number
+  readonly time: number
+  readonly role: 'user' | 'assistant' | 'tool' | 'other'
+  readonly text: string
+}
+
+/** Result of one cross-session send. */
+export interface SessionSendResult {
+  readonly sessionId: string
+  readonly accepted: boolean
+  readonly error?: string
+}
+
+/** Result of one session creation. */
+export interface SessionCreateResult {
+  readonly sessionId: string
+  readonly groupId?: string
+  readonly agentPreset?: string
+  readonly workspace?: string
+  readonly provider?: string
+  readonly model?: string
+  readonly reasoningEffort?: string
+  readonly title?: string
+  readonly warnings?: readonly string[]
+}
+
+/** Definition kinds bulk cleanup may remove. */
+export type CleanupKind = 'timer' | 'preset' | 'absence' | 'rule'
+
+/** Cleanup selector. Empty filters remove nothing unless `testData` is true. */
+export interface CleanupFilter {
+  readonly kinds?: readonly CleanupKind[]
+  readonly name?: string
+  readonly tag?: string
+  /** Remove definitions whose tag starts with `test`; explicit destructive clear. */
+  readonly testData?: boolean
+}
+
+/** Definitions removed by one cleanup call. */
+export interface CleanupResult {
+  readonly removed: Readonly<Record<CleanupKind, readonly string[]>>
+}
+
 /** The whole state document. */
 export interface GateDocument {
   /** Document generation this build writes. Version 1 documents are migrated on read. */
@@ -648,6 +803,10 @@ export interface GateDocument {
   readonly timers: TimerDocument
   /** Custom-event rule definitions. */
   readonly rules: RuleDocument
+  /** ElyH session groups. */
+  readonly groups?: GroupDocument
+  /** Persistent Host settings. */
+  readonly settings?: GateSettings
   /** ISO timestamp of the last committed write. */
   readonly updatedAt: string
 }

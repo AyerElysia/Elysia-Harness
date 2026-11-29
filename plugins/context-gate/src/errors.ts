@@ -28,6 +28,12 @@ export type ContextGateErrorCode =
   | 'RULE_FAILED'
   | 'LIMIT_EXCEEDED'
   | 'WEBHOOK_INVALID'
+  | 'GROUP_UNKNOWN'
+  | 'GROUP_INVALID'
+  | 'GROUP_FORBIDDEN'
+  | 'TARGET_OUT_OF_GROUP'
+  | 'SESSION_OUT_OF_GROUP'
+  | 'CLEANUP_INVALID'
 
 /** One refusal with its code and optional JSON details. */
 export class ContextGateError extends Error {
@@ -95,5 +101,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'contextGate/LIMIT_EXCEEDED': Readonly<Record<string, unknown>> | undefined
     /** A webhook call carried a wrong or missing secret. */
     'contextGate/WEBHOOK_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** A session group id does not exist. */
+    'contextGate/GROUP_UNKNOWN': Readonly<Record<string, unknown>> | undefined
+    /** A session group name or membership is invalid. */
+    'contextGate/GROUP_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** The caller may not manage the group. */
+    'contextGate/GROUP_FORBIDDEN': Readonly<Record<string, unknown>> | undefined
+    /** A cross-session target is outside the caller's group. */
+    'contextGate/TARGET_OUT_OF_GROUP': Readonly<Record<string, unknown>> | undefined
+    /** A session tool target is outside the caller's group. */
+    'contextGate/SESSION_OUT_OF_GROUP': Readonly<Record<string, unknown>> | undefined
+    /** A cleanup selector is invalid. */
+    'contextGate/CLEANUP_INVALID': Readonly<Record<string, unknown>> | undefined
   }
 }

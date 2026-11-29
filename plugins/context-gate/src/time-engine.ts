@@ -124,6 +124,10 @@ export function rruleExpression(expression: string, timeZone: string, anchor: nu
  */
 export function parseRRule(expression: string, timeZone: string, anchor: number): RRule {
   const complete = rruleExpression(expression, timeZone, anchor)
+  const frequency = /FREQ=([A-Za-z]+)/.exec(complete)?.[1]?.toUpperCase()
+  if (frequency === 'SECONDLY') {
+    throw invalid('RRULE 的最小粒度是 1 分钟；需要秒级间隔请改用 everySeconds', { reason: 'FREQ_SECONDLY' })
+  }
   const result = RRule.parse(complete)
   if (result.kind === 'rejected') {
     throw invalid(`rrule is not usable: ${result.detail}`, { reason: result.reason })
@@ -335,6 +339,7 @@ export class TimeEngine {
       presets: this.options.store.presets(),
       absences: this.options.store.absences().filter(absence => absence.ownerSessionId === sessionId),
       now: Date.now(),
+      settings: this.options.store.settings(),
     }
   }
 
@@ -371,6 +376,8 @@ export class TimeEngine {
         sessionId, limit: this.options.maxTimersPerSession,
       })
     }
+    const autoDelete = draft.autoDelete === true
+    const maxFires = normalizeFiringLimit(draft.maxFires, autoDelete)
     const timer: TimerInstance = {
       id: randomUUID(),
       ownerSessionId: sessionId,
@@ -386,6 +393,9 @@ export class TimeEngine {
       createdAt: now,
       updatedAt: now,
       ...(draft.expiresAt === undefined ? {} : { expiresAt: parseInstant(draft.expiresAt, 'expiresAt') }),
+      ...(draft.tag === undefined ? {} : { tag: requireTag(draft.tag) }),
+      ...(maxFires === 0 ? {} : { maxFires }),
+      ...(autoDelete ? { autoDelete: true } : {}),
     }
     await this.options.store.putTimer(timer)
     return timer
@@ -424,7 +434,15 @@ export class TimeEngine {
     const expiresAt = patch.expiresAt === undefined
       ? timer.expiresAt
       : patch.expiresAt === null ? undefined : parseInstant(patch.expiresAt, 'expiresAt')
-    const { expiresAt: _previousExpiresAt, ...base } = timer
+    const {
+      expiresAt: _previousExpiresAt,
+      tag: _previousTag,
+      maxFires: _previousMaxFires,
+      autoDelete: _previousAutoDelete,
+      ...base
+    } = timer
+    const autoDelete = patch.autoDelete ?? timer.autoDelete ?? false
+    const maxFires = normalizeFiringLimit(patch.maxFires ?? timer.maxFires, autoDelete)
     const next: TimerInstance = {
       ...base,
       ...(patch.name === undefined ? {} : { name: requireName(patch.name, 'timer') }),
@@ -436,6 +454,11 @@ export class TimeEngine {
       nextDueAt,
       updatedAt: now,
       ...(expiresAt === undefined ? {} : { expiresAt }),
+      ...(patch.tag === undefined || patch.tag === null
+        ? (patch.tag === null ? {} : timer.tag === undefined ? {} : { tag: timer.tag })
+        : { tag: requireTag(patch.tag) }),
+      ...(maxFires === 0 ? {} : { maxFires }),
+      ...(autoDelete ? { autoDelete: true } : {}),
     }
     await this.options.store.putTimer(next)
     return next
@@ -482,6 +505,7 @@ export class TimeEngine {
       wake: draft.wake ?? true,
       createdAt: now,
       updatedAt: now,
+      ...(draft.tag === undefined ? {} : { tag: requireTag(draft.tag) }),
     }
     await this.options.store.putPreset(preset)
     return preset
@@ -513,13 +537,17 @@ export class TimeEngine {
         ...(patch.everySeconds === undefined ? {} : { everySeconds: patch.everySeconds }),
       }, now)
       : preset.schedule
+    const { tag: _presetTag, ...presetBase } = preset
     const next: TimerPreset = {
-      ...preset,
+      ...presetBase,
       ...(patch.name === undefined ? {} : { name: requireName(patch.name, 'timer preset') }),
       ...(patch.content === undefined ? {} : { content: requireContent(patch.content) }),
       ...(patch.wake === undefined ? {} : { wake: patch.wake }),
       schedule,
       updatedAt: now,
+      ...(patch.tag === undefined || patch.tag === null
+        ? (patch.tag === null ? {} : preset.tag === undefined ? {} : { tag: preset.tag })
+        : { tag: requireTag(patch.tag) }),
     }
     await this.options.store.putPreset(next)
     return next
@@ -573,6 +601,8 @@ export class TimeEngine {
     const now = Date.now()
     const kinds = normalizeAbsenceKinds(draft.kinds)
     const quietMs = requireQuiet(draft.quietMs)
+    const autoDelete = draft.autoDelete === true
+    const maxFires = normalizeFiringLimit(draft.maxFires, autoDelete)
     const watcher: AbsenceTimer = {
       id: randomUUID(),
       ownerSessionId: sessionId,
@@ -582,8 +612,12 @@ export class TimeEngine {
       lastSeenAt: Math.max(now, latestSeen(this.options.store.lastSeenByKind(), kinds)),
       fired: false,
       enabled: true,
+      firedCount: 0,
       createdAt: now,
       updatedAt: now,
+      ...(draft.tag === undefined ? {} : { tag: requireTag(draft.tag) }),
+      ...(maxFires === 0 ? {} : { maxFires }),
+      ...(autoDelete ? { autoDelete: true } : {}),
     }
     await this.options.store.putAbsence(watcher)
     return watcher
@@ -601,8 +635,16 @@ export class TimeEngine {
     const now = Date.now()
     const kinds = patch.kinds === undefined ? watcher.kinds : normalizeAbsenceKinds(patch.kinds)
     const quietMs = patch.quietMs === undefined ? watcher.quietMs : requireQuiet(patch.quietMs)
+    const {
+      tag: _absenceTag,
+      maxFires: _absenceMaxFires,
+      autoDelete: _absenceAutoDelete,
+      ...watcherBase
+    } = watcher
+    const autoDelete = patch.autoDelete ?? watcher.autoDelete ?? false
+    const maxFires = normalizeFiringLimit(patch.maxFires ?? watcher.maxFires, autoDelete)
     const next: AbsenceTimer = {
-      ...watcher,
+      ...watcherBase,
       ...(patch.name === undefined ? {} : { name: requireName(patch.name, 'absence') }),
       kinds,
       quietMs,
@@ -611,6 +653,11 @@ export class TimeEngine {
         ? watcher.lastSeenAt
         : Math.max(now, latestSeen(this.options.store.lastSeenByKind(), kinds)),
       updatedAt: now,
+      ...(patch.tag === undefined || patch.tag === null
+        ? (patch.tag === null ? {} : watcher.tag === undefined ? {} : { tag: watcher.tag })
+        : { tag: requireTag(patch.tag) }),
+      ...(maxFires === 0 ? {} : { maxFires }),
+      ...(autoDelete ? { autoDelete: true } : {}),
     }
     await this.options.store.putAbsence(next)
     return next
@@ -650,10 +697,16 @@ export class TimeEngine {
       ttlMs: Math.max(60_000, timer.schedule.kind === 'seconds' ? timer.schedule.everySeconds * 1000 : 0),
     })
     const finished = timer.schedule.kind === 'once' || timer.schedule.kind === 'after'
+    const firedCount = timer.firedCount + 1
+    if (reachedFiringLimit(timer.maxFires, timer.autoDelete, firedCount)) {
+      await this.options.store.purgeDirectQueue(TIMER_EVENT_KIND, 'timerId', timer.id)
+      await this.options.store.removeTimer(timer.id)
+      return
+    }
     await this.options.store.putTimer({
       ...timer,
       lastFiredAt: now,
-      firedCount: timer.firedCount + 1,
+      firedCount,
       ...(missed === 0 ? {} : { missedCount: (timer.missedCount ?? 0) + missed }),
       enabled: finished ? false : timer.enabled,
       nextDueAt: finished ? null : state.nextDueAt,
@@ -681,10 +734,17 @@ export class TimeEngine {
         active: true,
         dedupeKey: `${watcher.id}:${String(watcher.lastSeenAt)}`,
       })
+      const firedCount = (watcher.firedCount ?? 0) + 1
+      if (reachedFiringLimit(watcher.maxFires, watcher.autoDelete, firedCount)) {
+        await this.options.store.purgeDirectQueue(ABSENCE_EVENT_KIND, 'absenceId', watcher.id)
+        await this.options.store.removeAbsence(watcher.id)
+        return
+      }
       await this.options.store.putAbsence({
         ...watcher,
         fired: true,
         lastFiredAt: now,
+        firedCount,
         updatedAt: now,
       })
     } catch (error: unknown) {
@@ -731,6 +791,23 @@ function requireName(value: unknown, subject: string): string {
   const name = value.trim()
   if (name.length > 200) throw invalid(`${subject} name may not exceed 200 characters`)
   return name
+}
+
+function requireTag(value: unknown): string {
+  if (typeof value !== 'string' || value.trim() === '') throw invalid('tag must not be blank')
+  if (value.length > 64) throw invalid('tag may not exceed 64 characters')
+  return value.trim()
+}
+
+function normalizeFiringLimit(value: number | undefined, autoDelete: boolean): number {
+  if (value === undefined) return autoDelete ? 1 : 0
+  if (!Number.isSafeInteger(value) || value < 0) throw invalid('maxFires must be a non-negative integer')
+  if (autoDelete && value === 0) throw invalid('autoDelete requires maxFires >= 1')
+  return value
+}
+
+function reachedFiringLimit(maxFires: number | undefined, autoDelete: boolean | undefined, firedCount: number): boolean {
+  return autoDelete === true && maxFires !== undefined && maxFires > 0 && firedCount >= maxFires
 }
 
 function requireContent(value: unknown): string {

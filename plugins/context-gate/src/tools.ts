@@ -16,7 +16,8 @@ import type { ParameterSchemaSpec, ToolDefinition, ToolRunContext } from '@deeps
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
   RuleCondition, RuleScript, RuleTestResult, RuleTrigger, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
-  TimerSchedule, TimerSnapshot,
+  TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, SessionCreateResult, SessionInfo,
+  SessionMessage, SessionSendResult,
 } from './types.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
@@ -25,7 +26,7 @@ export interface ContextGateToolManager {
   /** Read one session's timer surface. */
   timers(sessionId: string): Promise<TimerSnapshot>
   /** Create one timer. */
-  createTimer(sessionId: string, draft: TimerDraft): Promise<TimerInstance>
+  createTimer(sessionId: string, draft: TimerDraft, targetSession?: string): Promise<TimerInstance>
   /** Change one timer. */
   updateTimer(sessionId: string, id: string, patch: TimerPatch): Promise<TimerInstance>
   /** Pause or resume one timer. */
@@ -34,10 +35,14 @@ export interface ContextGateToolManager {
   cancelTimer(sessionId: string, id: string): Promise<void>
   /** Create one timer preset. */
   createTimerPreset(sessionId: string, draft: TimerDraft): Promise<TimerPreset>
+  /** Change one timer preset. */
+  updateTimerPreset(sessionId: string, presetId: string, patch: TimerPatch): Promise<TimerPreset>
+  /** Delete one timer preset; adopted timers remain. */
+  deleteTimerPreset(sessionId: string, presetId: string): Promise<void>
   /** Adopt one timer preset. */
   adoptTimerPreset(sessionId: string, presetId: string): Promise<TimerInstance>
   /** Create one absence watcher. */
-  createAbsence(sessionId: string, draft: AbsenceDraft): Promise<AbsenceTimer>
+  createAbsence(sessionId: string, draft: AbsenceDraft, targetSession?: string): Promise<AbsenceTimer>
   /** Change one absence watcher. */
   updateAbsence(sessionId: string, id: string, patch: AbsencePatch): Promise<AbsenceTimer>
   /** Remove one absence watcher. */
@@ -45,7 +50,7 @@ export interface ContextGateToolManager {
   /** List one session's custom-event rules. */
   rulesFor(sessionId: string): Promise<readonly EventRule[]>
   /** Create one custom-event rule. */
-  createRule(sessionId: string, draft: EventRuleDraft): Promise<EventRule>
+  createRule(sessionId: string, draft: EventRuleDraft, targetSession?: string): Promise<EventRule>
   /** Change one custom-event rule. */
   updateRule(sessionId: string, id: string, patch: EventRulePatch): Promise<EventRule>
   /** Evaluate one rule without publishing. */
@@ -54,6 +59,28 @@ export interface ContextGateToolManager {
   pauseRule(sessionId: string, id: string, paused: boolean): Promise<EventRule>
   /** Remove one rule. */
   cancelRule(sessionId: string, id: string): Promise<void>
+  /** Explicitly subscribe or unsubscribe the owner to a generated rule kind. */
+  setRuleSubscribed(sessionId: string, id: string, subscribed: boolean): Promise<EventRule>
+  /** Group-scoped session tools. */
+  sessionList(sessionId: string, signal: AbortSignal): Promise<readonly SessionInfo[]>
+  sessionRead(sessionId: string, targetSessionId: string, maxMessages: number, signal: AbortSignal): Promise<{
+    readonly sessionId: string
+    readonly messages: readonly SessionMessage[]
+    readonly hasMore: boolean
+  }>
+  sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal): Promise<readonly SessionSendResult[]>
+  sessionCreate(sessionId: string, spec: {
+    group?: string
+    preset?: string
+    workspace?: string
+    cwd?: string
+    title?: string
+    provider?: string
+    model?: string
+    reasoningEffort?: string
+  }, signal: AbortSignal): Promise<SessionCreateResult>
+  /** Bulk cleanup by kinds/name/tag or test data. */
+  cleanup(sessionId: string, filter: CleanupFilter): Promise<CleanupResult>
 }
 
 /** Chinese display name of every tool, registered with the orchestrator when present. */
@@ -65,6 +92,8 @@ export const TOOL_NAME_ZH: Readonly<Record<string, string>> = {
   timer_cancel: '取消定时器',
   timer_preset_create: '创建定时预设',
   timer_preset_list: '列出定时预设',
+  timer_preset_update: '修改定时预设',
+  timer_preset_delete: '删除定时预设',
   timer_preset_adopt: '采用定时预设',
   absence_create: '创建安静提醒',
   absence_list: '列出安静提醒',
@@ -77,6 +106,13 @@ export const TOOL_NAME_ZH: Readonly<Record<string, string>> = {
   event_rule_pause: '暂停事件规则',
   event_rule_resume: '恢复事件规则',
   event_rule_cancel: '取消事件规则',
+  event_rule_subscribe: '订阅规则生成事件',
+  event_rule_unsubscribe: '取消订阅规则生成事件',
+  session_list: '列出会话群组成员',
+  session_read: '读取会话历史',
+  session_send: '发送会话消息',
+  session_create: '创建会话',
+  context_cleanup: '批量清理定义',
 }
 
 /** Standard tool output declaration. */
@@ -161,6 +197,12 @@ function json(value: unknown): ToolValue {
   return JSON.parse(JSON.stringify(value)) as ToolValue
 }
 
+function optionalString(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  return String(value)
+}
+
 function asRecord(value: unknown, label: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new ContextGateError('RULE_INVALID', `${label} 必须是对象`)
@@ -184,7 +226,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
   const scheduleParameters: ParameterSchemaSpec = {
     at: { type: 'string', description: '绝对时间（ISO-8601）。与 afterSeconds / rrule / everySeconds 四选一。' },
     afterSeconds: { type: 'number', description: '相对秒数。四选一。' },
-    rrule: { type: 'string', description: 'RRULE 文本，可带 DTSTART 行。四选一。支持到秒。' },
+    rrule: { type: 'string', description: 'RRULE 文本，可带 DTSTART 行。四选一。RRULE 最小粒度为 1 分钟；需要秒级间隔请使用 everySeconds。' },
     timeZone: { type: 'string', description: 'RRULE 的 IANA 时区；省略时使用 UTC。' },
     everySeconds: { type: 'integer', description: '固定秒级间隔。四选一。' },
     expiresAt: { type: 'string', description: '可选的过期时间（ISO-8601）。' },
@@ -200,10 +242,14 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         content: { type: 'string', required: true, description: '到点时注入的正文。' },
         wake: { type: 'boolean', description: '到点是否唤醒一轮；默认 true。高频秒级定时器会自动合并。' },
         ...scheduleParameters,
+        targetSession: { type: 'string', description: '目标会话；默认当前会话，必须同属一个会话群组。' },
+        tag: { type: 'string', description: '清理标签，例如 test 前缀表示测试数据。' },
+        maxFires: { type: 'integer', description: '最大触发次数；0 或不传表示不限。' },
+        autoDelete: { type: 'boolean', description: '达到 maxFires 后删除定义；不传 maxFires 时默认 1 次。' },
       },
       async (args, exec) => {
         try {
-          const timer = await manager.createTimer(sessionOf(exec), timerDraft(args))
+          const timer = await manager.createTimer(sessionOf(exec), timerDraft(args), optionalString(args, 'targetSession'))
           return { message: `已创建定时器「${timer.name}」，下次触发：${formatInstant(timer.nextDueAt)}。`, data: json(timer) }
         } catch (error: unknown) {
           refusal(error)
@@ -220,7 +266,12 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           return {
             message: `当前会话有 ${String(snapshot.timers.length)} 个定时器、${String(snapshot.presets.length)} 个定时预设、`
               + `${String(snapshot.absences.length)} 个安静提醒。`,
-            data: json(snapshot),
+            data: json({
+              now: snapshot.now,
+              timers: snapshot.timers.map(timerListRow),
+              presets: snapshot.presets.map(presetListRow),
+              absences: snapshot.absences.map(absenceListRow),
+            }),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -242,6 +293,9 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         timeZone: { type: 'string', description: '新的 IANA 时区。' },
         everySeconds: { type: 'integer', description: '新的秒级间隔。' },
         expiresAt: { type: 'string', description: '新的过期时间；传空字符串清除。' },
+        tag: { type: 'string', description: '新的清理标签；传空字符串清除。' },
+        maxFires: { type: 'integer', description: '新的最大触发次数；0 表示不限。' },
+        autoDelete: { type: 'boolean', description: '达到次数后是否删除。' },
       },
       async (args, exec) => {
         try {
@@ -289,6 +343,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         content: { type: 'string', required: true, description: '采用后注入的正文。' },
         wake: { type: 'boolean', description: '采用时默认是否唤醒；默认 true。' },
         ...scheduleParameters,
+        tag: { type: 'string', description: '清理标签。' },
       },
       async (args, exec) => {
         try {
@@ -308,7 +363,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const snapshot = await manager.timers(sessionOf(exec))
           return {
             message: snapshot.presets.length === 0 ? '当前没有定时预设。' : `共有 ${String(snapshot.presets.length)} 个定时预设。`,
-            data: json(snapshot.presets),
+            data: json(snapshot.presets.map(presetListRow)),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -329,6 +384,39 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
       },
     ),
     tool(
+      'timer_preset_update',
+      '修改一个定时预设。采用过的定时器保持独立，不会被自动改动。',
+      {
+        presetId: { type: 'string', required: true, description: '定时预设 id。' },
+        name: { type: 'string', description: '新名称。' },
+        content: { type: 'string', description: '新注入正文。' },
+        wake: { type: 'boolean', description: '新的默认唤醒策略。' },
+        ...scheduleParameters,
+        tag: { type: 'string', description: '新的清理标签；传空字符串清除。' },
+      },
+      async (args, exec) => {
+        try {
+          const preset = await manager.updateTimerPreset(sessionOf(exec), String(args['presetId']), timerPatch(args))
+          return { message: `定时预设「${preset.name}」已更新。`, data: json(preset) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'timer_preset_delete',
+      '删除一个定时预设。采用过的定时器保持不变并继续运行。',
+      { presetId: { type: 'string', required: true, description: '定时预设 id。' } },
+      async (args, exec) => {
+        try {
+          await manager.deleteTimerPreset(sessionOf(exec), String(args['presetId']))
+          return { message: '定时预设已删除；已采用的定时器保持不变。' }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
       'absence_create',
       '创建一个安静提醒：指定事件类型一段时间没有发布时，向当前会话注入一次提醒。'
         + ' 它观察全局发布记录，不需要当前会话订阅该事件。纯时间事件仍请使用 timer_*。',
@@ -336,6 +424,10 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         name: { type: 'string', description: '提醒名称。' },
         kinds: { type: 'array', required: true, items: { type: 'string' }, description: '事件类型列表；传 ["*"] 表示任意类型。' },
         quietSeconds: { type: 'number', required: true, description: '安静多少秒后提醒。' },
+        targetSession: { type: 'string', description: '目标会话；默认当前会话，必须同属一个会话群组。' },
+        tag: { type: 'string', description: '清理标签。' },
+        maxFires: { type: 'integer', description: '最大提醒次数；0 或不传表示不限。' },
+        autoDelete: { type: 'boolean', description: '达到 maxFires 后删除。' },
       },
       async (args, exec) => {
         try {
@@ -343,7 +435,10 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['name'] === undefined ? {} : { name: String(args['name']) }),
             kinds: asStringArray(args['kinds'], 'kinds'),
             quietMs: Number(args['quietSeconds']) * 1000,
-          })
+            ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
+            ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
+            ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
+          }, optionalString(args, 'targetSession'))
           return { message: `已创建安静提醒，观察 ${absence.kinds.join(' / ')}。`, data: json(absence) }
         } catch (error: unknown) {
           refusal(error)
@@ -359,7 +454,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const snapshot = await manager.timers(sessionOf(exec))
           return {
             message: snapshot.absences.length === 0 ? '当前没有安静提醒。' : `共有 ${String(snapshot.absences.length)} 个安静提醒。`,
-            data: json(snapshot.absences),
+            data: json(snapshot.absences.map(absenceListRow)),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -417,12 +512,16 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         visibilitySessionIds: { type: 'array', items: { type: 'string' }, description: '可选的可见会话范围，只可收窄。' },
         cooldownMs: { type: 'number', description: '最小触发间隔（毫秒）。' },
         maxFires: { type: 'integer', description: '最大触发次数；0 表示不限。' },
+        autoDelete: { type: 'boolean', description: '达到 maxFires 后自动删除规则并注销生成事件类型。' },
+        autoSubscribe: { type: 'boolean', description: '自动订阅生成事件；默认 true。' },
+        tag: { type: 'string', description: '清理标签。' },
+        targetSession: { type: 'string', description: '目标会话；默认当前会话，必须同属一个会话群组。' },
         expiresAt: { type: 'string', description: '可选的过期时间（ISO-8601）。' },
-        webhookSecret: { type: 'string', description: 'webhook 触发时必填的共享密钥；只保存哈希。' },
+        webhookSecret: { type: 'string', description: 'webhook 触发时必填的共享密钥；只保存哈希。注意：webhook 是已认证的 Remote 方法，不是公开 HTTP 路由；外部推送请使用 http-poll。' },
       },
       async (args, exec) => {
         try {
-          const rule = await manager.createRule(sessionOf(exec), ruleDraft(args))
+          const rule = await manager.createRule(sessionOf(exec), ruleDraft(args), optionalString(args, 'targetSession'))
           return { message: `已创建规则「${rule.name}」，生成事件类型 ${ruleGeneratedKind(rule.id)}。`, data: json(rule) }
         } catch (error: unknown) {
           refusal(error)
@@ -438,7 +537,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const rules = await manager.rulesFor(sessionOf(exec))
           return {
             message: rules.length === 0 ? '当前没有事件规则。' : `共有 ${String(rules.length)} 条事件规则。`,
-            data: json(rules),
+            data: json(rules.map(ruleListRow)),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -459,8 +558,11 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         visibilitySessionIds: { type: 'array', items: { type: 'string' }, description: '新的可见范围。' },
         cooldownMs: { type: 'number', description: '新的冷却毫秒数。' },
         maxFires: { type: 'integer', description: '新的最大触发次数。' },
+        autoDelete: { type: 'boolean', description: '达到次数后是否自动删除。' },
+        autoSubscribe: { type: 'boolean', description: '是否自动订阅生成事件。' },
+        tag: { type: 'string', description: '新的清理标签；传空字符串清除。' },
         expiresAt: { type: 'string', description: '新的过期时间；传空字符串清除。' },
-        webhookSecret: { type: 'string', description: '新的 webhook 密钥。' },
+        webhookSecret: { type: 'string', description: '新的 webhook 密钥。注意：webhook 是已认证 Remote 方法，不是公开 HTTP 路由。' },
       },
       async (args, exec) => {
         try {
@@ -523,6 +625,144 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         }
       },
     ),
+    tool(
+      'event_rule_subscribe',
+      '让当前会话显式订阅某条规则生成的 agent.script.* 事件；默认规则创建时已自动订阅。',
+      { id: { type: 'string', required: true, description: '规则 id。' } },
+      async (args, exec) => {
+        try {
+          const rule = await manager.setRuleSubscribed(sessionOf(exec), String(args['id']), true)
+          return { message: `已订阅规则「${rule.name}」生成的事件。`, data: json(rule) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'event_rule_unsubscribe',
+      '取消当前会话对某条规则生成事件的订阅，规则本身继续运行。',
+      { id: { type: 'string', required: true, description: '规则 id。' } },
+      async (args, exec) => {
+        try {
+          const rule = await manager.setRuleSubscribed(sessionOf(exec), String(args['id']), false)
+          return { message: `已取消订阅规则「${rule.name}」生成的事件。`, data: json(rule) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'session_list',
+      '列出当前会话所在会话群组的成员。无群组时只返回当前会话；不会返回其他群组。',
+      {},
+      async (_args, exec) => {
+        try {
+          const sessions = await manager.sessionList(sessionOf(exec), exec.signal)
+          return {
+            message: sessions.length === 0 ? '当前会话没有可列出的群组成员。' : `共有 ${String(sessions.length)} 个群组成员。`,
+            data: json(sessions),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'session_read',
+      '读取当前会话群组内某个会话的可见历史。跨群组目标会被拒绝。',
+      {
+        targetSession: { type: 'string', required: true, description: '目标会话 id。' },
+        maxMessages: { type: 'integer', description: '最多读取的消息数；默认 20。' },
+      },
+      async (args, exec) => {
+        try {
+          const result = await manager.sessionRead(
+            sessionOf(exec), String(args['targetSession']), Number(args['maxMessages'] ?? 20), exec.signal,
+          )
+          return { message: `读取 ${String(result.messages.length)} 条消息。`, data: json(result) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'session_send',
+      '向当前会话群组内一个或多个会话直接发送用户消息，不需要逐会话配置订阅。跨群组目标会被拒绝。',
+      {
+        targets: { type: 'array', required: true, items: { type: 'string' }, description: '目标会话 id 列表。' },
+        text: { type: 'string', required: true, description: '发送的正文。' },
+      },
+      async (args, exec) => {
+        try {
+          const results = await manager.sessionSend(
+            sessionOf(exec), asStringArray(args['targets'], 'targets'), String(args['text']), exec.signal,
+          )
+          const accepted = results.filter(result => result.accepted).length
+          return { message: `已发送给 ${String(accepted)} / ${String(results.length)} 个会话。`, data: json(results) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'session_create',
+      '创建一个新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。无群组时创建无群组会话。',
+      {
+        group: { type: 'string', description: '会话群组 id；只能选择当前群组。' },
+        preset: { type: 'string', description: 'agent preset id；省略使用宿主默认。' },
+        workspace: { type: 'string', description: '已注册工作区 id 或绝对 cwd。' },
+        cwd: { type: 'string', description: '绝对工作目录；与 workspace 二选一。' },
+        title: { type: 'string', description: '可选会话标题。' },
+        provider: { type: 'string', description: '可选的模型 provider；与 model 同时提供。' },
+        model: { type: 'string', description: '可选的模型 id；与 provider 同时提供。' },
+        reasoningEffort: { type: 'string', description: '可选的推理强度；宿主支持时生效。' },
+      },
+      async (args, exec) => {
+        try {
+          const result = await manager.sessionCreate(sessionOf(exec), {
+            ...(args['group'] === undefined ? {} : { group: String(args['group']) }),
+            ...(args['preset'] === undefined ? {} : { preset: String(args['preset']) }),
+            ...(args['workspace'] === undefined ? {} : { workspace: String(args['workspace']) }),
+            ...(args['cwd'] === undefined ? {} : { cwd: String(args['cwd']) }),
+            ...(args['title'] === undefined ? {} : { title: String(args['title']) }),
+            ...(args['provider'] === undefined ? {} : { provider: String(args['provider']) }),
+            ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
+            ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
+          }, exec.signal)
+          return { message: `已创建会话 ${result.sessionId}${result.groupId === undefined ? '（无群组）' : ''}。`, data: json(result) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'context_cleanup',
+      '批量清理定时器、定时预设、安静提醒和事件规则。按 kinds/name/tag 过滤，或 testData=true 一键清理测试数据；不会删除历史日志。',
+      {
+        kinds: { type: 'array', items: { type: 'string' }, description: 'timer / preset / absence / rule 的子集；省略表示全部。' },
+        name: { type: 'string', description: '名称包含匹配（不区分大小写）。' },
+        tag: { type: 'string', description: '标签包含匹配（不区分大小写）。' },
+        testData: { type: 'boolean', description: '清理测试数据：标签以 test 开头或名称以 test/测试 开头。' },
+      },
+      async (args, exec) => {
+        try {
+          const kinds = args['kinds'] === undefined
+            ? undefined
+            : asStringArray(args['kinds'], 'kinds') as CleanupFilter['kinds']
+          const filter: CleanupFilter = {
+            ...(kinds === undefined ? {} : { kinds }),
+            ...(args['name'] === undefined ? {} : { name: String(args['name']) }),
+            ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
+            ...(args['testData'] === undefined ? {} : { testData: args['testData'] === true }),
+          }
+          const result = await manager.cleanup(sessionOf(exec), filter)
+          const total = Object.values(result.removed).reduce((sum, ids) => sum + ids.length, 0)
+          return { message: `已清理 ${String(total)} 个定义。`, data: json(result) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
   ]
 }
 
@@ -545,6 +785,9 @@ function timerDraft(args: Record<string, unknown>): TimerDraft & { readonly sche
     name: String(args['name']),
     content: String(args['content']),
     ...(args['wake'] === undefined ? {} : { wake: args['wake'] === true }),
+    ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
+    ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
+    ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
     ...scheduleFields(args),
   }
 }
@@ -561,6 +804,9 @@ function timerPatch(args: Record<string, unknown>): TimerPatch {
     ...(args['timeZone'] === undefined ? {} : { timeZone: String(args['timeZone']) }),
     ...(args['everySeconds'] === undefined ? {} : { everySeconds: Number(args['everySeconds']) }),
     ...(args['expiresAt'] === undefined ? {} : { expiresAt: String(args['expiresAt']) === '' ? null : String(args['expiresAt']) }),
+    ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) === '' ? null : String(args['tag']) }),
+    ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
+    ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
   }
 }
 
@@ -591,6 +837,9 @@ function ruleDraft(args: Record<string, unknown>): EventRuleDraft {
     ...(visibility === undefined ? {} : { visibility }),
     ...(args['cooldownMs'] === undefined ? {} : { cooldownMs: Number(args['cooldownMs']) }),
     ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
+    ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
+    ...(args['autoSubscribe'] === undefined ? {} : { autoSubscribe: args['autoSubscribe'] === true }),
+    ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
     ...(args['expiresAt'] === undefined ? {} : { expiresAt: String(args['expiresAt']) }),
     ...(args['webhookSecret'] === undefined ? {} : { webhookSecret: String(args['webhookSecret']) }),
   }
@@ -609,6 +858,9 @@ function rulePatch(args: Record<string, unknown>): EventRulePatch {
       : { visibility: { sessionIds: asStringArray(args['visibilitySessionIds'], 'visibilitySessionIds') } }),
     ...(args['cooldownMs'] === undefined ? {} : { cooldownMs: Number(args['cooldownMs']) }),
     ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
+    ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
+    ...(args['autoSubscribe'] === undefined ? {} : { autoSubscribe: args['autoSubscribe'] === true }),
+    ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) === '' ? null : String(args['tag']) }),
     ...(args['expiresAt'] === undefined
       ? {}
       : { expiresAt: String(args['expiresAt']) === '' ? null : String(args['expiresAt']) }),
@@ -638,6 +890,52 @@ function asScript(value: unknown): RuleScript {
     source: record['source'],
     ...(record['timeoutMs'] === undefined ? {} : { timeoutMs: Number(record['timeoutMs']) }),
     ...(record['memoryMb'] === undefined ? {} : { memoryMb: Number(record['memoryMb']) }),
+  }
+}
+
+function remainingFires(maxFires: number | undefined, firedCount: number): number | null {
+  if (maxFires === undefined || maxFires <= 0) return null
+  return Math.max(0, maxFires - firedCount)
+}
+
+function timerListRow(timer: TimerInstance): Record<string, unknown> {
+  return {
+    ...timer,
+    type: timer.schedule.kind,
+    nextDue: timer.nextDueAt,
+    remainingFires: remainingFires(timer.maxFires, timer.firedCount),
+    autoDelete: timer.autoDelete === true,
+  }
+}
+
+function presetListRow(preset: TimerPreset): Record<string, unknown> {
+  return {
+    ...preset,
+    type: preset.schedule.kind,
+    enabled: true,
+    remainingFires: null,
+  }
+}
+
+function absenceListRow(absence: AbsenceTimer): Record<string, unknown> {
+  return {
+    ...absence,
+    type: 'absence',
+    firedCount: absence.firedCount ?? 0,
+    remainingFires: remainingFires(absence.maxFires, absence.firedCount ?? 0),
+    autoDelete: absence.autoDelete === true,
+  }
+}
+
+function ruleListRow(rule: EventRule): Record<string, unknown> {
+  return {
+    ...rule,
+    type: rule.trigger.kind,
+    nextDue: rule.nextDueAt ?? null,
+    firedCount: rule.fireCount,
+    remainingFires: remainingFires(rule.maxFires, rule.fireCount),
+    autoDelete: rule.autoDelete === true,
+    autoSubscribe: rule.autoSubscribe !== false,
   }
 }
 

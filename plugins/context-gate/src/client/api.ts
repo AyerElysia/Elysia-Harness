@@ -14,7 +14,8 @@ import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/cli
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextOrigin, ContextSnapshot, EventLogEntry,
   EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleTestResult, TimerDraft,
-  TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot,
+  TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings,
+  GroupPickerSnapshot, GroupSnapshot, SessionGroup,
 } from '../types.ts'
 
 /** One refused Remote call, carrying the Host's stable code. */
@@ -42,7 +43,7 @@ export interface ContextGateApi {
   /** Read the timer surface. */
   timers(signal: AbortSignal): Promise<TimerSnapshot>
   /** Create one timer. */
-  createTimer(draft: TimerDraft, signal: AbortSignal): Promise<TimerInstance>
+  createTimer(draft: TimerDraft, signal: AbortSignal, targetSession?: string): Promise<TimerInstance>
   /** Change one timer. */
   updateTimer(id: string, patch: TimerPatch, signal: AbortSignal): Promise<TimerInstance>
   /** Pause or resume one timer. */
@@ -58,13 +59,13 @@ export interface ContextGateApi {
   /** Delete one timer preset. */
   deleteTimerPreset(presetId: string, signal: AbortSignal): Promise<void>
   /** Create one absence watcher. */
-  createAbsence(draft: AbsenceDraft, signal: AbortSignal): Promise<AbsenceTimer>
+  createAbsence(draft: AbsenceDraft, signal: AbortSignal, targetSession?: string): Promise<AbsenceTimer>
   /** Change one absence watcher. */
   updateAbsence(id: string, patch: AbsencePatch, signal: AbortSignal): Promise<AbsenceTimer>
   /** Remove one absence watcher. */
   cancelAbsence(id: string, signal: AbortSignal): Promise<void>
   /** Create one custom-event rule. */
-  createRule(draft: EventRuleDraft, signal: AbortSignal): Promise<EventRule>
+  createRule(draft: EventRuleDraft, signal: AbortSignal, targetSession?: string): Promise<EventRule>
   /** Change one custom-event rule. */
   updateRule(id: string, patch: EventRulePatch, signal: AbortSignal): Promise<EventRule>
   /** Evaluate one rule without publishing. */
@@ -73,6 +74,32 @@ export interface ContextGateApi {
   pauseRule(id: string, paused: boolean, signal: AbortSignal): Promise<EventRule>
   /** Remove one rule. */
   cancelRule(id: string, signal: AbortSignal): Promise<void>
+  /** Explicitly subscribe or unsubscribe the owner to a generated rule kind. */
+  setRuleSubscribed(id: string, subscribed: boolean, signal: AbortSignal): Promise<EventRule>
+  /** Persist the HTTP-poll allowlist. */
+  updateSettings(hosts: readonly string[], signal: AbortSignal): Promise<GateSettings>
+  /** Bulk-remove definitions. */
+  cleanup(filter: CleanupFilter, signal: AbortSignal): Promise<CleanupResult>
+}
+
+/** Group-management operations; the page and hero picker use these without a conversation view. */
+export interface GroupApi {
+  /** Read groups the active session owns or belongs to. */
+  groups(sessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Read joinable group names and the active session's membership. */
+  picker(sessionId: string, signal?: AbortSignal): Promise<GroupPickerSnapshot>
+  /** Create a group owned by the active session. */
+  create(sessionId: string, name: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Rename a group owned by the active session. */
+  rename(sessionId: string, groupId: string, name: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Delete a group owned by the active session. */
+  remove(sessionId: string, groupId: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Add a member to a group owned by the active session. */
+  addMember(sessionId: string, groupId: string, targetSessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Remove a member from a group owned by the active session. */
+  removeMember(sessionId: string, groupId: string, targetSessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
+  /** Move the active session into a group it owns, or clear it. */
+  assign(sessionId: string, groupId: string | null, signal?: AbortSignal): Promise<void>
 }
 
 /** Endpoint names the Host's Remote service publishes. */
@@ -98,6 +125,18 @@ const ENDPOINTS = {
   testRule: 'contextGate/testRule',
   pauseRule: 'contextGate/pauseRule',
   cancelRule: 'contextGate/cancelRule',
+  setRuleSubscribed: 'contextGate/setRuleSubscribed',
+  settings: 'contextGate/settings',
+  updateSettings: 'contextGate/updateSettings',
+  cleanup: 'contextGate/cleanup',
+  groups: 'contextGate/groups',
+  groupPicker: 'contextGate/groupPicker',
+  createGroup: 'contextGate/createGroup',
+  renameGroup: 'contextGate/renameGroup',
+  deleteGroup: 'contextGate/deleteGroup',
+  addGroupMember: 'contextGate/addGroupMember',
+  removeGroupMember: 'contextGate/removeGroupMember',
+  assignSessionGroup: 'contextGate/assignSessionGroup',
 } as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -216,12 +255,54 @@ function isAbsence(value: unknown): value is AbsenceTimer {
     && typeof value['enabled'] === 'boolean'
 }
 
+function isSettings(value: unknown): value is GateSettings {
+  return isRecord(value)
+    && Array.isArray(value['httpPollAllowedHosts'])
+    && value['httpPollAllowedHosts'].every(host => typeof host === 'string')
+    && isFiniteNumber(value['updatedAt'])
+}
+
 function isTimerSnapshot(value: unknown): value is TimerSnapshot {
   return isRecord(value)
     && Array.isArray(value['timers']) && value['timers'].every(isTimer)
     && Array.isArray(value['presets']) && value['presets'].every(isPreset)
     && Array.isArray(value['absences']) && value['absences'].every(isAbsence)
     && isFiniteNumber(value['now'])
+    && isSettings(value['settings'])
+}
+
+function isGroup(value: unknown): value is SessionGroup & { readonly members: readonly unknown[] } {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['name'] === 'string'
+    && typeof value['ownerSessionId'] === 'string'
+    && Array.isArray(value['memberSessionIds'])
+    && Array.isArray(value['members'])
+}
+
+function isGroupSnapshot(value: unknown): value is GroupSnapshot {
+  return isRecord(value)
+    && Array.isArray(value['groups']) && value['groups'].every(isGroup)
+    && isRecord(value['sessionGroup'])
+    && Object.values(value['sessionGroup']).every(groupId => typeof groupId === 'string')
+}
+
+function isGroupOption(value: unknown): boolean {
+  return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string'
+}
+
+function isGroupPickerSnapshot(value: unknown): value is GroupPickerSnapshot {
+  return isRecord(value)
+    && Array.isArray(value['options']) && value['options'].every(isGroupOption)
+    && isOptionalString(value['selectedGroupId'])
+}
+
+function isCleanupResult(value: unknown): value is CleanupResult {
+  if (!isRecord(value) || !isRecord(value['removed'])) return false
+  return ['timer', 'preset', 'absence', 'rule'].every(kind => {
+    const ids = (value['removed'] as Record<string, unknown>)[kind]
+    return Array.isArray(ids) && ids.every(id => typeof id === 'string')
+  })
 }
 
 /**
@@ -265,8 +346,8 @@ export function createContextGateApi(
       if (!isTimerSnapshot(value)) throw new Error('context-gate/invalid-timers-response')
       return value
     },
-    async createTimer(draft, signal) {
-      const value = await invoke(ENDPOINTS.createTimer, { sessionId, draft }, signal)
+    async createTimer(draft, signal, targetSession) {
+      const value = await invoke(ENDPOINTS.createTimer, { sessionId, draft, ...(targetSession === undefined ? {} : { targetSession }) }, signal)
       if (!isTimer(value)) throw new Error('context-gate/invalid-timer-response')
       return value
     },
@@ -301,8 +382,8 @@ export function createContextGateApi(
     async deleteTimerPreset(presetId, signal) {
       await invoke(ENDPOINTS.deleteTimerPreset, { sessionId, presetId }, signal)
     },
-    async createAbsence(draft, signal) {
-      const value = await invoke(ENDPOINTS.createAbsence, { sessionId, draft }, signal)
+    async createAbsence(draft, signal, targetSession) {
+      const value = await invoke(ENDPOINTS.createAbsence, { sessionId, draft, ...(targetSession === undefined ? {} : { targetSession }) }, signal)
       if (!isAbsence(value)) throw new Error('context-gate/invalid-absence-response')
       return value
     },
@@ -314,8 +395,8 @@ export function createContextGateApi(
     async cancelAbsence(id, signal) {
       await invoke(ENDPOINTS.cancelAbsence, { sessionId, id }, signal)
     },
-    async createRule(draft, signal) {
-      const value = await invoke(ENDPOINTS.createRule, { sessionId, draft }, signal)
+    async createRule(draft, signal, targetSession) {
+      const value = await invoke(ENDPOINTS.createRule, { sessionId, draft, ...(targetSession === undefined ? {} : { targetSession }) }, signal)
       if (!isRule(value)) throw new Error('context-gate/invalid-rule-response')
       return value
     },
@@ -345,6 +426,21 @@ export function createContextGateApi(
     async cancelRule(id, signal) {
       await invoke(ENDPOINTS.cancelRule, { sessionId, id }, signal)
     },
+    async setRuleSubscribed(id, subscribed, signal) {
+      const value = await invoke(ENDPOINTS.setRuleSubscribed, { sessionId, id, subscribed }, signal)
+      if (!isRule(value)) throw new Error('context-gate/invalid-rule-response')
+      return value
+    },
+    async updateSettings(hosts, signal) {
+      const value = await invoke(ENDPOINTS.updateSettings, { sessionId, httpPollAllowedHosts: hosts }, signal)
+      if (!isSettings(value)) throw new Error('context-gate/invalid-settings-response')
+      return value
+    },
+    async cleanup(filter, signal) {
+      const value = await invoke(ENDPOINTS.cleanup, { sessionId, filter }, signal)
+      if (!isCleanupResult(value)) throw new Error('context-gate/invalid-cleanup-response')
+      return value
+    },
   }
   let target = apiCache.get(rpc as object)
   if (target === undefined) {
@@ -353,4 +449,50 @@ export function createContextGateApi(
   }
   target.set(sessionId, api)
   return api
+}
+
+/**
+ * Bind group management to one Connection RPC caller.
+ * @param rpc - the Connection handle's RPC face.
+ * @returns the group adapter.
+ */
+export function createGroupApi(rpc: Pick<ClientConnectionRpc, 'call'>): GroupApi {
+  async function invoke(endpoint: string, args: object, signal?: AbortSignal): Promise<unknown> {
+    const result = await rpc.call('/api', endpoint, { args }, signal)
+    signal?.throwIfAborted()
+    if (!result.ok) throw new ContextGateRemoteError(result.error.code, result.error.message)
+    return result.value
+  }
+  async function snapshot(value: unknown): Promise<GroupSnapshot> {
+    if (!isGroupSnapshot(value)) throw new Error('context-gate/invalid-groups-response')
+    return value
+  }
+  return {
+    async groups(sessionId, signal) {
+      return await snapshot(await invoke(ENDPOINTS.groups, { sessionId }, signal))
+    },
+    async picker(sessionId, signal) {
+      const value = await invoke(ENDPOINTS.groupPicker, { sessionId }, signal)
+      if (!isGroupPickerSnapshot(value)) throw new Error('context-gate/invalid-group-picker-response')
+      return value
+    },
+    async create(sessionId, name, signal) {
+      return await snapshot(await invoke(ENDPOINTS.createGroup, { sessionId, name }, signal))
+    },
+    async rename(sessionId, groupId, name, signal) {
+      return await snapshot(await invoke(ENDPOINTS.renameGroup, { sessionId, groupId, name }, signal))
+    },
+    async remove(sessionId, groupId, signal) {
+      return await snapshot(await invoke(ENDPOINTS.deleteGroup, { sessionId, groupId }, signal))
+    },
+    async addMember(sessionId, groupId, targetSessionId, signal) {
+      return await snapshot(await invoke(ENDPOINTS.addGroupMember, { sessionId, groupId, targetSessionId }, signal))
+    },
+    async removeMember(sessionId, groupId, targetSessionId, signal) {
+      return await snapshot(await invoke(ENDPOINTS.removeGroupMember, { sessionId, groupId, targetSessionId }, signal))
+    },
+    async assign(sessionId, groupId, signal) {
+      await invoke(ENDPOINTS.assignSessionGroup, { sessionId, groupId }, signal)
+    },
+  }
 }

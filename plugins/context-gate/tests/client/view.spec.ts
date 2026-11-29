@@ -59,6 +59,7 @@ function snapshot(): ContextSnapshot {
 function timers(): TimerSnapshot {
   return {
     now: Date.UTC(2026, 0, 1, 12, 0, 0),
+    settings: { httpPollAllowedHosts: [], updatedAt: 0 },
     timers: [{
       id: 'timer-1', ownerSessionId: 's1', name: '喝水', content: '该喝水了。',
       schedule: { kind: 'after', afterMs: 60_000 }, wake: false, anchorAt: 1, enabled: true,
@@ -90,6 +91,7 @@ function renderEvents(overrides: Partial<EventsViewProps> = {}): string {
     onRuleTest: () => {},
     onRulePause: () => {},
     onRuleCancel: () => {},
+    onRuleSubscribed: () => {},
     ...overrides,
   }
   return renderToStaticMarkup(createElement(EventsView, props))
@@ -111,6 +113,8 @@ function renderTimers(overrides: Partial<TimersViewProps> = {}): string {
     onCreateAbsence: () => {},
     onUpdateAbsence: () => {},
     onCancelAbsence: () => {},
+    onUpdateSettings: () => {},
+    onCleanup: () => {},
     ...overrides,
   }
   return renderToStaticMarkup(createElement(TimersView, props))
@@ -205,7 +209,7 @@ describe('context gate views', () => {
 
   it('explains empty event, timer, and log surfaces', () => {
     expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('没有可订阅的上下文事件。')
-    expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [] } })).toContain('当前会话还没有定时器。')
+    expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [], settings: { httpPollAllowedHosts: [], updatedAt: 0 } } })).toContain('当前会话还没有定时器。')
     expect(renderLog({ snapshot: { contexts: [], events: [] } })).toContain('还没有事件记录。')
   })
 

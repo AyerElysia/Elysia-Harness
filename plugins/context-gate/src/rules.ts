@@ -50,7 +50,7 @@ export interface RuleEngineOptions {
   /** Maximum rules one session may own. */
   readonly maxRulesPerSession: number
   /** Hostnames an HTTP-poll trigger may reach; empty denies every URL. */
-  readonly httpAllowedHosts: readonly string[]
+  readonly httpAllowedHosts: () => readonly string[]
   /** HTTP poll timeout. */
   readonly httpTimeoutMs: number
   /** Largest HTTP poll response body. */
@@ -247,6 +247,8 @@ export class RuleEngine {
       })
     }
     const now = Date.now()
+    const autoDelete = draft.autoDelete === true
+    const maxFires = validateFiringLimit(draft.maxFires, autoDelete)
     const rule: EventRule = {
       id: randomUUID(),
       ownerSessionId: sessionId,
@@ -258,7 +260,10 @@ export class RuleEngine {
       wake: draft.wake ?? true,
       visibility: normalizeVisibility(draft.visibility),
       cooldownMs: validateCooldown(draft.cooldownMs),
-      maxFires: validateMaxFires(draft.maxFires),
+      maxFires,
+      ...(autoDelete ? { autoDelete: true } : {}),
+      autoSubscribe: draft.autoSubscribe !== false,
+      ...(draft.tag === undefined ? {} : { tag: validateTag(draft.tag) }),
       ...(draft.expiresAt === undefined ? {} : { expiresAt: parseInstant(draft.expiresAt, 'expiresAt') }),
       ...(draft.webhookSecret === undefined ? {} : { webhookTokenHash: hashToken(draft.webhookSecret) }),
       enabled: true,
@@ -271,6 +276,7 @@ export class RuleEngine {
     await this.options.store.putRule(rule)
     this.registerKind(rule)
     this.armRule(rule)
+    if (rule.autoSubscribe !== false) await this.options.store.setContext(sessionId, ruleKind(rule.id), true)
     return rule
   }
 
@@ -302,17 +308,29 @@ export class RuleEngine {
       ...(patch.wake === undefined ? {} : { wake: patch.wake }),
       ...(patch.visibility === undefined ? {} : { visibility: normalizeVisibility(patch.visibility) }),
       ...(patch.cooldownMs === undefined ? {} : { cooldownMs: validateCooldown(patch.cooldownMs) }),
-      ...(patch.maxFires === undefined ? {} : { maxFires: validateMaxFires(patch.maxFires) }),
+      ...(patch.maxFires === undefined ? {} : { maxFires: validateFiringLimit(patch.maxFires, patch.autoDelete ?? current.autoDelete === true) }),
+      ...(patch.autoDelete === undefined ? {} : { autoDelete: patch.autoDelete }),
+      ...(patch.autoSubscribe === undefined ? {} : { autoSubscribe: patch.autoSubscribe }),
+      ...(patch.tag === undefined || patch.tag === null
+        ? (patch.tag === null ? {} : current.tag === undefined ? {} : { tag: current.tag })
+        : { tag: validateTag(patch.tag) }),
       ...(patch.expiresAt === undefined || patch.expiresAt === null
         ? {}
         : { expiresAt: parseInstant(patch.expiresAt, 'expiresAt') }),
       ...(patch.webhookSecret === undefined ? {} : { webhookTokenHash: hashToken(patch.webhookSecret) }),
       updatedAt: now,
     }
+    if (next.autoDelete === true && next.maxFires <= 0) {
+      throw invalid('autoDelete requires maxFires >= 1')
+    }
     const anchorAt = patch.trigger === undefined ? current.anchorAt ?? current.createdAt : now
     let stored: EventRule = { ...next, anchorAt }
     if (patch.script === null) {
       const { script: _script, ...rest } = stored
+      stored = rest
+    }
+    if (patch.tag === null) {
+      const { tag: _tag, ...rest } = stored
       stored = rest
     }
     if (patch.expiresAt === null) {
@@ -337,6 +355,9 @@ export class RuleEngine {
     }
     await this.options.store.putRule(stored)
     this.rebind(stored)
+    if (patch.autoSubscribe !== undefined) {
+      await this.options.store.setContext(sessionId, ruleKind(id), patch.autoSubscribe)
+    }
     return stored
   }
 
@@ -376,6 +397,16 @@ export class RuleEngine {
    */
   async cancel(sessionId: string, id: string): Promise<void> {
     this.requireRule(sessionId, id)
+    await this.removeRule(id)
+  }
+
+  /**
+   * Remove one rule without an ownership check; used by bulk cleanup.
+   * @param id - rule identity.
+   */
+  async removeRule(id: string): Promise<void> {
+    const rule = this.options.store.rule(id)
+    if (rule !== undefined) await this.options.store.purgeKind(ruleKind(id))
     this.kinds.get(id)?.()
     this.kinds.delete(id)
     this.disarmTriggers(id)
@@ -487,10 +518,14 @@ export class RuleEngine {
         visibility: rule.visibility,
         dedupeKey: `${rule.id}:${String(now)}`,
       })
+      const fireCount = rule.fireCount + 1
       await this.options.store.patchRule(rule.id, {
-        fireCount: rule.fireCount + 1,
+        fireCount,
         lastFiredAt: now,
       }, rule.updatedAt, ['lastError'])
+      if (rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires) {
+        await this.deleteGeneratedRule(rule)
+      }
       return {
         matched: true,
         fired: true,
@@ -508,6 +543,30 @@ export class RuleEngine {
 
   private async dispatch(rule: EventRule, context: RuleTriggerContext, now: number): Promise<RuleTestResult> {
     return await this.assess(rule, context, now, false)
+  }
+
+  /** Remove an auto-deleted rule, its generated kind, and every generated-event queue entry. */
+  private async deleteGeneratedRule(rule: EventRule): Promise<void> {
+    const kind = ruleKind(rule.id)
+    await this.options.store.purgeKind(kind)
+    this.kinds.get(rule.id)?.()
+    this.kinds.delete(rule.id)
+    this.disarmTriggers(rule.id)
+    await this.options.store.removeRule(rule.id)
+    this.options.onError(`rule ${rule.id} auto-deleted after ${String(rule.fireCount + 1)} firing(s)`)
+  }
+
+  /**
+   * Explicitly subscribe or unsubscribe the owner to the generated kind.
+   * @param sessionId - owner session.
+   * @param id - rule identity.
+   * @param enabled - true subscribes.
+   * @returns the updated rule.
+   */
+  async setSubscribed(sessionId: string, id: string, enabled: boolean): Promise<EventRule> {
+    this.requireRule(sessionId, id)
+    await this.options.store.setContext(sessionId, ruleKind(id), enabled)
+    return await this.options.store.patchRule(id, { autoSubscribe: enabled }, Date.now())
   }
 
   /**
@@ -668,6 +727,7 @@ export class RuleEngine {
     }
     const context: RuleTriggerContext = { event: 'time', sessionId: rule.ownerSessionId, summary: '时间条件满足' }
     await this.dispatch(rule, context, now)
+    if (this.options.store.rule(rule.id) === undefined) return
     await this.options.store.patchRule(
       rule.id,
       {
@@ -797,7 +857,7 @@ export class RuleEngine {
   }
 
   private async fetchPoll(url: string): Promise<unknown> {
-    assertAllowedUrl(url, this.options.httpAllowedHosts)
+    assertAllowedUrl(url, this.options.httpAllowedHosts())
     const response = await fetch(url, {
       redirect: 'error',
       signal: AbortSignal.timeout(this.options.httpTimeoutMs),
@@ -837,7 +897,7 @@ export class RuleEngine {
         return { kind: 'internal', event: trigger.event }
       }
       case 'http-poll': {
-        assertAllowedUrl(trigger.url, this.options.httpAllowedHosts)
+        assertAllowedUrl(trigger.url, this.options.httpAllowedHosts())
         return {
           kind: 'http-poll',
           url: trigger.url,
@@ -945,10 +1005,17 @@ function validateCooldown(value: number | undefined): number {
   return value
 }
 
-function validateMaxFires(value: number | undefined): number {
-  if (value === undefined) return 0
+function validateFiringLimit(value: number | undefined, autoDelete: boolean): number {
+  if (value === undefined) return autoDelete ? 1 : 0
   if (!Number.isInteger(value) || value < 0) throw invalid('maxFires must be a non-negative integer')
+  if (autoDelete && value === 0) throw invalid('autoDelete requires maxFires >= 1')
   return value
+}
+
+function validateTag(value: string): string {
+  if (typeof value !== 'string' || value.trim() === '') throw invalid('tag must not be blank')
+  if (value.length > 64) throw invalid('tag may not exceed 64 characters')
+  return value.trim()
 }
 
 function positiveInteger(value: unknown, label: string): number {
@@ -1000,7 +1067,10 @@ export function assertAllowedUrl(url: string, allowed: readonly string[]): void 
     return host === candidate || host.endsWith(`.${candidate}`)
   })
   if (!permitted) {
-    throw invalid(`http-poll host ${JSON.stringify(host)} is not in the configured allowlist`, { host })
+    throw invalid(
+      `http-poll host ${JSON.stringify(host)} is not in the Host allowlist; add it in 定时 → Host 设置 → HTTP 轮询允许的主机名`,
+      { host, setting: 'httpPollAllowedHosts' },
+    )
   }
 }
 

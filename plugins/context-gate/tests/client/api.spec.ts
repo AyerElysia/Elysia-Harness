@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type { ContextSnapshot } from '../../src/types.ts'
-import { ContextGateRemoteError, createContextGateApi } from '../../src/client/api.ts'
+import { ContextGateRemoteError, createContextGateApi, createGroupApi } from '../../src/client/api.ts'
 
 function snapshot(): ContextSnapshot {
   return {
@@ -56,17 +56,17 @@ describe('context gate Remote adapter', () => {
     const { rpc } = fakeRpc(() => ({ ok: true, value: snapshot() }))
     const api = createContextGateApi(rpc, 's1')
     expect(Object.keys(api).sort()).toEqual([
-      'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'createAbsence', 'createRule',
+      'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'cleanup', 'createAbsence', 'createRule',
       'createTimer', 'createTimerPreset', 'deleteTimerPreset', 'list', 'pauseRule', 'pauseTimer',
-      'setContext', 'setSubscriptionParams', 'subscribeFuture', 'testRule', 'timers', 'updateAbsence',
-      'updateRule', 'updateTimer', 'updateTimerPreset',
+      'setContext', 'setRuleSubscribed', 'setSubscriptionParams', 'subscribeFuture', 'testRule', 'timers',
+      'updateAbsence', 'updateRule', 'updateSettings', 'updateTimer', 'updateTimerPreset',
     ])
   })
 
   it('binds timer and rule endpoints to the same session scope', async () => {
     const { rpc, calls } = fakeRpc((call) => {
       if (call.endpoint === 'contextGate/timers') {
-        return { ok: true, value: { timers: [], presets: [], absences: [], now: 1 } }
+        return { ok: true, value: { timers: [], presets: [], absences: [], now: 1, settings: { httpPollAllowedHosts: [], updatedAt: 0 } } }
       }
       return {
         ok: true,
@@ -107,5 +107,36 @@ describe('context gate Remote adapter', () => {
     const { rpc } = fakeRpc(() => ({ ok: true, value: snapshot() }))
     expect(createContextGateApi(rpc, 's1')).toBe(createContextGateApi(rpc, 's1'))
     expect(createContextGateApi(rpc, 's1')).not.toBe(createContextGateApi(rpc, 's2'))
+  })
+})
+
+describe('group Remote adapter', () => {
+  it('binds picker and membership calls to the named session', async () => {
+    const picker = {
+      options: [{ id: 'g1', name: '团队' }],
+      selectedGroupId: 'g1',
+    }
+    const groups = {
+      groups: [{
+        id: 'g1', name: '团队', ownerSessionId: 's1', memberSessionIds: ['s1'], createdAt: 1, updatedAt: 1,
+        members: [{ sessionId: 's1', running: false, blank: false, updatedAt: 1 }],
+      }],
+      sessionGroup: { s1: 'g1' },
+    }
+    const { rpc, calls } = fakeRpc(call => ({
+      ok: true,
+      value: call.endpoint === 'contextGate/groupPicker' ? picker : groups,
+    }))
+    const api = createGroupApi(rpc)
+    expect(await api.picker('s1')).toEqual(picker)
+    expect(await api.groups('s1')).toEqual(groups)
+    expect(calls.map(call => call.endpoint)).toEqual(['contextGate/groupPicker', 'contextGate/groups'])
+    expect(calls[0]?.args).toEqual({ sessionId: 's1' })
+  })
+
+  it('refuses a malformed picker payload instead of rendering it', async () => {
+    const { rpc } = fakeRpc(() => ({ ok: true, value: { options: [{ id: 'g1' }] } }))
+    const api = createGroupApi(rpc)
+    await expect(api.picker('s1')).rejects.toThrow('context-gate/invalid-group-picker-response')
   })
 })
