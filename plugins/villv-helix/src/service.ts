@@ -67,6 +67,15 @@ interface AppliedRestriction {
   readonly release: () => void
 }
 
+/** One row of the model-facing VillV-Helix tool face. */
+interface FaceTool {
+  readonly id: string
+  readonly nameZh?: string
+  readonly enabled: boolean
+  readonly locked: boolean
+  readonly failure?: string
+}
+
 /**
  * Turn a refusal into the wire failure a Remote caller discriminates on, and
  * rethrow anything else unchanged.
@@ -98,6 +107,7 @@ export class VillVHelix extends TypertRemoteService {
   private readonly presetStaticIds = new Map<string, ReadonlySet<string>>()
   private readonly toolMounts = new SessionToolMounts()
   private readonly faceContexts = new Map<string, () => void>()
+  private readonly faceToolIds = new Map<string, ReadonlySet<string>>()
   private readonly toolNames = new Map<string, string>()
   private reconciling = false
 
@@ -312,6 +322,7 @@ export class VillVHelix extends TypertRemoteService {
       this.presetStaticIds.delete(agent.session.id)
       this.faceContexts.get(agent.session.id)?.()
       this.faceContexts.delete(agent.session.id)
+      this.faceToolIds.delete(agent.session.id)
       void void this.toolMounts.dispose(agent.session.id)
       this.toolMounts.forget(agent.session.id)
     })
@@ -329,16 +340,17 @@ export class VillVHelix extends TypertRemoteService {
   }
 
   /**
- * Register the durable model-facing special-tool face. Developer messages are
- * a UI/history channel; this context is the copy the provider actually sends
- * on every request, so the model cannot mistake the advertised schema for the
- * enabled set.
- */
+   * Register the durable model-facing tool face. Developer messages are a
+   * UI/history channel; this context is the copy the provider actually sends
+   * on every request, so the model cannot mistake the advertised schema for the
+   * enabled set. It remains present while tool-editing mode is off so the model
+   * always knows the actual default surface after a mode change.
+   */
   private installFaceContext(agent: Agent): void {
     const sessionId = agent.session.id
     if (this.faceContexts.has(sessionId)) return
     const dispose = agent.ctx.systemPrompt.context({
-      name: 'villv-helix:special-tools',
+      name: 'villv-helix:tool-face',
       order: 900,
       text: () => this.faceContextText(sessionId),
     })
@@ -347,24 +359,109 @@ export class VillVHelix extends TypertRemoteService {
 
   private faceContextText(sessionId: string): string {
     const store = this.store
-    if (store === undefined || !store.orchestrated(sessionId)) return ''
-    const labels = new Map(MANAGED_SUITES.flatMap(suite => suite.tools.map(tool => [tool.id, `${tool.nameZh}（${tool.id}）`] as const)))
-    const label = (id: string): string => labels.get(id) ?? id
-    const enabled = new Set(store.enabledTools(sessionId).filter(id => MANAGED_TOOL_IDS.has(id)))
-    const all = [...MANAGED_TOOL_IDS]
-    const official = isOfficialPreset(this.requireAgent(sessionId).session.header.agentPreset)
-    const staticIds = this.presetStaticIds.get(sessionId) ?? new Set<string>()
-    const locked = official
-      ? all.filter(id => staticIds.has(id) && !this.toolMounts.owns(sessionId, id))
-      : []
-    const dynamic = all.filter(id => !locked.includes(id))
+    if (store === undefined) return ''
+    const tools = this.faceTools(this.requireAgent(sessionId))
+    const currentIds = new Set(tools.map(tool => tool.id))
+    const previousIds = this.faceToolIds.get(sessionId)
+    const added = previousIds === undefined
+      ? []
+      : [...currentIds].filter(id => !previousIds.has(id)).sort()
+    const removed = previousIds === undefined
+      ? []
+      : [...previousIds].filter(id => !currentIds.has(id)).sort()
+    this.faceToolIds.set(sessionId, currentIds)
+
+    const label = (id: string): string => {
+      const tool = tools.find(candidate => candidate.id === id)
+      if (tool === undefined) return id
+      const name = tool.nameZh === undefined ? tool.id : `${tool.nameZh}（${tool.id}）`
+      return tool.failure === undefined ? name : `${name}（不可用：${tool.failure}）`
+    }
+    const enabled = tools.filter(tool => tool.enabled).map(tool => tool.id)
+    const disabled = tools.filter(tool => !tool.enabled).map(tool => tool.id)
+    const orchestrated = store.orchestrated(sessionId)
     return [
-      '[VillV-Helix 特殊工具面]',
-      `预设锁定（不可关闭）：${locked.map(label).join('、') || '无'}`,
-      `已启用：${dynamic.filter(id => enabled.has(id)).map(label).join('、') || '无'}`,
-      `未启用/不可用：${dynamic.filter(id => !enabled.has(id)).map(label).join('、') || '无'}`,
-      '调用规则：只有“已启用”中的特殊工具可以执行。',
+      '[VillV-Helix 工具面]',
+      `工具编辑模式：${orchestrated ? '开启' : '关闭（当前生效的是默认工具面）'}`,
+      `已启用：${enabled.map(label).join('、') || '无'}`,
+      `未启用/不可用：${disabled.map(label).join('、') || '无'}`,
+      '调用规则：只有“已启用”中的工具可以执行。',
+      `本轮新增工具：${added.map(label).join('、') || '无'}`,
+      `本轮移除工具：${removed.map(label).join('、') || '无'}`,
     ].join('\n')
+  }
+
+  /**
+   * Build the current model-facing tool surface. This is the same surface the
+   * panel renders: locked preset tools, global tools, and managed extension
+   * tools, with their actual session enablement and mount failure state.
+   * @param agent - live Agent whose scope is read.
+   * @returns the face rows in stable order.
+   */
+  private faceTools(agent: Agent): readonly FaceTool[] {
+    const store = this.requireStore()
+    const sessionId = agent.session.id
+    const global = this.globalDefinitions()
+    const agentScope = this.agentDefinitions(agent)
+    const staticIds = this.presetStaticIds.get(sessionId)
+      ?? new Set([...agentScope.keys()].filter(name => !global.has(name)))
+    const official = isOfficialPreset(agent.session.header.agentPreset)
+    const orchestrated = store.orchestrated(sessionId)
+    const allowed = new Set(store.enabledTools(sessionId))
+    const managedNames = new Map(MANAGED_SUITES.flatMap(
+      suite => suite.tools.map(tool => [tool.id, tool.nameZh] as const),
+    ))
+    const nameOf = (id: string): string | undefined => this.toolNames.get(id) ?? managedNames.get(id)
+    const tools = new Map<string, FaceTool>()
+    const add = (id: string, enabled: boolean, locked: boolean, failure?: string): void => {
+      if (tools.has(id)) return
+      const nameZh = nameOf(id)
+      tools.set(id, {
+        id,
+        ...(nameZh === undefined ? {} : { nameZh }),
+        enabled,
+        locked,
+        ...(failure === undefined ? {} : { failure }),
+      })
+    }
+
+    // Locked preset rows. While editing mode is off, every preset static tool
+    // is part of the default surface and executes without the Helix gate.
+    const lockedStaticIds = orchestrated && !official
+      ? new Set([...staticIds].filter(name => !MANAGED_TOOL_IDS.has(name)))
+      : staticIds
+    for (const name of lockedStaticIds) {
+      if (agentScope.has(name)) add(name, true, true)
+    }
+
+    // Every global tool is listed, including disabled ones.
+    for (const name of [...global.keys()].sort()) {
+      add(name, !orchestrated || allowed.has(name), false)
+    }
+
+    // While editing, every managed-suite declaration is visible: enabled tools
+    // execute, disabled tools fail as UNKNOWN_TOOL, and missing packages are
+    // reported as unavailable rather than silently disappearing.
+    if (orchestrated) {
+      for (const suite of MANAGED_SUITES) {
+        for (const tool of suite.tools) {
+          if ((official && staticIds.has(tool.id)) || global.has(tool.id)) continue
+          const owned = this.toolMounts.owns(sessionId, tool.id)
+          const present = agentScope.has(tool.id)
+          const failure = this.toolMounts.failure(sessionId, tool.id)
+            ?? (owned || present ? undefined : '工具不可用')
+          add(tool.id, allowed.has(tool.id) && failure === undefined, false, failure)
+        }
+      }
+    }
+
+    // Preserve any agent-scoped tool not classified above, so the face is the
+    // complete surface rather than an allow-list of Helix-owned names.
+    for (const name of [...agentScope.keys()].sort()) {
+      if (global.has(name) || tools.has(name) || MANAGED_TOOL_IDS.has(name)) continue
+      add(name, true, false)
+    }
+    return [...tools.values()]
   }
 
   /** Reinstall every live Agent's stored deny mask and managed mounts when they differ. */

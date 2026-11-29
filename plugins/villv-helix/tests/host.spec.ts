@@ -14,6 +14,8 @@ import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import {
   mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -57,6 +59,12 @@ async function setup(options: { stateDir?: string; sessionId?: string; enableToo
   return { ctx, stateDir, agent, fiber }
 }
 
+async function faceFor(env: Env): Promise<string> {
+  const scope = scopeOf(env.agent.ctx)
+  if (scope === undefined) throw new Error('test Agent has no scope')
+  return renderContextSnapshot(await env.ctx.systemPrompt.assemble({ scope }))
+}
+
 describe('snapshot', () => {
   it('reports one live session and its enabled global tools', async () => {
     const env = await setup()
@@ -75,6 +83,51 @@ describe('snapshot', () => {
   it('refuses an unknown session', async () => {
     const env = await setup()
     await expect(env.ctx.villvHelix.list('missing')).rejects.toMatchObject({ code: 'villvHelix/SESSION_NOT_FOUND' })
+  })
+})
+
+describe('model-facing tool face', () => {
+  it('lists the full tool surface and announces mode changes', async () => {
+    const env = await setup()
+    const enabledFace = await faceFor(env)
+    expect(enabledFace).toContain('[VillV-Helix 工具面]')
+    expect(enabledFace).toContain('工具编辑模式：开启')
+    expect(enabledFace).toContain('已启用：')
+    expect(enabledFace).toContain('alpha_tool')
+    expect(enabledFace).not.toContain('特殊工具面')
+
+    await env.ctx.villvHelix.setMode('s1', false)
+    const defaultFace = await faceFor(env)
+    expect(defaultFace).toContain('工具编辑模式：关闭（当前生效的是默认工具面）')
+    expect(defaultFace).toContain('alpha_tool')
+
+    await env.ctx.villvHelix.setMode('s1', true)
+    expect(await faceFor(env)).toContain('工具编辑模式：开启')
+  })
+
+  it('reports tools added and removed since the previous face', async () => {
+    const env = await setup()
+    await faceFor(env)
+
+    const dispose = env.ctx.tools.register(defineTool({
+      name: 'beta_tool',
+      description: 'Beta test operation.',
+      parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => text(String(value)) },
+      async execute() { return 'beta' },
+    }))
+    expect(await faceFor(env)).toContain('本轮新增工具：beta_tool')
+
+    dispose()
+    expect(await faceFor(env)).toContain('本轮移除工具：beta_tool')
+  })
+
+  it('moves a disabled global tool into the unavailable section', async () => {
+    const env = await setup()
+    await env.ctx.villvHelix.setTool('s1', 'alpha_tool', false)
+    const face = await faceFor(env)
+    expect(face).toContain('未启用/不可用：')
+    expect(face).toContain('alpha_tool')
   })
 })
 

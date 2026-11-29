@@ -13,7 +13,7 @@ It does **not** own context events. Those live in [`@elysia/context-gate`](../co
 | Surface | Responsibility |
 |---|---|
 | Host service `villvHelix` | Reads real tool definitions, installs per-session `tools.restrict()` deny masks, mounts managed tool suites, gates custom-preset static tools, and persists tool-face state |
-| Tool face | Official preset static tools are locked; custom preset static tools are gated without duplicate registration; managed extension tools keep stable declarations |
+| Tool face | Official preset static tools are locked; custom preset static tools are gated without duplicate registration; managed extension tools keep stable declarations. The model-facing runtime context lists the complete enabled/disabled surface and reports tools added or removed since the previous face. |
 | State document | Per-session tool-editing flag, enabled tools, disabled tools, tool-group preset library; legacy context fields are ignored |
 | View `helix-tools` | Tool categories, static card, bulk selection, draft/save, tool-group presets |
 | View `helix-preset` | Current preset static tools, system prompt, prompt-file preview (read-only) |
