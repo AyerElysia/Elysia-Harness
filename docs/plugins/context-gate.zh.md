@@ -182,7 +182,7 @@ tag?
 - 高频 timer 走 batch，不逐 tick 唤醒；
 - 错过多轮只补一次；
 - 重启后重建 nextDue；
-- `maxFires` + `autoDelete` 达到次数后删除定义并清理该 timer 的待投递队列；
+- `maxFires` + `autoDelete` 达到次数后进入延迟回收：最后一次事件先留在队列里，等 owner 消费（或 TTL 兜底处理）后定义才删除；日志按 delivered → consumed 顺序保留；
 - `tag` 用于批量清理，历史日志保留。
 
 ### 6.2 TimerPreset
@@ -220,6 +220,7 @@ AbsenceTimer
 - 只要事件**发布到 ContextGate**就更新 lastSeen；
 - 超过 quietMs 触发一次，注入 owner；
 - 触发后等该 kind 再次出现才重新武装；
+- `maxFires` + `autoDelete` 与 timer 相同：最后一次提醒消费 / TTL 兜底后才删除 watcher；
 - 重启后按 lastSeen 计算剩余等待；
 - 长期安静后新建 timer，按创建时间与全局 lastSeen 计算；
 - timer 事件默认不计入 absence，避免自触发。
@@ -287,7 +288,7 @@ kind: agent.script.<ruleId>
 - 生成事件允许多会话订阅，初始可见性由 owner 决定；
 - 不允许规则消费自己生成的因果链，防自触发循环；
 - `autoSubscribe` 默认 true，创建后自动订阅 owner；显式订阅/取消订阅工具与面板按钮可覆盖；
-- `autoDelete` + `maxFires` 达到次数后删除规则、注销生成 kind、清理订阅与队列，历史日志保留。
+- `autoDelete` + `maxFires` 达到次数后同样先投递最终生成事件，等它被消费 / 丢弃 / TTL 兜底后再删除规则、注销生成 kind、清理订阅与剩余队列，历史日志保留。
 
 ## 8. 视图
 
@@ -382,11 +383,16 @@ session_read
 session_send
 session_create
 context_cleanup
+context_events
 ```
 
 群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供，不作为独立模型工具暴露。
 
-列表工具返回 `id` / `name` / `type` / `enabled` / `nextDue` / `firedCount` / `remainingFires` 等操作字段。
+列表工具返回 `id` / `name` / `type` / `enabled` / `nextDue` / `firedCount` / `remainingFires` 等操作字段，并支持 `limit` / `offset` 翻页，避免一次输出过多。
+
+创建类工具的 message 必须带新定义 id。`session_list` 的 message 列出每个成员的 `sessionId`、title、运行状态；`session_read` 的 message 带目标 title 与首条 / 末条消息的角色、时间、摘要；`session_send` 的 message 列出失败目标的 id、title 和原因，`targets` 可写 `@group` 但必须同时传 `confirmGroup=true` 才会群发；`session_create` 返回实际 title / preset / workspace。
+
+`context_cleanup` 支持 `dryRun=true`：只返回匹配到的 id 与名称，不修改任何定义；确认后再调用一次执行。`context_events` 是只读日志查询，按 session / kind / rule / outcome / 时间过滤，返回 limit 内记录、扫描数与截断标记，失败行带原因。
 
 创建 timer / absence / rule 时可选 `targetSession`；不传默认当前会话，传入必须同群组。
 

@@ -34,6 +34,7 @@ export type ContextGateErrorCode =
   | 'TARGET_OUT_OF_GROUP'
   | 'SESSION_OUT_OF_GROUP'
   | 'CLEANUP_INVALID'
+  | 'QUERY_INVALID'
 
 /** One refusal with its code and optional JSON details. */
 export class ContextGateError extends Error {
@@ -113,5 +114,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'contextGate/SESSION_OUT_OF_GROUP': Readonly<Record<string, unknown>> | undefined
     /** A cleanup selector is invalid. */
     'contextGate/CLEANUP_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** A read-only event-log query is invalid. */
+    'contextGate/QUERY_INVALID': Readonly<Record<string, unknown>> | undefined
   }
 }

@@ -65,7 +65,7 @@ describe('session tools', () => {
     expect(read.messages[0]?.text).toBe('history of s2')
     await expect(tools.read('s1', 's3', 10, signal)).rejects.toMatchObject({ code: 'SESSION_OUT_OF_GROUP' })
     const sent = await tools.send('s1', ['s2'], 'hello', signal)
-    expect(sent).toEqual([{ sessionId: 's2', accepted: true }])
+    expect(sent).toEqual([{ sessionId: 's2', title: 'T', accepted: true }])
     expect(prompts).toEqual([{ sessionId: 's2', text: 'hello' }])
     await expect(tools.send('s1', ['s3'], 'x', signal)).rejects.toMatchObject({ code: 'SESSION_OUT_OF_GROUP' })
     const created = await tools.create('s1', { title: '新会话' }, signal)

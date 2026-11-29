@@ -129,6 +129,7 @@ export class SessionTools {
   /** Read one visible history page inside the group boundary. */
   async read(callerSessionId: string, targetSessionId: string, maxMessages: number, signal: AbortSignal): Promise<{
     readonly sessionId: string
+    readonly title?: string
     readonly messages: readonly SessionMessage[]
     readonly hasMore: boolean
   }> {
@@ -148,7 +149,13 @@ export class SessionTools {
       if (text === '') continue
       messages.push({ seq: event.seq, time: event.time, role, text })
     }
-    return { sessionId: targetSessionId, messages: messages.slice(-limit), hasMore: page.hasMore }
+    const title = await this.titleOf(targetSessionId, signal)
+    return {
+      sessionId: targetSessionId,
+      ...(title === undefined ? {} : { title }),
+      messages: messages.slice(-limit),
+      hasMore: page.hasMore,
+    }
   }
 
   /** Send one direct user message to one or more group members. */
@@ -160,6 +167,7 @@ export class SessionTools {
     for (const target of unique) this.authorize(callerSessionId, target)
     const results: SessionSendResult[] = []
     for (const target of unique) {
+      const title = await this.titleOf(target, signal)
       try {
         await this.controller().prompt({
           requestId: randomUUID(),
@@ -167,10 +175,11 @@ export class SessionTools {
           mode: 'queue',
           content: [{ type: 'text', text: content }],
         }, signal)
-        results.push({ sessionId: target, accepted: true })
+        results.push({ sessionId: target, ...(title === undefined ? {} : { title }), accepted: true })
       } catch (error: unknown) {
         results.push({
           sessionId: target,
+          ...(title === undefined ? {} : { title }),
           accepted: false,
           error: error instanceof Error ? error.message : String(error),
         })
@@ -236,6 +245,7 @@ export class SessionTools {
       throw new ContextGateError('GROUP_INVALID', `session creation failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     const warnings: string[] = []
+    let appliedTitle: string | undefined
     if (spec.model !== undefined && spec.provider !== undefined) {
       try {
         await this.controller().selectModel({
@@ -250,11 +260,13 @@ export class SessionTools {
     }
     if (spec.title !== undefined && spec.title.trim() !== '') {
       try {
-        await this.controller().rename({ sessionId: created.sessionId, title: spec.title })
+        const renamed = await this.controller().rename({ sessionId: created.sessionId, title: spec.title })
+        appliedTitle = renamed.title
       } catch (error: unknown) {
         warnings.push(`title was not applied: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+    if (appliedTitle === undefined) appliedTitle = await this.titleOf(created.sessionId, signal)
     let assignedGroupId = groupId
     if (groupId !== undefined) {
       try {
@@ -279,7 +291,7 @@ export class SessionTools {
         model: selected.model,
         ...(selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort }),
       }),
-      ...(spec.title === undefined ? {} : { title: spec.title }),
+      ...(appliedTitle === undefined ? {} : { title: appliedTitle }),
       ...(warnings.length === 0 ? {} : { warnings }),
     }
   }
@@ -295,14 +307,7 @@ export class SessionTools {
 
   /** Resolve one summary with its title and group metadata. */
   private async info(row: SummaryLike, groupId: string | undefined, signal: AbortSignal): Promise<SessionInfo> {
-    let title: string | undefined
-    try {
-      const projections = await this.controller().projections({ sessionId: row.sessionId }, signal)
-      const value = projections === null ? undefined : projections.values.title
-      if (typeof value === 'string' && value !== '') title = value
-    } catch {
-      title = undefined
-    }
+    const title = await this.titleOf(row.sessionId, signal)
     const groupName = groupId === undefined ? undefined : this.store.group(groupId)?.name
     return {
       sessionId: row.sessionId,
@@ -313,6 +318,17 @@ export class SessionTools {
       updatedAt: row.updatedAt,
       ...(groupId === undefined ? {} : { groupId }),
       ...(groupName === undefined ? {} : { groupName }),
+    }
+  }
+
+  /** Read one session's projected title without failing the caller. */
+  private async titleOf(sessionId: string, signal: AbortSignal): Promise<string | undefined> {
+    try {
+      const projections = await this.controller().projections({ sessionId }, signal)
+      const value = projections === null ? undefined : projections.values.title
+      return typeof value === 'string' && value !== '' ? value : undefined
+    } catch {
+      return undefined
     }
   }
 }

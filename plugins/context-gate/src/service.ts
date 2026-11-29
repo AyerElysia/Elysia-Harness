@@ -15,17 +15,20 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupResult, ContextEntry, ContextEventInput,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
   ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
-  EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot, GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
+  EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
+  GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
 } from './types.ts'
 import { ContextBus, type ContextDefaults } from './context-bus.ts'
 import { ContextGateStore } from './state.ts'
 import { TimeEngine } from './time-engine.ts'
 import { RuleEngine } from './rules.ts'
+import { ruleKind } from './rules.ts'
 import { GroupService, normalizeGroupName } from './groups.ts'
 import { SessionTools } from './session-tools.ts'
+import { ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, TIMER_EVENT_KIND } from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -745,6 +748,23 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
+  /**
+   * Query the retained context-event log without mutating anything.
+   * @param sessionId - caller session; results are limited to its session group.
+   * @param filter - optional session/kind/rule/outcome/time filters and a limit.
+   * @returns matching rows, the number scanned, and whether the limit truncated them.
+   */
+  @Remote('queryEvents')
+  async queryEvents(sessionId: string, filter: EventQueryFilter = {}): Promise<EventQueryResult> {
+    try {
+      await this.ready
+      await this.requireKnownSession(sessionId)
+      return this.runEventQuery(sessionId, filter)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
   /** Session tools: group members. */
   async sessionList(sessionId: string, signal: AbortSignal): Promise<readonly SessionInfo[]> {
     await this.ready
@@ -755,6 +775,7 @@ export class ContextGate extends TypertRemoteService {
   /** Session tools: one history page. */
   async sessionRead(sessionId: string, targetSessionId: string, maxMessages: number, signal: AbortSignal): Promise<{
     readonly sessionId: string
+    readonly title?: string
     readonly messages: readonly SessionMessage[]
     readonly hasMore: boolean
   }> {
@@ -775,6 +796,13 @@ export class ContextGate extends TypertRemoteService {
     await this.ready
     this.requireAgent(sessionId)
     return await this.requireSessionTools().create(sessionId, spec, signal)
+  }
+
+  /** Read-only event-log query used by the context_events tool. */
+  async events(sessionId: string, filter: EventQueryFilter): Promise<EventQueryResult> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    return this.runEventQuery(sessionId, filter)
   }
 
   /** Open the document, compose the bus and engines, and own their teardown. */
@@ -811,10 +839,11 @@ export class ContextGate extends TypertRemoteService {
       maxSnapshotBytes: this.config.maxSnapshotBytes,
       batchMs: this.config.batchMs,
       maxWaitMs: this.config.maxWaitMs,
+      onSettled: async (_outcome, event) => { await this.handleSettled(event) },
     })
     const engine = new TimeEngine({
       store,
-      deliver: async (sessionId, input) => { await bus.deliverDirect(sessionId, input) },
+      deliver: async (sessionId, input) => await bus.deliverDirect(sessionId, input),
       onError: (message) => { this.ctx.logger.warn(`context-gate: ${message}`) },
       maxTimersPerSession: this.config.maxTimersPerSession,
       maxPresets: this.config.maxPresets,
@@ -935,6 +964,40 @@ export class ContextGate extends TypertRemoteService {
     return target
   }
 
+  /** Read-only log query scoped to the caller's session group. */
+  private runEventQuery(callerSessionId: string, filter: EventQueryFilter): EventQueryResult {
+    const scope = this.cleanupScope(callerSessionId)
+    if (filter.sessionId !== undefined && !scope.has(filter.sessionId)) {
+      throw new ContextGateError('SESSION_OUT_OF_GROUP', `session ${JSON.stringify(filter.sessionId)} is outside the caller's session group`, {
+        callerSessionId, targetSessionId: filter.sessionId,
+      })
+    }
+    const sessions = filter.sessionId === undefined ? [...scope] : [filter.sessionId]
+    const kind = filter.ruleId === undefined ? filter.kind : ruleKind(filter.ruleId)
+    const since = filter.since === undefined ? undefined : parseQueryInstant(filter.since, 'since')
+    const until = filter.until === undefined ? undefined : parseQueryInstant(filter.until, 'until')
+    const limit = Math.max(1, Math.min(200, Math.trunc(filter.limit ?? 50)))
+    const store = this.requireStore()
+    const rows: EventQueryRow[] = []
+    let scanned = 0
+    for (const sid of sessions) {
+      for (const entry of store.events(sid)) {
+        scanned += 1
+        if (kind !== undefined && entry.kind !== kind) continue
+        if (filter.outcome !== undefined && entry.outcome !== filter.outcome) continue
+        if (since !== undefined && entry.at < since) continue
+        if (until !== undefined && entry.at > until) continue
+        rows.push({
+          ...entry,
+          sessionId: sid,
+          ...(entry.outcome === 'failed' && entry.detail !== undefined ? { failureReason: entry.detail } : {}),
+        })
+      }
+    }
+    rows.sort((left, right) => right.at - left.at)
+    return { rows: rows.slice(0, limit), scanned, truncated: rows.length > limit }
+  }
+
   /** Bulk-remove matching definitions and purge rule-generated routing. */
   private async runCleanup(callerSessionId: string, filter: CleanupFilter): Promise<CleanupResult> {
     const kinds = new Set<CleanupKind>(filter.kinds ?? ['timer', 'preset', 'absence', 'rule'])
@@ -946,6 +1009,7 @@ export class ContextGate extends TypertRemoteService {
     const name = filter.name?.trim().toLowerCase()
     const tag = filter.tag?.trim().toLowerCase()
     const testData = filter.testData === true
+    const dryRun = filter.dryRun === true
     if (!testData && (name === undefined || name === '') && (tag === undefined || tag === '')) {
       throw new ContextGateError('CLEANUP_INVALID', 'cleanup needs name, tag, or testData=true')
     }
@@ -962,41 +1026,56 @@ export class ContextGate extends TypertRemoteService {
       return true
     }
     const store = this.requireStore()
-    const rules = this.requireRules()
-    const removed: Record<CleanupKind, string[]> = { timer: [], preset: [], absence: [], rule: [] }
+    const matched: Record<CleanupKind, { id: string; name: string; tag?: string }[]> = {
+      timer: [], preset: [], absence: [], rule: [],
+    }
     if (kinds.has('timer')) {
       for (const timer of store.timers()) {
-        if (!inScope(timer.ownerSessionId)) continue
-        if (!matches(timer)) continue
-        await store.purgeDirectQueue('agent.timer', 'timerId', timer.id)
-        await store.removeTimer(timer.id)
-        removed.timer.push(timer.id)
+        if (!inScope(timer.ownerSessionId) || !matches(timer)) continue
+        matched.timer.push({ id: timer.id, name: timer.name, ...(timer.tag === undefined ? {} : { tag: timer.tag }) })
       }
     }
     if (kinds.has('preset')) {
       for (const preset of store.presets()) {
-        if (!inScope(preset.ownerSessionId)) continue
-        if (!matches(preset)) continue
-        await store.removePreset(preset.id)
-        removed.preset.push(preset.id)
+        if (!inScope(preset.ownerSessionId) || !matches(preset)) continue
+        matched.preset.push({ id: preset.id, name: preset.name, ...(preset.tag === undefined ? {} : { tag: preset.tag }) })
       }
     }
     if (kinds.has('absence')) {
       for (const absence of store.absences()) {
-        if (!inScope(absence.ownerSessionId)) continue
-        if (!matches({ ...absence, name: absence.name ?? '' })) continue
-        await store.purgeDirectQueue('agent.absence', 'absenceId', absence.id)
-        await store.removeAbsence(absence.id)
-        removed.absence.push(absence.id)
+        const display = { name: absence.name ?? '', ...(absence.tag === undefined ? {} : { tag: absence.tag }) }
+        if (!inScope(absence.ownerSessionId) || !matches(display)) continue
+        matched.absence.push({ id: absence.id, name: absence.name ?? '(未命名)', ...(absence.tag === undefined ? {} : { tag: absence.tag }) })
       }
     }
     if (kinds.has('rule')) {
       for (const rule of store.rules()) {
-        if (!inScope(rule.ownerSessionId)) continue
-        if (!matches(rule)) continue
-        await rules.removeRule(rule.id)
-        removed.rule.push(rule.id)
+        if (!inScope(rule.ownerSessionId) || !matches(rule)) continue
+        matched.rule.push({ id: rule.id, name: rule.name, ...(rule.tag === undefined ? {} : { tag: rule.tag }) })
       }
+    }
+    if (dryRun) {
+      return { removed: { timer: [], preset: [], absence: [], rule: [] }, dryRun: true, preview: matched }
+    }
+    const rules = this.requireRules()
+    const removed: Record<CleanupKind, string[]> = { timer: [], preset: [], absence: [], rule: [] }
+    for (const entry of matched.timer) {
+      await store.purgeDirectQueue('agent.timer', 'timerId', entry.id)
+      await store.removeTimer(entry.id)
+      removed.timer.push(entry.id)
+    }
+    for (const entry of matched.preset) {
+      await store.removePreset(entry.id)
+      removed.preset.push(entry.id)
+    }
+    for (const entry of matched.absence) {
+      await store.purgeDirectQueue('agent.absence', 'absenceId', entry.id)
+      await store.removeAbsence(entry.id)
+      removed.absence.push(entry.id)
+    }
+    for (const entry of matched.rule) {
+      await rules.removeRule(entry.id)
+      removed.rule.push(entry.id)
     }
     return { removed }
   }
@@ -1010,6 +1089,22 @@ export class ContextGate extends TypertRemoteService {
     scope.add(group.ownerSessionId)
     for (const memberId of group.memberSessionIds) scope.add(memberId)
     return scope
+  }
+
+  /**
+   * Route one settled queued event to the engine that owns its definition.
+   * @param event - the consumed or dropped event.
+   */
+  private async handleSettled(event: ContextEvent): Promise<void> {
+    try {
+      if (event.kind === TIMER_EVENT_KIND || event.kind === ABSENCE_EVENT_KIND) {
+        await this.engine?.settlePendingRetire(event)
+      } else if (event.kind.startsWith(RULE_KIND_PREFIX)) {
+        await this.rules?.settlePendingRetire(event)
+      }
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`context-gate: retire after settle failed: ${describeError(error)}`)
+    }
   }
 
   private requireAgent(sessionId: string): Agent {
@@ -1131,6 +1226,15 @@ export class ContextGate extends TypertRemoteService {
  */
 function latestFutureRuleTime(store: ContextGateStore): number {
   return store.futureSubscriptions().reduce((latest, rule) => Math.max(latest, rule.createdAt), 0)
+}
+
+/** Parse one ISO-8601 query bound. */
+function parseQueryInstant(value: string, label: string): number {
+  const epoch = Date.parse(value)
+  if (!Number.isFinite(epoch)) {
+    throw new ContextGateError('QUERY_INVALID', `${label} must be an ISO-8601 instant`, { label })
+  }
+  return epoch
 }
 
 /**

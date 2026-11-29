@@ -14,9 +14,9 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterSchemaSpec, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, EventQueryFilter, EventQueryResult, EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
   RuleCondition, RuleScript, RuleTestResult, RuleTrigger, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
-  TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, SessionCreateResult, SessionInfo,
+  TimerSchedule, TimerSnapshot, CleanupFilter, CleanupKind, CleanupResult, SessionCreateResult, SessionInfo,
   SessionMessage, SessionSendResult,
 } from './types.ts'
 import { ContextGateError, describeError } from './errors.ts'
@@ -65,6 +65,7 @@ export interface ContextGateToolManager {
   sessionList(sessionId: string, signal: AbortSignal): Promise<readonly SessionInfo[]>
   sessionRead(sessionId: string, targetSessionId: string, maxMessages: number, signal: AbortSignal): Promise<{
     readonly sessionId: string
+    readonly title?: string
     readonly messages: readonly SessionMessage[]
     readonly hasMore: boolean
   }>
@@ -81,6 +82,8 @@ export interface ContextGateToolManager {
   }, signal: AbortSignal): Promise<SessionCreateResult>
   /** Bulk cleanup by kinds/name/tag or test data. */
   cleanup(sessionId: string, filter: CleanupFilter): Promise<CleanupResult>
+  /** Read-only recent event log query. */
+  events(sessionId: string, filter: EventQueryFilter): Promise<EventQueryResult>
 }
 
 /** Chinese display name of every tool, registered with the orchestrator when present. */
@@ -113,6 +116,7 @@ export const TOOL_NAME_ZH: Readonly<Record<string, string>> = {
   session_send: '发送会话消息',
   session_create: '创建会话',
   context_cleanup: '批量清理定义',
+  context_events: '查询事件日志',
 }
 
 /** Standard tool output declaration. */
@@ -220,7 +224,7 @@ function asStringArray(value: unknown, label: string): string[] {
 /**
  * Build every ContextGate tool.
  * @param manager - the Host manager implementing the operations.
- * @returns the 19 model-facing definitions.
+ * @returns every model-facing definition.
  */
 export function buildContextGateTools(manager: ContextGateToolManager): readonly ToolDefinition[] {
   const scheduleParameters: ParameterSchemaSpec = {
@@ -230,6 +234,11 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     timeZone: { type: 'string', description: 'RRULE 的 IANA 时区；省略时使用 UTC。' },
     everySeconds: { type: 'integer', description: '固定秒级间隔。四选一。' },
     expiresAt: { type: 'string', description: '可选的过期时间（ISO-8601）。' },
+  }
+
+  const listParameters: ParameterSchemaSpec = {
+    limit: { type: 'integer', description: '每类最多返回条数；默认 20，最大 100。' },
+    offset: { type: 'integer', description: '从第几个开始返回；默认 0，用于翻页。' },
   }
 
   return [
@@ -250,7 +259,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
       async (args, exec) => {
         try {
           const timer = await manager.createTimer(sessionOf(exec), timerDraft(args), optionalString(args, 'targetSession'))
-          return { message: `已创建定时器「${timer.name}」，下次触发：${formatInstant(timer.nextDueAt)}。`, data: json(timer) }
+          return { message: `已创建定时器「${timer.name}」（id: ${timer.id}），下次触发：${formatInstant(timer.nextDueAt)}。`, data: json(timer) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -258,19 +267,24 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'timer_list',
-      '列出当前会话的定时器、可采用的定时预设和安静提醒。纯时间事件使用 timer_*；条件或脚本请使用 event_rule_*。',
-      {},
-      async (_args, exec) => {
+      '列出当前会话的定时器、可采用的定时预设和安静提醒。纯时间事件使用 timer_*；条件或脚本请使用 event_rule_*。'
+        + ' 列表支持 limit/offset 翻页，避免一次输出过多。',
+      { ...listParameters },
+      async (args, exec) => {
         try {
           const snapshot = await manager.timers(sessionOf(exec))
+          const timers = pageOf(snapshot.timers, args['limit'], args['offset'])
+          const presets = pageOf(snapshot.presets, args['limit'], args['offset'])
+          const absences = pageOf(snapshot.absences, args['limit'], args['offset'])
           return {
-            message: `当前会话有 ${String(snapshot.timers.length)} 个定时器、${String(snapshot.presets.length)} 个定时预设、`
-              + `${String(snapshot.absences.length)} 个安静提醒。`,
+            message: formatTimerList(snapshot, timers, presets, absences),
             data: json({
               now: snapshot.now,
-              timers: snapshot.timers.map(timerListRow),
-              presets: snapshot.presets.map(presetListRow),
-              absences: snapshot.absences.map(absenceListRow),
+              timers: timers.items.map(timerListRow),
+              presets: presets.items.map(presetListRow),
+              absences: absences.items.map(absenceListRow),
+              totals: { timers: timers.total, presets: presets.total, absences: absences.total },
+              truncated: timers.truncated || presets.truncated || absences.truncated,
             }),
           }
         } catch (error: unknown) {
@@ -348,7 +362,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
       async (args, exec) => {
         try {
           const preset = await manager.createTimerPreset(sessionOf(exec), timerDraft(args))
-          return { message: `已创建定时预设「${preset.name}」。`, data: json(preset) }
+          return { message: `已创建定时预设「${preset.name}」（id: ${preset.id}）。`, data: json(preset) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -356,14 +370,15 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'timer_preset_list',
-      '列出可采用的定时预设。预设只保存时间与内容模板，不保存任何会话实例状态。',
-      {},
-      async (_args, exec) => {
+      '列出可采用的定时预设。预设只保存时间与内容模板，不保存任何会话实例状态。支持 limit/offset 翻页。',
+      { ...listParameters },
+      async (args, exec) => {
         try {
           const snapshot = await manager.timers(sessionOf(exec))
+          const page = pageOf(snapshot.presets, args['limit'], args['offset'])
           return {
-            message: snapshot.presets.length === 0 ? '当前没有定时预设。' : `共有 ${String(snapshot.presets.length)} 个定时预设。`,
-            data: json(snapshot.presets.map(presetListRow)),
+            message: page.total === 0 ? '当前没有定时预设。' : formatPresetList(page),
+            data: json({ presets: page.items.map(presetListRow), total: page.total, truncated: page.truncated }),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -439,7 +454,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
             ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
           }, optionalString(args, 'targetSession'))
-          return { message: `已创建安静提醒，观察 ${absence.kinds.join(' / ')}。`, data: json(absence) }
+          return { message: `已创建安静提醒（id: ${absence.id}），观察 ${absence.kinds.join(' / ')}。`, data: json(absence) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -447,14 +462,15 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'absence_list',
-      '列出当前会话的安静提醒。每个提醒在触发后会等待被观察的事件再次出现才重新武装。',
-      {},
-      async (_args, exec) => {
+      '列出当前会话的安静提醒。每个提醒在触发后会等待被观察的事件再次出现才重新武装。支持 limit/offset 翻页。',
+      { ...listParameters },
+      async (args, exec) => {
         try {
           const snapshot = await manager.timers(sessionOf(exec))
+          const page = pageOf(snapshot.absences, args['limit'], args['offset'])
           return {
-            message: snapshot.absences.length === 0 ? '当前没有安静提醒。' : `共有 ${String(snapshot.absences.length)} 个安静提醒。`,
-            data: json(snapshot.absences.map(absenceListRow)),
+            message: page.total === 0 ? '当前没有安静提醒。' : formatAbsenceList(page),
+            data: json({ absences: page.items.map(absenceListRow), total: page.total, truncated: page.truncated }),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -530,14 +546,15 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'event_rule_list',
-      '列出当前会话的事件规则及其运行状态。原始内部事件不会出现在订阅面板，只有规则生成的 agent.script.* 事件可订阅。',
-      {},
-      async (_args, exec) => {
+      '列出当前会话的事件规则及其运行状态。原始内部事件不会出现在订阅面板，只有规则生成的 agent.script.* 事件可订阅。支持 limit/offset 翻页。',
+      { ...listParameters },
+      async (args, exec) => {
         try {
           const rules = await manager.rulesFor(sessionOf(exec))
+          const page = pageOf(rules, args['limit'], args['offset'])
           return {
-            message: rules.length === 0 ? '当前没有事件规则。' : `共有 ${String(rules.length)} 条事件规则。`,
-            data: json(rules.map(ruleListRow)),
+            message: page.total === 0 ? '当前没有事件规则。' : formatRuleList(page),
+            data: json({ rules: page.items.map(ruleListRow), total: page.total, truncated: page.truncated }),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -653,14 +670,15 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_list',
-      '列出当前会话所在会话群组的成员。无群组时只返回当前会话；不会返回其他群组。',
-      {},
-      async (_args, exec) => {
+      '列出当前会话所在会话群组的成员。无群组时只返回当前会话；不会返回其他群组。支持 limit/offset 翻页。',
+      { ...listParameters },
+      async (args, exec) => {
         try {
           const sessions = await manager.sessionList(sessionOf(exec), exec.signal)
+          const page = pageOf(sessions, args['limit'], args['offset'])
           return {
-            message: sessions.length === 0 ? '当前会话没有可列出的群组成员。' : `共有 ${String(sessions.length)} 个群组成员。`,
-            data: json(sessions),
+            message: page.total === 0 ? '当前会话没有可列出的群组成员。' : formatSessionList(page),
+            data: json({ sessions: page.items, total: page.total, truncated: page.truncated }),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -679,7 +697,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const result = await manager.sessionRead(
             sessionOf(exec), String(args['targetSession']), Number(args['maxMessages'] ?? 20), exec.signal,
           )
-          return { message: `读取 ${String(result.messages.length)} 条消息。`, data: json(result) }
+          return { message: formatSessionRead(result), data: json(result) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -687,18 +705,52 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_send',
-      '向当前会话群组内一个或多个会话直接发送用户消息，不需要逐会话配置订阅。跨群组目标会被拒绝。',
+      '向当前会话群组内一个或多个会话直接发送用户消息，不需要逐会话配置订阅。targets 可包含 "@group" 表示群组内除自己外的全部成员，必须再传 confirmGroup=true 确认。跨群组目标会被拒绝。',
       {
-        targets: { type: 'array', required: true, items: { type: 'string' }, description: '目标会话 id 列表。' },
+        targets: {
+          type: 'array',
+          required: true,
+          items: { type: 'string' },
+          description: '目标会话 id 列表；可包含 "@group" 表示群组内除自己外的所有成员（需 confirmGroup=true）。',
+        },
         text: { type: 'string', required: true, description: '发送的正文。' },
+        confirmGroup: { type: 'boolean', description: 'targets 含 "@group" 时必须为 true 才会真正群发；否则只返回将发送的成员列表。' },
       },
       async (args, exec) => {
         try {
-          const results = await manager.sessionSend(
-            sessionOf(exec), asStringArray(args['targets'], 'targets'), String(args['text']), exec.signal,
-          )
+          const caller = sessionOf(exec)
+          const requested = asStringArray(args['targets'], 'targets')
+          const wantsGroup = requested.includes('@group')
+          let targets = requested.filter(target => target !== '@group')
+          let groupNote = ''
+          if (wantsGroup) {
+            const members = await manager.sessionList(caller, exec.signal)
+            const groupTargets = members.map(member => member.sessionId).filter(id => id !== caller)
+            const preview = members
+              .filter(member => member.sessionId !== caller)
+              .map(member => `${member.sessionId}${member.title === undefined ? '' : `「${member.title}」`}`)
+            if (args['confirmGroup'] !== true) {
+              return {
+                message: `@group 将向当前会话群组的 ${String(groupTargets.length)} 个其他成员群发：${preview.join('、') || '（无）'}。`
+                  + '这是群发操作，本次未发送；请带上 confirmGroup=true 再调用。',
+                data: json({ requiresConfirmation: true, groupMembers: members }),
+              }
+            }
+            targets = [...new Set([...targets, ...groupTargets])]
+            groupNote = `（@group 群发已确认，成员 ${String(groupTargets.length)} 个）`
+            if (targets.length === 0) return { message: '当前群组没有其他成员，未发送。' }
+          }
+          const results = await manager.sessionSend(caller, targets, String(args['text']), exec.signal)
           const accepted = results.filter(result => result.accepted).length
-          return { message: `已发送给 ${String(accepted)} / ${String(results.length)} 个会话。`, data: json(results) }
+          const failed = results.filter(result => !result.accepted)
+          const failureText = failed.length === 0
+            ? ''
+            : ` 失败 ${String(failed.length)} 个：${failed.map(result =>
+              `${result.sessionId}${result.title === undefined ? '' : `「${result.title}」`}（${result.error ?? '未知原因'}）`).join('；')}`
+          return {
+            message: `已发送给 ${String(accepted)} / ${String(results.length)} 个会话。${failureText}${groupNote}`,
+            data: json(results),
+          }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -729,7 +781,15 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
             ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
           }, exec.signal)
-          return { message: `已创建会话 ${result.sessionId}${result.groupId === undefined ? '（无群组）' : ''}。`, data: json(result) }
+          return {
+            message: `已创建会话 ${result.sessionId}`
+              + `${result.title === undefined ? '' : `「${result.title}」`}`
+              + `${result.agentPreset === undefined ? '' : ` · 预设 ${result.agentPreset}`}`
+              + `${result.workspace === undefined ? '' : ` · 工作区 ${result.workspace}`}`
+              + `${result.groupId === undefined ? ' · 无群组' : ` · 群组 ${result.groupId}`}`
+              + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
+            data: json(result),
+          }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -737,12 +797,13 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'context_cleanup',
-      '批量清理定时器、定时预设、安静提醒和事件规则。按 kinds/name/tag 过滤，或 testData=true 一键清理测试数据；不会删除历史日志。',
+      '批量清理定时器、定时预设、安静提醒和事件规则。按 kinds/name/tag 过滤，或 testData=true 一键清理测试数据；不会删除历史日志。dryRun=true 只预览将删除的 id 与名称，不做任何修改。',
       {
         kinds: { type: 'array', items: { type: 'string' }, description: 'timer / preset / absence / rule 的子集；省略表示全部。' },
         name: { type: 'string', description: '名称包含匹配（不区分大小写）。' },
         tag: { type: 'string', description: '标签包含匹配（不区分大小写）。' },
         testData: { type: 'boolean', description: '清理测试数据：标签以 test 开头或名称以 test/测试 开头。' },
+        dryRun: { type: 'boolean', description: '只预览匹配到的定义（返回 id/名称），不删除任何内容。' },
       },
       async (args, exec) => {
         try {
@@ -754,10 +815,52 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['name'] === undefined ? {} : { name: String(args['name']) }),
             ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
             ...(args['testData'] === undefined ? {} : { testData: args['testData'] === true }),
+            ...(args['dryRun'] === undefined ? {} : { dryRun: args['dryRun'] === true }),
           }
           const result = await manager.cleanup(sessionOf(exec), filter)
+          if (result.dryRun === true) {
+            return { message: formatCleanupPreview(result), data: json(result) }
+          }
           const total = Object.values(result.removed).reduce((sum, ids) => sum + ids.length, 0)
           return { message: `已清理 ${String(total)} 个定义。`, data: json(result) }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'context_events',
+      '只读查询最近的事件日志，按会话、事件类型、规则、结果和时间范围过滤。不会修改任何内容；默认最多返回 50 条。',
+      {
+        sessionId: { type: 'string', description: '只看某个会话；默认查询当前会话群组内所有会话。' },
+        kind: { type: 'string', description: '只看某个事件类型。' },
+        ruleId: { type: 'string', description: '只看某条规则生成的 agent.script.* 事件。' },
+        outcome: {
+          type: 'string',
+          description: '只看某种结果：published / delivered / consumed / failed / dropped。',
+        },
+        since: { type: 'string', description: '起始时间（ISO-8601，含）。' },
+        until: { type: 'string', description: '结束时间（ISO-8601，含）。' },
+        limit: { type: 'integer', description: '最多返回条数；默认 50，最大 200。' },
+      },
+      async (args, exec) => {
+        try {
+          const outcome = args['outcome'] === undefined ? undefined : String(args['outcome'])
+          if (outcome !== undefined
+            && !['published', 'delivered', 'consumed', 'failed', 'dropped'].includes(outcome)) {
+            throw new ContextGateError('QUERY_INVALID', 'outcome 必须是 published/delivered/consumed/failed/dropped')
+          }
+          const filter: EventQueryFilter = {
+            ...(args['sessionId'] === undefined ? {} : { sessionId: String(args['sessionId']) }),
+            ...(args['kind'] === undefined ? {} : { kind: String(args['kind']) }),
+            ...(args['ruleId'] === undefined ? {} : { ruleId: String(args['ruleId']) }),
+            ...(outcome === undefined ? {} : { outcome: outcome as NonNullable<EventQueryFilter['outcome']> }),
+            ...(args['since'] === undefined ? {} : { since: String(args['since']) }),
+            ...(args['until'] === undefined ? {} : { until: String(args['until']) }),
+            ...(args['limit'] === undefined ? {} : { limit: Number(args['limit']) }),
+          }
+          const result = await manager.events(sessionOf(exec), filter)
+          return { message: formatEventQuery(result), data: json(result) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -896,6 +999,173 @@ function asScript(value: unknown): RuleScript {
 function remainingFires(maxFires: number | undefined, firedCount: number): number | null {
   if (maxFires === undefined || maxFires <= 0) return null
   return Math.max(0, maxFires - firedCount)
+}
+
+function truncateText(text: string, max = 120): string {
+  const single = text.replaceAll('\n', ' ').trim()
+  return single.length <= max ? single : `${single.slice(0, max)}…`
+}
+
+function scheduleLabel(schedule: TimerSchedule): string {
+  switch (schedule.kind) {
+    case 'once': return `一次性 ${new Date(schedule.at).toISOString()}`
+    case 'after': return `延时 ${String(Math.round(schedule.afterMs / 1000))} 秒`
+    case 'seconds': return `每 ${String(schedule.everySeconds)} 秒`
+    case 'rrule': return `RRULE ${schedule.rrule.replaceAll('\n', ' ')}`
+  }
+}
+
+function tagSuffix(tag: string | undefined): string {
+  return tag === undefined ? '' : ` · tag=${tag}`
+}
+
+function fireProgress(maxFires: number | undefined, firedCount: number): string {
+  if (maxFires === undefined || maxFires <= 0) return `已触发 ${String(firedCount)} 次（不限）`
+  return `已触发 ${String(firedCount)}/${String(maxFires)} 次（剩余 ${String(Math.max(0, maxFires - firedCount))}）`
+}
+
+function timerListLine(timer: TimerInstance): string {
+  const state = timer.enabled ? '启用' : '暂停'
+  const pending = timer.pendingRetire === undefined ? '' : ' · 待回收（等最终事件消费）'
+  return `- ${timer.id}「${timer.name}」 ${state} · 下次 ${formatInstant(timer.nextDueAt)} · `
+    + `${fireProgress(timer.maxFires, timer.firedCount)}${tagSuffix(timer.tag)}${pending}`
+}
+
+function presetListLine(preset: TimerPreset): string {
+  return `- ${preset.id}「${preset.name}」 模板 · 可用 · ${scheduleLabel(preset.schedule)}${tagSuffix(preset.tag)}`
+}
+
+function absenceListLine(absence: AbsenceTimer): string {
+  const state = !absence.enabled ? '暂停' : absence.fired ? '已触发，待重新武装' : '启用'
+  const firedCount = absence.firedCount ?? 0
+  return `- ${absence.id}「${absence.name ?? '(未命名)'}」 ${state} · 安静 ${String(Math.round(absence.quietMs / 1000))} 秒 · `
+    + `${fireProgress(absence.maxFires, firedCount)}${tagSuffix(absence.tag)}`
+}
+
+function ruleListLine(rule: EventRule): string {
+  const state = !rule.enabled ? '暂停' : rule.pendingRetire === undefined ? '启用' : '待回收（等最终事件消费）'
+  const next = rule.trigger.kind === 'time' ? formatInstant(rule.nextDueAt ?? null) : '非时间触发'
+  return `- ${rule.id}「${rule.name}」 ${state} · 下次 ${next} · `
+    + `${fireProgress(rule.maxFires, rule.fireCount)}${tagSuffix(rule.tag)}`
+}
+
+/** One limited slice of a list and its full count. */
+interface Page<T> {
+  readonly items: readonly T[]
+  readonly total: number
+  readonly offset: number
+  readonly truncated: boolean
+}
+
+/** Slice one list with the caller's limit/offset, bounded for model output. */
+function pageOf<T>(items: readonly T[], limit: unknown, offset: unknown): Page<T> {
+  const size = Math.max(1, Math.min(100, Math.trunc(typeof limit === 'number' ? limit : 20)))
+  const start = Math.max(0, Math.trunc(typeof offset === 'number' ? offset : 0))
+  return {
+    items: items.slice(start, start + size),
+    total: items.length,
+    offset: start,
+    truncated: start + size < items.length,
+  }
+}
+
+function pageNote(total: number, shown: number, offset: number): string {
+  return total > shown ? `（显示第 ${String(offset + 1)}-${String(offset + shown)} 个 / 共 ${String(total)} 个；可用 offset 翻页）` : ''
+}
+
+function formatTimerList(
+  snapshot: TimerSnapshot,
+  timers: Page<TimerInstance>,
+  presets: Page<TimerPreset>,
+  absences: Page<AbsenceTimer>,
+): string {
+  const lines = [
+    `当前会话有 ${String(snapshot.timers.length)} 个定时器、${String(snapshot.presets.length)} 个定时预设、`
+      + `${String(snapshot.absences.length)} 个安静提醒。`,
+  ]
+  if (timers.total > 0) {
+    lines.push(`定时器${pageNote(timers.total, timers.items.length, timers.offset)}：`, ...timers.items.map(timerListLine))
+  }
+  if (presets.total > 0) {
+    lines.push(`定时预设${pageNote(presets.total, presets.items.length, presets.offset)}：`, ...presets.items.map(presetListLine))
+  }
+  if (absences.total > 0) {
+    lines.push(`安静提醒${pageNote(absences.total, absences.items.length, absences.offset)}：`, ...absences.items.map(absenceListLine))
+  }
+  return lines.join('\n')
+}
+
+function formatPresetList(page: Page<TimerPreset>): string {
+  return [`共有 ${String(page.total)} 个定时预设${pageNote(page.total, page.items.length, page.offset)}：`,
+    ...page.items.map(presetListLine)].join('\n')
+}
+
+function formatAbsenceList(page: Page<AbsenceTimer>): string {
+  return [`共有 ${String(page.total)} 个安静提醒${pageNote(page.total, page.items.length, page.offset)}：`,
+    ...page.items.map(absenceListLine)].join('\n')
+}
+
+function formatRuleList(page: Page<EventRule>): string {
+  return [`共有 ${String(page.total)} 条事件规则${pageNote(page.total, page.items.length, page.offset)}：`,
+    ...page.items.map(ruleListLine)].join('\n')
+}
+
+function formatSessionList(page: Page<SessionInfo>): string {
+  const lines = [`共有 ${String(page.total)} 个群组成员${pageNote(page.total, page.items.length, page.offset)}：`]
+  for (const session of page.items) {
+    lines.push(`- ${session.sessionId}「${session.title ?? '(无标题)'}」 · ${session.running ? '运行中' : '空闲'}`
+      + `${session.blank ? ' · 空白会话' : ''}${session.groupName === undefined ? '' : ` · 群组 ${session.groupName}`}`)
+  }
+  return lines.join('\n')
+}
+
+function formatSessionRead(result: {
+  readonly sessionId: string
+  readonly title?: string
+  readonly messages: readonly SessionMessage[]
+  readonly hasMore: boolean
+}): string {
+  const header = `会话「${result.title ?? '(无标题)'}」(${result.sessionId})：${String(result.messages.length)} 条消息`
+    + `${result.hasMore ? '（还有更早消息）' : ''}。`
+  if (result.messages.length === 0) return `${header}\n没有可显示的文本消息。`
+  const roleLabel = (role: SessionMessage['role']): string =>
+    role === 'user' ? '用户' : role === 'assistant' ? '助手' : role === 'tool' ? '工具' : '其他'
+  const line = (label: string, message: SessionMessage): string =>
+    `${label}（${roleLabel(message.role)} · ${new Date(message.time).toISOString()} · seq ${String(message.seq)}）：`
+    + truncateText(message.text)
+  const first = result.messages[0] as SessionMessage
+  const last = result.messages[result.messages.length - 1] as SessionMessage
+  return [header, line('首条', first), ...(result.messages.length === 1 ? [] : [line('末条', last)])].join('\n')
+}
+
+function formatCleanupPreview(result: CleanupResult): string {
+  const preview = result.preview ?? { timer: [], preset: [], absence: [], rule: [] }
+  const order: readonly { kind: CleanupKind; label: string }[] = [
+    { kind: 'timer', label: '定时器' }, { kind: 'preset', label: '定时预设' },
+    { kind: 'absence', label: '安静提醒' }, { kind: 'rule', label: '事件规则' },
+  ]
+  const total = order.reduce((sum, entry) => sum + preview[entry.kind].length, 0)
+  if (total === 0) return '预演：没有匹配的定义，未做任何修改。'
+  const lines = [`预演：将清理 ${String(total)} 个定义（未做任何修改）：`]
+  for (const entry of order) {
+    for (const item of preview[entry.kind]) {
+      lines.push(`- ${entry.label} ${item.id}「${item.name}」${tagSuffix(item.tag)}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+function formatEventQuery(result: EventQueryResult): string {
+  if (result.rows.length === 0) return `日志查询：没有匹配记录（已扫描 ${String(result.scanned)} 条）。`
+  const lines = [
+    `日志查询：返回 ${String(result.rows.length)} 条（已扫描 ${String(result.scanned)} 条`
+      + `${result.truncated ? '，已截断，可提高 limit 或加过滤条件' : ''}）。`,
+  ]
+  for (const row of result.rows) {
+    const detail = row.detail === undefined ? '' : `：${truncateText(row.detail)}`
+    lines.push(`- ${new Date(row.at).toISOString()} [${row.outcome}] ${row.kind} @${row.sessionId}${detail}`)
+  }
+  return lines.join('\n')
 }
 
 function timerListRow(timer: TimerInstance): Record<string, unknown> {

@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {
-  ContextVisibility, EventRule, EventRuleDraft, EventRulePatch, InternalEventName, RuleCondition, RuleScript,
+  ContextEvent, ContextVisibility, EventRule, EventRuleDraft, EventRulePatch, InternalEventName, RuleCondition, RuleScript,
   RuleTestResult, RuleTrigger, RuleTriggerContext, TimerSchedule,
 } from './types.ts'
 import { INTERNAL_EVENT_NAMES, RULE_KIND_PREFIX, RULE_SOURCE } from './constants.ts'
@@ -36,6 +36,12 @@ const MAX_TRIGGER_BYTES = 32_768
 
 /** Largest content a generated event may carry, in UTF-8 bytes. */
 const MAX_GENERATED_BYTES = 32_768
+
+/** TTL a generated kind observes; a pending retire waits this long for consumption. */
+const RULE_RETIRE_TTL_MS = 15 * 60_000
+
+/** Extra time after the TTL before the TTL fallback retires the rule. */
+const RETIRE_GRACE_MS = 5_000
 
 /** Rule engine limits and external-trigger policy. */
 export interface RuleEngineOptions {
@@ -208,6 +214,7 @@ export class RuleEngine {
    * @param now - decision instant.
    */
   async tick(now = Date.now()): Promise<void> {
+    await this.sweepPendingRetires(now)
     for (const rule of this.options.store.rules()) {
       if (!rule.enabled) continue
       try {
@@ -519,12 +526,22 @@ export class RuleEngine {
         dedupeKey: `${rule.id}:${String(now)}`,
       })
       const fireCount = rule.fireCount + 1
+      const limitReached = rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires
+      const pendingRetire = limitReached && receipt.delivered > 0
+        ? { eventId: receipt.eventId, deadlineAt: now + RULE_RETIRE_TTL_MS + RETIRE_GRACE_MS }
+        : undefined
       await this.options.store.patchRule(rule.id, {
         fireCount,
         lastFiredAt: now,
+        ...(limitReached ? { enabled: false } : {}),
+        ...(pendingRetire === undefined ? {} : { pendingRetire }),
       }, rule.updatedAt, ['lastError'])
-      if (rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires) {
-        await this.deleteGeneratedRule(rule)
+      if (limitReached) {
+        if (pendingRetire === undefined) {
+          await this.finalizeRetiredRule(rule.id, fireCount)
+        } else {
+          this.disarmTriggers(rule.id)
+        }
       }
       return {
         matched: true,
@@ -545,15 +562,49 @@ export class RuleEngine {
     return await this.assess(rule, context, now, false)
   }
 
-  /** Remove an auto-deleted rule, its generated kind, and every generated-event queue entry. */
-  private async deleteGeneratedRule(rule: EventRule): Promise<void> {
-    const kind = ruleKind(rule.id)
+  /**
+   * Retire one rule whose final generated event reached a terminal outcome.
+   * @param event - the settled queued event.
+   * @returns after any matching rule and its generated kind are removed.
+   */
+  async settlePendingRetire(event: ContextEvent): Promise<void> {
+    if (!isRecord(event.params)) return
+    const ruleId = event.params['ruleId']
+    if (typeof ruleId !== 'string') return
+    const rule = this.options.store.rule(ruleId)
+    if (rule?.pendingRetire === undefined || rule.pendingRetire.eventId !== event.id) return
+    if (this.options.store.eventStillQueued(event.id)) return
+    await this.finalizeRetiredRule(ruleId, rule.fireCount)
+  }
+
+  /**
+   * Apply the deferred-retire rules that do not need a settle callback.
+   * @param now - decision instant.
+   */
+  async sweepPendingRetires(now = Date.now()): Promise<void> {
+    for (const rule of this.options.store.rules()) {
+      const pending = rule.pendingRetire
+      if (pending === undefined) continue
+      if (!this.options.store.eventStillQueued(pending.eventId)) {
+        await this.finalizeRetiredRule(rule.id, rule.fireCount)
+        continue
+      }
+      if (now >= pending.deadlineAt) {
+        await this.options.store.dropQueuedEvent(pending.eventId)
+        await this.finalizeRetiredRule(rule.id, rule.fireCount)
+      }
+    }
+  }
+
+  /** Remove an auto-deleted rule, its generated kind, and its remaining queue entries. */
+  private async finalizeRetiredRule(ruleId: string, fireCount: number): Promise<void> {
+    const kind = ruleKind(ruleId)
     await this.options.store.purgeKind(kind)
-    this.kinds.get(rule.id)?.()
-    this.kinds.delete(rule.id)
-    this.disarmTriggers(rule.id)
-    await this.options.store.removeRule(rule.id)
-    this.options.onError(`rule ${rule.id} auto-deleted after ${String(rule.fireCount + 1)} firing(s)`)
+    this.kinds.get(ruleId)?.()
+    this.kinds.delete(ruleId)
+    this.disarmTriggers(ruleId)
+    await this.options.store.removeRule(ruleId)
+    this.options.onError(`rule ${ruleId} retired after ${String(fireCount)} firing(s)`)
   }
 
   /**

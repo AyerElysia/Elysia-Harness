@@ -20,7 +20,7 @@ const TOOL_IDS = [
   'absence_create', 'absence_list', 'absence_update', 'absence_cancel',
   'event_rule_create', 'event_rule_list', 'event_rule_update', 'event_rule_test',
   'event_rule_pause', 'event_rule_resume', 'event_rule_cancel', 'event_rule_subscribe', 'event_rule_unsubscribe',
-  'session_list', 'session_read', 'session_send', 'session_create', 'context_cleanup',
+  'session_list', 'session_read', 'session_send', 'session_create', 'context_cleanup', 'context_events',
 ]
 
 describe('context gate tools', () => {

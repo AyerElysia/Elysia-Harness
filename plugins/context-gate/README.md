@@ -54,8 +54,10 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
   a bare RRULE without DTSTART cannot drift. Replacing the schedule or resuming
   a paused timer moves the anchor.
 - RRULE has a one-minute minimum; use `everySeconds` for second intervals.
-- `maxFires` plus `autoDelete` remove a timer/absence after the limit and purge
-  its pending direct queue; the event log stays.
+- `maxFires` plus `autoDelete` mark a timer/absence for deferred retirement: the
+  final event stays queued until its owner consumes it (or a TTL fallback
+  handles it), then the definition disappears. The event log keeps delivered and
+  consumed rows in that order.
 
 ## Custom event rules
 
@@ -83,8 +85,9 @@ uses HTTP poll unless a public route is added later.
 
 Rules default to `autoSubscribe: true` for their generated kind. Explicit
 subscribe/unsubscribe tools and a view checkbox override that. `autoDelete`
-with `maxFires` removes the rule, unregisters the generated kind, and purges
-subscriptions/queues, leaving history.
+with `maxFires` uses the same deferred retirement: the generated event is
+delivered first, and the rule plus its generated kind are removed only after
+that final event settles (consumed, dropped, or TTL fallback).
 
 ## Model tools
 
@@ -96,14 +99,21 @@ event_rule_create  event_rule_list  event_rule_update  event_rule_test
 event_rule_pause  event_rule_resume  event_rule_cancel
 event_rule_subscribe  event_rule_unsubscribe
 session_list  session_read  session_send  session_create
-context_cleanup
+context_cleanup  context_events
 ```
 
-List tools return operation fields (`type`, `enabled`, `nextDue`, `firedCount`,
-`remainingFires`, `tag`, `autoDelete`). `session_*` is limited to the caller's
-session group; `session_create` selects the group, preset, workspace/cwd,
-title, and host-supported model settings. `context_cleanup` removes definitions
-by kinds/name/tag or `testData`, keeping history.
+Create tools return the created id in their message. List tools return
+operation fields (`id`, `name`, `state`, `nextDue`, `firedCount`,
+`remainingFires`, `tag`, `autoDelete`) and accept `limit`/`offset` paging.
+`session_*` is limited to the caller's session group; `session_list` names each
+member's id, title, and running state; `session_read` names the target title and
+summarizes its first/last message; `session_send` names failed target ids,
+titles, and reasons and accepts the `@group` alias only after
+`confirmGroup=true`; `session_create` returns the actual title, preset, and
+workspace. `context_cleanup` removes definitions by kinds/name/tag or
+`testData`, keeping history, and `dryRun=true` previews matched ids and names
+without mutating. `context_events` is a read-only log query by
+session/kind/rule/outcome/time with a bounded limit and failure reasons.
 
 Every description states the semantic split: a pure time event uses `timer_*`;
 a condition or script over events uses `event_rule_*`. Chinese display names are
@@ -181,5 +191,6 @@ pnpm run bundle
 Host and client tests cover mount/unmount, envelope compatibility,
 multi-session subscriptions and params, future subscriptions, queues/injection,
 timers/RRULE/restart, presets, absence, custom rules/scripts/webhooks, session
-groups and cross-group refusal, auto-delete, cleanup, settings persistence,
-generated-kind subscriptions, tab order, and tool registration.
+groups and cross-group refusal, deferred auto-delete, cleanup previews and
+execution, settings persistence, generated-kind subscriptions, read-only event
+queries, tool-message usability, tab order, and tool registration.

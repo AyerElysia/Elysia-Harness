@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto'
 import { RRule, canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, EventRule, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEvent, EventRule, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
   TimerSchedule, TimerSnapshot,
 } from './types.ts'
 import { ABSENCE_EVENT_KIND, ABSENCE_SOURCE, MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, TIMER_EVENT_KIND, TIMER_SOURCE } from './constants.ts'
@@ -29,7 +29,7 @@ export interface TimeEngineOptions {
   /** Persisted timers, presets, absence watchers, and last-seen map. */
   readonly store: ContextGateStore
   /** Owner-only injection used by timers and absence watchers. */
-  readonly deliver: (sessionId: string, input: DirectEventInput) => Promise<void>
+  readonly deliver: (sessionId: string, input: DirectEventInput) => Promise<string | undefined>
   /** Diagnostics sink. */
   readonly onError: (message: string) => void
   /** Maximum timer instances one session may own. */
@@ -296,6 +296,7 @@ export class TimeEngine {
       if (!absence.enabled || absence.fired) continue
       await this.tickAbsence(absence, now)
     }
+    await this.sweepPendingRetires(now)
   }
 
   /**
@@ -323,6 +324,7 @@ export class TimeEngine {
         if (!absence.enabled || absence.fired) continue
         await this.tickAbsence(absence, now)
       }
+      await this.sweepPendingRetires(now)
     } finally {
       this.ticking = false
     }
@@ -686,7 +688,8 @@ export class TimeEngine {
     }
     const highFrequency = timer.schedule.kind === 'seconds' && timer.schedule.everySeconds < 10
     const state = resolveSchedule(timer.schedule, anchorOf(timer), timer.nextDueAt, now)
-    await this.options.deliver(timer.ownerSessionId, {
+    const ttlMs = Math.max(60_000, timer.schedule.kind === 'seconds' ? timer.schedule.everySeconds * 1000 : 0)
+    const eventId = await this.options.deliver(timer.ownerSessionId, {
       kind: TIMER_EVENT_KIND,
       source: TIMER_SOURCE,
       summary: `定时器「${timer.name}」到点`,
@@ -694,23 +697,35 @@ export class TimeEngine {
       content: [{ type: 'text', text: timer.content }],
       active: timer.wake && !highFrequency,
       dedupeKey: `${timer.id}:${String(state.dueAt ?? now)}`,
-      ttlMs: Math.max(60_000, timer.schedule.kind === 'seconds' ? timer.schedule.everySeconds * 1000 : 0),
+      ttlMs,
     })
     const finished = timer.schedule.kind === 'once' || timer.schedule.kind === 'after'
     const firedCount = timer.firedCount + 1
+    const firedState = {
+      lastFiredAt: now,
+      firedCount,
+      ...(missed === 0 ? {} : { missedCount: (timer.missedCount ?? 0) + missed }),
+      updatedAt: now,
+    }
     if (reachedFiringLimit(timer.maxFires, timer.autoDelete, firedCount)) {
-      await this.options.store.purgeDirectQueue(TIMER_EVENT_KIND, 'timerId', timer.id)
-      await this.options.store.removeTimer(timer.id)
+      if (eventId === undefined) {
+        await this.options.store.removeTimer(timer.id)
+        return
+      }
+      await this.options.store.putTimer({
+        ...timer,
+        ...firedState,
+        enabled: false,
+        nextDueAt: null,
+        pendingRetire: { eventId, deadlineAt: now + ttlMs + RETIRE_GRACE_MS },
+      })
       return
     }
     await this.options.store.putTimer({
       ...timer,
-      lastFiredAt: now,
-      firedCount,
-      ...(missed === 0 ? {} : { missedCount: (timer.missedCount ?? 0) + missed }),
+      ...firedState,
       enabled: finished ? false : timer.enabled,
       nextDueAt: finished ? null : state.nextDueAt,
-      updatedAt: now,
     })
   }
 
@@ -722,7 +737,7 @@ export class TimeEngine {
   private async tickAbsence(watcher: AbsenceTimer, now: number): Promise<void> {
     if (now - watcher.lastSeenAt < watcher.quietMs) return
     try {
-      await this.options.deliver(watcher.ownerSessionId, {
+      const eventId = await this.options.deliver(watcher.ownerSessionId, {
         kind: ABSENCE_EVENT_KIND,
         source: ABSENCE_SOURCE,
         summary: `安静提醒：${watcher.kinds.join(' / ')} 已 ${String(Math.round(watcher.quietMs / 1000))} 秒没有出现`,
@@ -733,11 +748,22 @@ export class TimeEngine {
         }],
         active: true,
         dedupeKey: `${watcher.id}:${String(watcher.lastSeenAt)}`,
+        ttlMs: ABSENCE_RETIRE_TTL_MS,
       })
       const firedCount = (watcher.firedCount ?? 0) + 1
       if (reachedFiringLimit(watcher.maxFires, watcher.autoDelete, firedCount)) {
-        await this.options.store.purgeDirectQueue(ABSENCE_EVENT_KIND, 'absenceId', watcher.id)
-        await this.options.store.removeAbsence(watcher.id)
+        if (eventId === undefined) {
+          await this.options.store.removeAbsence(watcher.id)
+          return
+        }
+        await this.options.store.putAbsence({
+          ...watcher,
+          fired: true,
+          lastFiredAt: now,
+          firedCount,
+          updatedAt: now,
+          pendingRetire: { eventId, deadlineAt: now + ABSENCE_RETIRE_TTL_MS + RETIRE_GRACE_MS },
+        })
         return
       }
       await this.options.store.putAbsence({
@@ -749,6 +775,65 @@ export class TimeEngine {
       })
     } catch (error: unknown) {
       this.options.onError(`absence ${watcher.id} failed: ${describeError(error)}`)
+    }
+  }
+
+  /**
+   * Retire one timer or absence whose final event reached a terminal outcome.
+   * @param event - the settled queued event.
+   * @returns after any matching definition is removed.
+   */
+  async settlePendingRetire(event: ContextEvent): Promise<void> {
+    const params = isRecord(event.params) ? event.params : undefined
+    if (event.kind === TIMER_EVENT_KIND) {
+      const timerId = params?.['timerId']
+      if (typeof timerId !== 'string') return
+      const timer = this.options.store.timer(timerId)
+      if (timer?.pendingRetire === undefined || timer.pendingRetire.eventId !== event.id) return
+      if (this.options.store.eventStillQueued(event.id)) return
+      await this.options.store.removeTimer(timerId)
+      return
+    }
+    if (event.kind === ABSENCE_EVENT_KIND) {
+      const absenceId = params?.['absenceId']
+      if (typeof absenceId !== 'string') return
+      const watcher = this.options.store.absence(absenceId)
+      if (watcher?.pendingRetire === undefined || watcher.pendingRetire.eventId !== event.id) return
+      if (this.options.store.eventStillQueued(event.id)) return
+      await this.options.store.removeAbsence(absenceId)
+    }
+  }
+
+  /**
+   * Apply the deferred-retire rules that do not need a settle callback:
+   * remove definitions whose event already left every queue, and drop events
+   * that outlived their TTL before retiring the definition.
+   * @param now - decision instant.
+   */
+  async sweepPendingRetires(now = Date.now()): Promise<void> {
+    for (const timer of this.options.store.timers()) {
+      const pending = timer.pendingRetire
+      if (pending === undefined) continue
+      if (!this.options.store.eventStillQueued(pending.eventId)) {
+        await this.options.store.removeTimer(timer.id)
+        continue
+      }
+      if (now >= pending.deadlineAt) {
+        await this.options.store.dropQueuedEvent(pending.eventId)
+        await this.options.store.removeTimer(timer.id)
+      }
+    }
+    for (const watcher of this.options.store.absences()) {
+      const pending = watcher.pendingRetire
+      if (pending === undefined) continue
+      if (!this.options.store.eventStillQueued(pending.eventId)) {
+        await this.options.store.removeAbsence(watcher.id)
+        continue
+      }
+      if (now >= pending.deadlineAt) {
+        await this.options.store.dropQueuedEvent(pending.eventId)
+        await this.options.store.removeAbsence(watcher.id)
+      }
     }
   }
 
@@ -771,6 +856,16 @@ export class TimeEngine {
     }
     return watcher
   }
+}
+
+/** Delivered events stay queued at least this long before the retire TTL fallback. */
+const ABSENCE_RETIRE_TTL_MS = 15 * 60_000
+
+/** Extra time after an event's TTL before the TTL fallback retires its definition. */
+const RETIRE_GRACE_MS = 5_000
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Anchor used by relative schedules. */

@@ -324,6 +324,19 @@ export type TimerSchedule =
   | { readonly kind: 'rrule'; readonly rrule: string; readonly timeZone?: string }
   | { readonly kind: 'seconds'; readonly everySeconds: number }
 
+/**
+ * Deferred removal of a definition that reached `maxFires` with `autoDelete`.
+ * The final event stays queued until it is consumed; only then does the
+ * definition disappear. `deadlineAt` is the TTL fallback that retires the
+ * definition when the event can never be consumed.
+ */
+export interface PendingRetire {
+  /** Event id whose settlement retires the definition. */
+  readonly eventId: string
+  /** Instant after which the TTL fallback may retire the definition. */
+  readonly deadlineAt: number
+}
+
 /** One per-session timer. */
 export interface TimerInstance {
   /** Stable identity. */
@@ -366,6 +379,8 @@ export interface TimerInstance {
   readonly maxFires?: number
   /** Remove the definition after `maxFires` when true. */
   readonly autoDelete?: boolean
+  /** Set after the final firing; the definition is removed once its event settles. */
+  readonly pendingRetire?: PendingRetire
 }
 
 /** A reusable timer template; adoption creates an independent instance. */
@@ -422,6 +437,8 @@ export interface AbsenceTimer {
   readonly maxFires?: number
   /** Remove the watcher after `maxFires` when true. */
   readonly autoDelete?: boolean
+  /** Set after the final firing; the watcher is removed once its event settles. */
+  readonly pendingRetire?: PendingRetire
 }
 
 /** Input for one timer creation. */
@@ -605,6 +622,8 @@ export interface EventRule {
   readonly createdAt: number
   /** Last definition change. */
   readonly updatedAt: number
+  /** Set after the final firing; the rule is removed once its event settles. */
+  readonly pendingRetire?: PendingRetire
 }
 
 /** Input for one rule creation. */
@@ -761,6 +780,7 @@ export interface SessionMessage {
 /** Result of one cross-session send. */
 export interface SessionSendResult {
   readonly sessionId: string
+  readonly title?: string
   readonly accepted: boolean
   readonly error?: string
 }
@@ -788,11 +808,58 @@ export interface CleanupFilter {
   readonly tag?: string
   /** Remove definitions whose tag starts with `test`; explicit destructive clear. */
   readonly testData?: boolean
+  /** Report the matches without mutating anything. */
+  readonly dryRun?: boolean
 }
 
-/** Definitions removed by one cleanup call. */
+/** One definition a cleanup run matched. */
+export interface CleanupPreviewEntry {
+  readonly id: string
+  readonly name: string
+  readonly tag?: string
+}
+
+/** Definitions removed (or matched) by one cleanup call. */
 export interface CleanupResult {
   readonly removed: Readonly<Record<CleanupKind, readonly string[]>>
+  /** True when this call was a preview and changed nothing. */
+  readonly dryRun?: boolean
+  /** Matched definitions (names and ids) on a dry run. */
+  readonly preview?: Readonly<Record<CleanupKind, readonly CleanupPreviewEntry[]>>
+}
+
+/** Read-only filter over the retained context-event log. */
+export interface EventQueryFilter {
+  /** Restrict to one session; must be inside the caller's session group. */
+  readonly sessionId?: string
+  /** Restrict to one event kind. */
+  readonly kind?: string
+  /** Restrict to one rule's generated kind. */
+  readonly ruleId?: string
+  /** Restrict to one outcome. */
+  readonly outcome?: EventOutcome
+  /** Only rows at or after this ISO instant. */
+  readonly since?: string
+  /** Only rows at or before this ISO instant. */
+  readonly until?: string
+  /** Maximum rows returned; defaults to 50. */
+  readonly limit?: number
+}
+
+/** One log row with its owning session id. */
+export interface EventQueryRow extends EventLogEntry {
+  readonly sessionId: string
+  /** Failure reason when the row is a failure. */
+  readonly failureReason?: string
+}
+
+/** Result of one read-only log query. */
+export interface EventQueryResult {
+  readonly rows: readonly EventQueryRow[]
+  /** Number of log rows examined before filtering. */
+  readonly scanned: number
+  /** True when more rows matched than `limit`. */
+  readonly truncated: boolean
 }
 
 /** The whole state document. */

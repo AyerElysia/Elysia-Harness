@@ -84,6 +84,12 @@ export interface ContextBusOptions {
   readonly batchMs: number
   /** Total postponement ceiling from the first active event, in milliseconds. */
   readonly maxWaitMs: number
+  /**
+   * Settle notification after one queued event was consumed or dropped. A
+   * pending-retire definition removes itself only after this fires, so the
+   * final event is never purged before delivery.
+   */
+  readonly onSettled?: (outcome: 'consumed' | 'dropped', event: ContextEvent) => Promise<void> | void
 }
 
 /** One owner-only injection that is not routed through subscriptions. */
@@ -297,6 +303,7 @@ export class ContextBus {
           await this.options.store.mutateQueue(candidate, () => ({ events, consumed: queue.consumed, dedupe }))
           for (const removed of dropped) {
             await this.log(candidate, 'dropped', 'oldest event removed from the queue', removed)
+            await this.settle('dropped', removed)
           }
           return 'delivered' as const
         })
@@ -325,9 +332,9 @@ export class ContextBus {
    * not subscribable kinds.
    * @param sessionId - owner session.
    * @param input - the injection.
-   * @returns after the queue write is durable.
+   * @returns the queued event id, or undefined when dedupe suppressed it.
    */
-  async deliverDirect(sessionId: string, input: DirectEventInput): Promise<void> {
+  async deliverDirect(sessionId: string, input: DirectEventInput): Promise<string | undefined> {
     const now = Date.now()
     const ttlMs = input.ttlMs ?? this.options.defaults.ttlMs
     const maxDepth = this.kinds.get(input.kind)?.maxQueueDepth ?? this.options.defaults.maxQueueDepth
@@ -365,12 +372,14 @@ export class ContextBus {
       await this.options.store.mutateQueue(sessionId, () => ({ events, consumed: queue.consumed, dedupe }))
       for (const removed of dropped) {
         await this.log(sessionId, 'dropped', 'oldest event removed from the queue', removed)
+        await this.settle('dropped', removed)
       }
       return true
     })
-    if (!delivered) return
+    if (!delivered) return undefined
     await this.log(sessionId, 'delivered', `queue accepted ${event.kind} ${event.id}`, event)
     if (event.active) this.schedule(sessionId)
+    return id
   }
 
   /**
@@ -398,6 +407,7 @@ export class ContextBus {
           await this.options.store.mutateQueue(sessionId, () => ({ events: [], consumed: queue.consumed, dedupe: queue.dedupe }))
           for (const event of expired) {
             await this.log(sessionId, 'dropped', 'expired before injection', event)
+            await this.settle('dropped', event)
           }
         }
         return { message: undefined, consumed: 0 }
@@ -430,9 +440,11 @@ export class ContextBus {
       }))
       for (const event of expired) {
         await this.log(sessionId, 'dropped', 'expired before injection', event)
+        await this.settle('dropped', event)
       }
       for (const event of selected) {
         await this.log(sessionId, 'consumed', `injected ${event.id}`, event)
+        await this.settle('consumed', event)
       }
 
       const content: ContentBlock[] = [{
@@ -682,6 +694,11 @@ export class ContextBus {
     const next = previous.then(run, run)
     this.queueChains.set(sessionId, next.then(() => undefined, () => undefined))
     return next
+  }
+
+  /** Notify the owner that one queue entry reached a terminal outcome. */
+  private async settle(outcome: 'consumed' | 'dropped', event: ContextEvent): Promise<void> {
+    await this.options.onSettled?.(outcome, event)
   }
 }
 

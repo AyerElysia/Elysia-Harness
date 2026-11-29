@@ -22,7 +22,8 @@ import { isAbsolute, join } from 'node:path'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {
   AbsenceTimer, ContextEvent, ContextOrigin, EventLogEntry, EventOutcome, EventRule,
-  EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName, QueueRecord,
+  EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName,
+  PendingRetire, QueueRecord,
   RuleCondition, RuleScript, RuleTrigger, SessionGroup, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
 } from './types.ts'
 import { INTERNAL_EVENT_NAMES } from './constants.ts'
@@ -277,6 +278,15 @@ function parseSchedule(value: unknown, label: string, file: string): TimerSchedu
   }
 }
 
+function parsePendingRetire(value: unknown, label: string, file: string): PendingRetire | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw invalid(file, `${label} must be an object`)
+  return {
+    eventId: requiredString(value['eventId'], `${label}.eventId`, file),
+    deadlineAt: requiredNumber(value['deadlineAt'], `${label}.deadlineAt`, file),
+  }
+}
+
 function parseTimerInstance(value: unknown, label: string, file: string): TimerInstance {
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const presetId = optionalString(value['presetId'], `${label}.presetId`, file)
@@ -284,6 +294,7 @@ function parseTimerInstance(value: unknown, label: string, file: string): TimerI
   const expiresAt = optionalNumber(value['expiresAt'], `${label}.expiresAt`, file)
   const createdAt = requiredNumber(value['createdAt'], `${label}.createdAt`, file)
   const anchorAt = optionalNumber(value['anchorAt'], `${label}.anchorAt`, file) ?? createdAt
+  const pendingRetire = parsePendingRetire(value['pendingRetire'], `${label}.pendingRetire`, file)
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
@@ -315,6 +326,7 @@ function parseTimerInstance(value: unknown, label: string, file: string): TimerI
       ? {}
       : { maxFires: value['maxFires'] as number }),
     ...(value['autoDelete'] === true ? { autoDelete: true } : {}),
+    ...(pendingRetire === undefined ? {} : { pendingRetire }),
   }
 }
 
@@ -340,6 +352,7 @@ function parseAbsence(value: unknown, label: string, file: string): AbsenceTimer
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const name = optionalString(value['name'], `${label}.name`, file)
   const lastFiredAt = optionalNumber(value['lastFiredAt'], `${label}.lastFiredAt`, file)
+  const pendingRetire = parsePendingRetire(value['pendingRetire'], `${label}.pendingRetire`, file)
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
@@ -362,6 +375,7 @@ function parseAbsence(value: unknown, label: string, file: string): AbsenceTimer
       ? {}
       : { maxFires: value['maxFires'] as number }),
     ...(value['autoDelete'] === true ? { autoDelete: true } : {}),
+    ...(pendingRetire === undefined ? {} : { pendingRetire }),
   }
 }
 
@@ -447,6 +461,7 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
   if (where !== undefined && !Array.isArray(where)) throw invalid(file, `${label}.where must be an array`)
   const script = parseScript(value['script'], `${label}.script`, file)
   const expiresAt = optionalNumber(value['expiresAt'], `${label}.expiresAt`, file)
+  const pendingRetire = parsePendingRetire(value['pendingRetire'], `${label}.pendingRetire`, file)
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
@@ -491,6 +506,7 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
       : { completedAt: value['completedAt'] as number }),
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
+    ...(pendingRetire === undefined ? {} : { pendingRetire }),
   }
 }
 
@@ -1084,6 +1100,33 @@ export class ContextGateStore {
         }
       }
       return { ...document, queues }
+    })
+  }
+
+  /** Whether any session queue still holds one event id. */
+  eventStillQueued(eventId: string): boolean {
+    for (const queue of Object.values(this.document.queues)) {
+      if (queue.events.some(event => event.id === eventId)) return true
+    }
+    return false
+  }
+
+  /**
+   * Drop one event id from every session queue, used only by the TTL fallback
+   * of a pending retirement.
+   * @param eventId - the event identity.
+   * @returns after the document is durable when a copy existed.
+   */
+  async dropQueuedEvent(eventId: string): Promise<void> {
+    await this.change((document) => {
+      let changed = false
+      const queues: Record<string, QueueRecord> = {}
+      for (const [sessionId, queue] of Object.entries(document.queues)) {
+        const events = queue.events.filter(event => event.id !== eventId)
+        if (events.length !== queue.events.length) changed = true
+        queues[sessionId] = { ...queue, events }
+      }
+      return changed ? { ...document, queues } : document
     })
   }
 
