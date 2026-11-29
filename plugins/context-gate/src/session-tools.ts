@@ -11,7 +11,11 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContextGateStore } from './state.ts'
 import type { GroupService } from './groups.ts'
-import type { SessionCreateResult, SessionInfo, SessionMessage, SessionSendResult } from './types.ts'
+import type {
+  SessionCreateResult, SessionInfo, SessionMessage, SessionMessageEnvelope, SessionMessageSource, SessionSendResult,
+} from './types.ts'
+import { SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION } from './constants.ts'
+import { RELAY_SOURCE } from './context-bus.ts'
 import { ContextGateError } from './errors.ts'
 
 /** Minimal structural Session summary used by the list. */
@@ -79,6 +83,29 @@ export interface SessionCreateSpec {
   readonly provider?: string
   readonly model?: string
   readonly reasoningEffort?: string
+  /** Message queued into the new Session so it becomes a visible conversation. */
+  readonly initialMessage?: string
+}
+
+/** One cross-session message handed to the queue-backed delivery sink. */
+export interface SessionDeliveryRequest {
+  readonly targetSessionId: string
+  readonly envelope: SessionMessageEnvelope
+  readonly text: string
+}
+
+/** Delivery accounting for one queued message. */
+export interface SessionDeliveryReceipt {
+  /** True when a durable queue accepted the message. */
+  readonly queued: boolean
+  /** True when the target had no live Agent at send time. */
+  readonly offline: boolean
+}
+
+/** Optional composition seams; the Host service always supplies `deliver`. */
+export interface SessionToolsOptions {
+  /** Queue-backed delivery of one cross-session message. */
+  readonly deliver?: (request: SessionDeliveryRequest) => Promise<SessionDeliveryReceipt>
 }
 
 /** Session tools for one Host. */
@@ -87,11 +114,13 @@ export class SessionTools {
    * @param ctx - Host context carrying Session, title, workspace, LLM, and Agent services.
    * @param store - gate document for group membership.
    * @param groups - group access checks.
+   * @param options - queue-backed delivery seam.
    */
   constructor(
     private readonly ctx: Context,
     private readonly store: ContextGateStore,
     private readonly groups: GroupService,
+    private readonly options: SessionToolsOptions = {},
   ) {}
 
   private controller(): SessionControllerLike {
@@ -147,7 +176,15 @@ export class SessionTools {
       if (role === undefined) continue
       const text = messageText(event.data)
       if (text === '') continue
-      messages.push({ seq: event.seq, time: event.time, role, text })
+      const classified = classifyMessage(role, event.data)
+      messages.push({
+        seq: event.seq,
+        time: event.time,
+        role,
+        text,
+        ...(classified.source === undefined ? {} : { source: classified.source }),
+        ...(classified.envelope === undefined ? {} : { envelope: classified.envelope }),
+      })
     }
     const title = await this.titleOf(targetSessionId, signal)
     return {
@@ -158,24 +195,58 @@ export class SessionTools {
     }
   }
 
-  /** Send one direct user message to one or more group members. */
-  async send(callerSessionId: string, targets: readonly string[], text: string, signal: AbortSignal): Promise<readonly SessionSendResult[]> {
+  /**
+   * Queue one cross-session message into one or more group members.
+   *
+   * Delivery never calls `sessionController.prompt`: it enters the ContextGate
+   * queue first, so an offline target keeps the message durably and a live
+   * target receives it at its next pre-step. No send renames a target; a blank
+   * target title stays blank.
+   * @param callerSessionId - sending session.
+   * @param targets - target session ids.
+   * @param text - message body.
+   * @param signal - caller cancellation.
+   * @param replyTo - optional `messageId` this message answers.
+   * @returns one receipt per unique target.
+   */
+  async send(
+    callerSessionId: string,
+    targets: readonly string[],
+    text: string,
+    signal: AbortSignal,
+    replyTo?: string,
+  ): Promise<readonly SessionSendResult[]> {
     const content = text.trim()
     if (content === '') throw new ContextGateError('SESSION_OUT_OF_GROUP', 'message text must not be blank')
     const unique = [...new Set(targets)]
     if (unique.length === 0) throw new ContextGateError('SESSION_OUT_OF_GROUP', 'at least one target session is required')
+    if (replyTo !== undefined && (typeof replyTo !== 'string' || replyTo.trim() === '')) {
+      throw new ContextGateError('SESSION_OUT_OF_GROUP', 'replyTo must be a non-empty message id')
+    }
     for (const target of unique) this.authorize(callerSessionId, target)
+    const senderTitle = await this.titleOf(callerSessionId, signal)
+    const senderGroupId = this.store.groupOf(callerSessionId)
     const results: SessionSendResult[] = []
     for (const target of unique) {
       const title = await this.titleOf(target, signal)
+      const envelope: SessionMessageEnvelope = {
+        senderSessionId: callerSessionId,
+        ...(senderTitle === undefined ? {} : { senderTitle }),
+        targetSessionId: target,
+        messageId: randomUUID(),
+        conversationId: senderGroupId ?? target,
+        ...(replyTo === undefined ? {} : { replyTo }),
+      }
       try {
-        await this.controller().prompt({
-          requestId: randomUUID(),
+        const receipt = await this.deliver({ targetSessionId: target, envelope, text: content })
+        results.push({
           sessionId: target,
-          mode: 'queue',
-          content: [{ type: 'text', text: content }],
-        }, signal)
-        results.push({ sessionId: target, ...(title === undefined ? {} : { title }), accepted: true })
+          ...(title === undefined ? {} : { title }),
+          accepted: true,
+          messageId: envelope.messageId,
+          queued: receipt.queued,
+          offline: receipt.offline,
+        })
       } catch (error: unknown) {
         results.push({
           sessionId: target,
@@ -186,6 +257,15 @@ export class SessionTools {
       }
     }
     return results
+  }
+
+  /** Hand one message to the queue-backed sink, or refuse in a reduced composition. */
+  private async deliver(request: SessionDeliveryRequest): Promise<SessionDeliveryReceipt> {
+    const deliver = this.options.deliver
+    if (deliver === undefined) {
+      throw new ContextGateError('SESSION_NOT_FOUND', 'cross-session delivery is unavailable in this composition')
+    }
+    return await deliver(request)
   }
 
   /** Create one Session with the caller's group and the requested basics. */
@@ -278,6 +358,28 @@ export class SessionTools {
         warnings.push(`group was not applied: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+    // Record the creator and observation even before the new Session runs, so
+    // the audit and future-session rules see it immediately.
+    await this.store.setSessionCreatedBy(created.sessionId, callerSessionId)
+    await this.store.noteSession(created.sessionId, Date.now())
+    let initialMessageQueued = false
+    const initialMessage = spec.initialMessage?.trim() ?? ''
+    if (initialMessage !== '') {
+      const senderTitle = await this.titleOf(callerSessionId, signal)
+      const envelope: SessionMessageEnvelope = {
+        senderSessionId: callerSessionId,
+        ...(senderTitle === undefined ? {} : { senderTitle }),
+        targetSessionId: created.sessionId,
+        messageId: randomUUID(),
+        conversationId: assignedGroupId ?? created.sessionId,
+      }
+      try {
+        const receipt = await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage })
+        initialMessageQueued = receipt.queued
+      } catch (error: unknown) {
+        warnings.push(`initial message was not queued: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     const selected = spec.model === undefined
       ? undefined
       : { provider: spec.provider as string, model: spec.model, ...(spec.reasoningEffort === undefined ? {} : { reasoningEffort: spec.reasoningEffort }) }
@@ -292,6 +394,8 @@ export class SessionTools {
         ...(selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort }),
       }),
       ...(appliedTitle === undefined ? {} : { title: appliedTitle }),
+      createdBySessionId: callerSessionId,
+      ...(initialMessageQueued ? { initialMessageQueued: true } : {}),
       ...(warnings.length === 0 ? {} : { warnings }),
     }
   }
@@ -309,6 +413,7 @@ export class SessionTools {
   private async info(row: SummaryLike, groupId: string | undefined, signal: AbortSignal): Promise<SessionInfo> {
     const title = await this.titleOf(row.sessionId, signal)
     const groupName = groupId === undefined ? undefined : this.store.group(groupId)?.name
+    const createdBySessionId = this.store.sessionCreatedBy(row.sessionId)
     return {
       sessionId: row.sessionId,
       ...(title === undefined ? {} : { title }),
@@ -318,6 +423,7 @@ export class SessionTools {
       updatedAt: row.updatedAt,
       ...(groupId === undefined ? {} : { groupId }),
       ...(groupName === undefined ? {} : { groupName }),
+      ...(createdBySessionId === undefined ? {} : { createdBySessionId }),
     }
   }
 
@@ -336,7 +442,11 @@ export class SessionTools {
 /** Extract visible text from one message event body. */
 function messageText(data: unknown): string {
   if (typeof data !== 'object' || data === null) return ''
-  const content = (data as { readonly content?: unknown }).content
+  const record = data as { readonly content?: unknown; readonly message?: unknown }
+  const message = typeof record.message === 'object' && record.message !== null
+    ? record.message as { readonly content?: unknown }
+    : record
+  const content = message.content
   if (!Array.isArray(content)) return ''
   return content
     .filter((block): block is { readonly type: 'text'; readonly text: string } =>
@@ -346,4 +456,67 @@ function messageText(data: unknown): string {
     .map(block => block.text)
     .join('\n')
     .trim()
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Distinguish human input, an assistant reply, and a context injection, and
+ * recover the envelope of a cross-session message.
+ * @param role - mapped message role.
+ * @param data - raw user-message body.
+ * @returns the source classification and envelope, when present.
+ */
+function classifyMessage(
+  role: 'user' | 'assistant',
+  data: unknown,
+): { readonly source: SessionMessageSource; readonly envelope?: SessionMessageEnvelope } {
+  if (role === 'assistant') return { source: 'assistant' }
+  if (!isRecord(data) || !isRecord(data['source'])) return { source: 'human' }
+  if (data['source']['kind'] !== RELAY_SOURCE) return { source: 'human' }
+  const envelope = envelopeFromSource(data['source'])
+  return envelope === undefined
+    ? { source: 'context' }
+    : { source: envelope.kind === 'turn' ? 'turn' : 'cross-session', envelope }
+}
+
+/**
+ * Read the cross-session envelope a relay message carries in its source sections.
+ * @param source - user-message source metadata.
+ * @returns the validated envelope, or undefined for a non-session context event.
+ */
+function envelopeFromSource(source: Readonly<Record<string, unknown>>): SessionMessageEnvelope | undefined {
+  const sections = source['sections']
+  if (!Array.isArray(sections)) return undefined
+  for (const section of sections) {
+    if (!isRecord(section) || (section['name'] !== SESSION_ENVELOPE_SECTION && section['name'] !== TURN_ENVELOPE_SECTION)
+      || typeof section['text'] !== 'string') continue
+    try {
+      const parsed: unknown = JSON.parse(section['text'])
+      if (!isRecord(parsed)) return undefined
+      const senderSessionId = parsed['senderSessionId']
+      const targetSessionId = parsed['targetSessionId']
+      const messageId = parsed['messageId']
+      const conversationId = parsed['conversationId']
+      if (typeof senderSessionId !== 'string' || typeof targetSessionId !== 'string'
+        || typeof messageId !== 'string' || typeof conversationId !== 'string') return undefined
+      const senderTitle = parsed['senderTitle']
+      const replyTo = parsed['replyTo']
+      const kind = parsed['kind']
+      return {
+        ...(kind === 'turn' ? { kind } : {}),
+        senderSessionId,
+        ...(typeof senderTitle === 'string' ? { senderTitle } : {}),
+        targetSessionId,
+        messageId,
+        conversationId,
+        ...(typeof replyTo === 'string' ? { replyTo } : {}),
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
 }

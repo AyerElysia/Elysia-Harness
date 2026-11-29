@@ -10,6 +10,7 @@
  */
 
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { TurnSubscriptionRecord } from './turn-subscriptions.ts'
 
 /** Map key of the session scope in the Host's per-session records. */
 export type ScopeKey = string
@@ -299,6 +300,8 @@ export interface SessionRecord {
   readonly events: readonly EventLogEntry[]
   /** Source-defined subscription parameter values keyed by kind. */
   readonly params?: Readonly<Record<string, EventParameterValues>>
+  /** Session that created this session through ContextGate, when known. */
+  readonly createdBySessionId?: string
   /** First time this session was observed by the gate; future rules compare against it. */
   readonly firstSeenAt?: number
 }
@@ -343,6 +346,8 @@ export interface TimerInstance {
   readonly id: string
   /** Session that owns the timer and receives its injections. */
   readonly ownerSessionId: string
+  /** Session that requested creation; differs from the owner for a cross-session target. */
+  readonly createdBySessionId?: string
   /** Preset the timer was adopted from, when any. */
   readonly presetId?: string
   /** Operator-facing name. */
@@ -389,6 +394,8 @@ export interface TimerPreset {
   readonly id: string
   /** Session that created the template. */
   readonly ownerSessionId: string
+  /** Session that requested creation; normally the owner. */
+  readonly createdBySessionId?: string
   /** Operator-facing name. */
   readonly name: string
   /** Template schedule. */
@@ -411,6 +418,8 @@ export interface AbsenceTimer {
   readonly id: string
   /** Session that receives the injection. */
   readonly ownerSessionId: string
+  /** Session that requested creation; differs from the owner for a cross-session target. */
+  readonly createdBySessionId?: string
   /** Optional operator-facing name. */
   readonly name?: string
   /** Watched kinds; a single `*` watches every kind. */
@@ -576,6 +585,8 @@ export interface EventRule {
   readonly id: string
   /** Session that owns the rule and its generated events. */
   readonly ownerSessionId: string
+  /** Session that requested creation; differs from the owner for a cross-session target. */
+  readonly createdBySessionId?: string
   /** Operator-facing name. */
   readonly name: string
   /** Firing trigger. */
@@ -767,7 +778,37 @@ export interface SessionInfo {
   readonly updatedAt: number
   readonly groupId?: string
   readonly groupName?: string
+  /** Session that created this one through `session_create`, when known. */
+  readonly createdBySessionId?: string
 }
+
+/**
+ * Traceability envelope of one cross-session message.
+ *
+ * Every direct `session_send` and every `session_create.initialMessage`
+ * carries one. `conversationId` is the session group id when the two sessions
+ * share one, otherwise the target session id, so a reply can reference the
+ * exchange without a separate thread table.
+ */
+export interface SessionMessageEnvelope {
+  /** `turn` marks a completed-turn delivery; omitted for a direct send. */
+  readonly kind?: 'turn'
+  /** Session that sent the message. */
+  readonly senderSessionId: string
+  /** Sender title captured at send time, when readable. */
+  readonly senderTitle?: string
+  /** Session that receives the message. */
+  readonly targetSessionId: string
+  /** Stable per-target message identity. */
+  readonly messageId: string
+  /** Durable conversation identity shared by request and reply. */
+  readonly conversationId: string
+  /** `messageId` of the message this one answers, when it is a reply. */
+  readonly replyTo?: string
+}
+
+/** Where one visible history message came from. */
+export type SessionMessageSource = 'human' | 'assistant' | 'tool' | 'cross-session' | 'turn' | 'context'
 
 /** One visible historical message. */
 export interface SessionMessage {
@@ -775,6 +816,10 @@ export interface SessionMessage {
   readonly time: number
   readonly role: 'user' | 'assistant' | 'tool' | 'other'
   readonly text: string
+  /** Human input vs a cross-session message vs a context injection. */
+  readonly source?: SessionMessageSource
+  /** Envelope of a cross-session message, when one produced this message. */
+  readonly envelope?: SessionMessageEnvelope
 }
 
 /** Result of one cross-session send. */
@@ -783,6 +828,12 @@ export interface SessionSendResult {
   readonly title?: string
   readonly accepted: boolean
   readonly error?: string
+  /** Envelope identity of the queued message, when it was accepted. */
+  readonly messageId?: string
+  /** True when the message waits in a durable queue for delivery. */
+  readonly queued?: boolean
+  /** True when the target session had no live Agent at send time. */
+  readonly offline?: boolean
 }
 
 /** Result of one session creation. */
@@ -795,6 +846,10 @@ export interface SessionCreateResult {
   readonly model?: string
   readonly reasoningEffort?: string
   readonly title?: string
+  /** Session that requested the creation. */
+  readonly createdBySessionId?: string
+  /** True when `initialMessage` was queued for the new session. */
+  readonly initialMessageQueued?: boolean
   readonly warnings?: readonly string[]
 }
 
@@ -817,6 +872,10 @@ export interface CleanupPreviewEntry {
   readonly id: string
   readonly name: string
   readonly tag?: string
+  /** Session that owns the definition. */
+  readonly ownerSessionId?: string
+  /** Display title of the owning session, when readable. */
+  readonly ownerTitle?: string
 }
 
 /** Definitions removed (or matched) by one cleanup call. */
@@ -880,6 +939,8 @@ export interface GateDocument {
   readonly groups?: GroupDocument
   /** Persistent Host settings. */
   readonly settings?: GateSettings
+  /** Group-scoped turn subscriptions and their per-source cursors. */
+  readonly turnSubscriptions?: readonly TurnSubscriptionRecord[]
   /** ISO timestamp of the last committed write. */
   readonly updatedAt: string
 }

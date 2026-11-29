@@ -246,7 +246,7 @@ export class RuleEngine {
    * @param draft - declarative definition.
    * @returns the stored rule.
    */
-  async create(sessionId: string, draft: EventRuleDraft): Promise<EventRule> {
+  async create(sessionId: string, draft: EventRuleDraft, meta?: { readonly createdBySessionId?: string }): Promise<EventRule> {
     const owned = this.options.store.rules().filter(rule => rule.ownerSessionId === sessionId)
     if (owned.length >= this.options.maxRulesPerSession) {
       throw new ContextGateError('LIMIT_EXCEEDED', `session ${JSON.stringify(sessionId)} already owns ${String(owned.length)} rules`, {
@@ -259,6 +259,7 @@ export class RuleEngine {
     const rule: EventRule = {
       id: randomUUID(),
       ownerSessionId: sessionId,
+      ...(meta?.createdBySessionId === undefined ? {} : { createdBySessionId: meta.createdBySessionId }),
       name: requiredText(draft.name, 'rule name'),
       trigger: this.validateTrigger(draft.trigger, draft.webhookSecret, false),
       where: this.validateWhere(draft.where),

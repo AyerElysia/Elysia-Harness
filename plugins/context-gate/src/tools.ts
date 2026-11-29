@@ -19,6 +19,9 @@ import type {
   TimerSchedule, TimerSnapshot, CleanupFilter, CleanupKind, CleanupResult, SessionCreateResult, SessionInfo,
   SessionMessage, SessionSendResult,
 } from './types.ts'
+import type {
+  TurnSubscriptionRecord, TurnUnsubscribeResult, TurnWatcherView,
+} from './turn-subscriptions.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
 /** Manager operations the tools read and write. */
@@ -69,7 +72,7 @@ export interface ContextGateToolManager {
     readonly messages: readonly SessionMessage[]
     readonly hasMore: boolean
   }>
-  sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal): Promise<readonly SessionSendResult[]>
+  sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal, replyTo?: string): Promise<readonly SessionSendResult[]>
   sessionCreate(sessionId: string, spec: {
     group?: string
     preset?: string
@@ -79,7 +82,22 @@ export interface ContextGateToolManager {
     provider?: string
     model?: string
     reasoningEffort?: string
+    initialMessage?: string
   }, signal: AbortSignal): Promise<SessionCreateResult>
+  /** Turn subscriptions owned by one session plus watchers of its turns. */
+  turnList(sessionId: string): Promise<{
+    readonly subscriptions: readonly TurnSubscriptionRecord[]
+    readonly watchers: readonly TurnWatcherView[]
+  }>
+  /** Add same-group sources to the caller's turn subscription. */
+  turnSubscribe(sessionId: string, sources: readonly string[], wake?: boolean): Promise<TurnSubscriptionRecord>
+  /** Remove a turn subscription, selected sources, or every subscription. */
+  turnUnsubscribe(sessionId: string, selector: {
+    readonly subscriptionId?: string
+    readonly sources?: readonly string[]
+  }): Promise<TurnUnsubscribeResult>
+  /** Pause or resume one owned turn subscription. */
+  turnSetEnabled(sessionId: string, subscriptionId: string, enabled: boolean): Promise<TurnSubscriptionRecord>
   /** Bulk cleanup by kinds/name/tag or test data. */
   cleanup(sessionId: string, filter: CleanupFilter): Promise<CleanupResult>
   /** Read-only recent event log query. */
@@ -115,6 +133,10 @@ export const TOOL_NAME_ZH: Readonly<Record<string, string>> = {
   session_read: '读取会话历史',
   session_send: '发送会话消息',
   session_create: '创建会话',
+  turn_subscribe: '订阅会话 turn 消息',
+  turn_unsubscribe: '取消 turn 消息订阅',
+  turn_list: '查看 turn 消息订阅',
+  turn_pause: '暂停或恢复 turn 消息订阅',
   context_cleanup: '批量清理定义',
   context_events: '查询事件日志',
 }
@@ -538,7 +560,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
       async (args, exec) => {
         try {
           const rule = await manager.createRule(sessionOf(exec), ruleDraft(args), optionalString(args, 'targetSession'))
-          return { message: `已创建规则「${rule.name}」，生成事件类型 ${ruleGeneratedKind(rule.id)}。`, data: json(rule) }
+          return { message: `已创建规则「${rule.name}」（id: ${rule.id}），生成事件类型 ${ruleGeneratedKind(rule.id)}。`, data: json(rule) }
         } catch (error: unknown) {
           refusal(error)
         }
@@ -705,7 +727,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_send',
-      '向当前会话群组内一个或多个会话直接发送用户消息，不需要逐会话配置订阅。targets 可包含 "@group" 表示群组内除自己外的全部成员，必须再传 confirmGroup=true 确认。跨群组目标会被拒绝。',
+      '向当前会话群组内一个或多个会话发送跨会话消息。消息先进入 ContextGate 队列再投递：离线但在群组内的会话也会接受并保留，等它下次运行时注入；不会改写目标会话标题。targets 可包含 "@group" 表示群组内除自己外的全部成员，必须再传 confirmGroup=true 确认。跨群组目标会被拒绝。可用 replyTo 引用上一条消息的 messageId。',
       {
         targets: {
           type: 'array',
@@ -714,6 +736,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           description: '目标会话 id 列表；可包含 "@group" 表示群组内除自己外的所有成员（需 confirmGroup=true）。',
         },
         text: { type: 'string', required: true, description: '发送的正文。' },
+        replyTo: { type: 'string', description: '可选：要回复的上一条消息 messageId，用于保留会话轨迹。' },
         confirmGroup: { type: 'boolean', description: 'targets 含 "@group" 时必须为 true 才会真正群发；否则只返回将发送的成员列表。' },
       },
       async (args, exec) => {
@@ -740,15 +763,24 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             groupNote = `（@group 群发已确认，成员 ${String(groupTargets.length)} 个）`
             if (targets.length === 0) return { message: '当前群组没有其他成员，未发送。' }
           }
-          const results = await manager.sessionSend(caller, targets, String(args['text']), exec.signal)
+          const replyTo = optionalString(args, 'replyTo')
+          const results = await manager.sessionSend(caller, targets, String(args['text']), exec.signal, replyTo)
           const accepted = results.filter(result => result.accepted).length
           const failed = results.filter(result => !result.accepted)
+          const lines = results.map((result) => {
+            const title = result.title === undefined ? '' : `「${result.title}」`
+            if (result.accepted) {
+              const delivery = result.offline === true ? '已入队（目标离线，等待下次运行）' : '已入队'
+              return `- 成功 ${result.sessionId}${title} · ${delivery}${result.messageId === undefined ? '' : ` · messageId=${result.messageId}`}`
+            }
+            return `- 失败 ${result.sessionId}${title}：${result.error ?? '未知原因'}`
+          })
           const failureText = failed.length === 0
             ? ''
             : ` 失败 ${String(failed.length)} 个：${failed.map(result =>
               `${result.sessionId}${result.title === undefined ? '' : `「${result.title}」`}（${result.error ?? '未知原因'}）`).join('；')}`
           return {
-            message: `已发送给 ${String(accepted)} / ${String(results.length)} 个会话。${failureText}${groupNote}`,
+            message: `已发送给 ${String(accepted)} / ${String(results.length)} 个会话。${failureText}${groupNote}\n${lines.join('\n')}`,
             data: json(results),
           }
         } catch (error: unknown) {
@@ -758,7 +790,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_create',
-      '创建一个新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。无群组时创建无群组会话。',
+      '创建一个新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题、宿主支持的模型设置，以及一条会立即入队的初始消息（让新会话成为可见对话）。无群组时创建无群组会话。结果会记录创建者会话。',
       {
         group: { type: 'string', description: '会话群组 id；只能选择当前群组。' },
         preset: { type: 'string', description: 'agent preset id；省略使用宿主默认。' },
@@ -768,6 +800,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         provider: { type: 'string', description: '可选的模型 provider；与 model 同时提供。' },
         model: { type: 'string', description: '可选的模型 id；与 provider 同时提供。' },
         reasoningEffort: { type: 'string', description: '可选的推理强度；宿主支持时生效。' },
+        initialMessage: { type: 'string', description: '可选：创建后立即入队的一条消息，使新会话可见并开始对话。' },
       },
       async (args, exec) => {
         try {
@@ -780,6 +813,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['provider'] === undefined ? {} : { provider: String(args['provider']) }),
             ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
             ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
+            ...(args['initialMessage'] === undefined ? {} : { initialMessage: String(args['initialMessage']) }),
           }, exec.signal)
           return {
             message: `已创建会话 ${result.sessionId}`
@@ -787,8 +821,104 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
               + `${result.agentPreset === undefined ? '' : ` · 预设 ${result.agentPreset}`}`
               + `${result.workspace === undefined ? '' : ` · 工作区 ${result.workspace}`}`
               + `${result.groupId === undefined ? ' · 无群组' : ` · 群组 ${result.groupId}`}`
+              + `${result.createdBySessionId === undefined ? '' : ` · 创建者 ${result.createdBySessionId}`}`
+              + `${result.initialMessageQueued === true ? ' · 初始消息已入队' : ''}`
               + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
             data: json(result),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'turn_subscribe',
+      '订阅当前会话群组内来源会话的已完成 turn。每条来源独立 cursor；只投递 turn/end 之前该轮内的 assistant 文本，不投递用户消息或中间工具输出。'
+        + ' 一个订阅者可订阅多个来源，多个订阅者可订阅同一来源。',
+      {
+        sources: {
+          type: 'array',
+          required: true,
+          items: { type: 'string' },
+          description: '来源会话 id 列表；必须与当前会话同群组。',
+        },
+        wake: { type: 'boolean', description: '收到 turn 消息时是否尝试唤醒订阅方；离线时仍会排队。' },
+      },
+      async (args, exec) => {
+        try {
+          const sources = asStringArray(args['sources'], 'sources')
+          const record = await manager.turnSubscribe(
+            sessionOf(exec),
+            sources,
+            args['wake'] === undefined ? undefined : args['wake'] === true,
+          )
+          return {
+            message: `已订阅 ${String(record.sources.length)} 个来源会话的 turn 消息（订阅 id: ${record.id}）。`,
+            data: json(record),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'turn_unsubscribe',
+      '取消 turn 消息订阅。可按 subscriptionId 删除整个订阅，或只移除指定 sources；不传任何筛选时删除当前会话的全部 turn 订阅。',
+      {
+        subscriptionId: { type: 'string', description: '要删除的订阅 id；省略时按 sources 或删除全部。' },
+        sources: { type: 'array', items: { type: 'string' }, description: '只移除这些来源会话。' },
+      },
+      async (args, exec) => {
+        try {
+          const selector = {
+            ...(args['subscriptionId'] === undefined ? {} : { subscriptionId: String(args['subscriptionId']) }),
+            ...(args['sources'] === undefined ? {} : { sources: asStringArray(args['sources'], 'sources') }),
+          }
+          const result = await manager.turnUnsubscribe(sessionOf(exec), selector)
+          return {
+            message: result.removedSubscriptionIds.length > 0
+              ? `已删除 ${String(result.removedSubscriptionIds.length)} 个 turn 订阅。`
+              : `已移除 ${String(result.removedSources.length)} 个 turn 来源。`,
+            data: json(result),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'turn_list',
+      '列出当前会话拥有的 turn 订阅（每个来源的 cursor），以及订阅当前会话 turn 的其他会话。',
+      {},
+      async (_args, exec) => {
+        try {
+          const result = await manager.turnList(sessionOf(exec))
+          return {
+            message: formatTurnList(result),
+            data: json(result),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'turn_pause',
+      '暂停或恢复当前会话的一个 turn 订阅；暂停不丢 cursor。',
+      {
+        subscriptionId: { type: 'string', required: true, description: '订阅 id。' },
+        enabled: { type: 'boolean', required: true, description: 'true 恢复，false 暂停。' },
+      },
+      async (args, exec) => {
+        try {
+          const record = await manager.turnSetEnabled(
+            sessionOf(exec),
+            String(args['subscriptionId']),
+            args['enabled'] === true,
+          )
+          return {
+            message: `turn 订阅 ${record.id} 已${record.enabled ? '恢复' : '暂停'}。`,
+            data: json(record),
           }
         } catch (error: unknown) {
           refusal(error)
@@ -881,6 +1011,22 @@ export function registerContextGateTools(ctx: Context, manager: ContextGateToolM
       scoped.effect(() => scoped.tools.register(definition), `context-gate.tool.${definition.name}`)
     }
   })
+}
+
+function formatTurnList(result: {
+  readonly subscriptions: readonly TurnSubscriptionRecord[]
+  readonly watchers: readonly TurnWatcherView[]
+}): string {
+  const lines: string[] = []
+  lines.push(`turn 订阅：${String(result.subscriptions.length)} 个；被订阅：${String(result.watchers.length)} 个观察者。`)
+  for (const subscription of result.subscriptions) {
+    const state = subscription.enabled ? '启用' : '暂停'
+    lines.push(`- ${subscription.id}（${state}，${subscription.groupId}）：${subscription.sources.map(source => `${source.sessionId}@${String(source.cursor.turn)}`).join(', ')}`)
+  }
+  for (const watcher of result.watchers) {
+    lines.push(`- 来源 ${watcher.sourceSessionId} 被 ${watcher.subscriberSessionId} 订阅（${watcher.subscriptionId}，${watcher.enabled ? '启用' : '暂停'}）。`)
+  }
+  return lines.join('\n')
 }
 
 function timerDraft(args: Record<string, unknown>): TimerDraft & { readonly schedule?: TimerSchedule } {
@@ -1019,6 +1165,10 @@ function tagSuffix(tag: string | undefined): string {
   return tag === undefined ? '' : ` · tag=${tag}`
 }
 
+function creatorSuffix(createdBySessionId: string | undefined): string {
+  return createdBySessionId === undefined ? '' : ` · 创建者 ${createdBySessionId}`
+}
+
 function fireProgress(maxFires: number | undefined, firedCount: number): string {
   if (maxFires === undefined || maxFires <= 0) return `已触发 ${String(firedCount)} 次（不限）`
   return `已触发 ${String(firedCount)}/${String(maxFires)} 次（剩余 ${String(Math.max(0, maxFires - firedCount))}）`
@@ -1028,25 +1178,25 @@ function timerListLine(timer: TimerInstance): string {
   const state = timer.enabled ? '启用' : '暂停'
   const pending = timer.pendingRetire === undefined ? '' : ' · 待回收（等最终事件消费）'
   return `- ${timer.id}「${timer.name}」 ${state} · 下次 ${formatInstant(timer.nextDueAt)} · `
-    + `${fireProgress(timer.maxFires, timer.firedCount)}${tagSuffix(timer.tag)}${pending}`
+    + `${fireProgress(timer.maxFires, timer.firedCount)}${tagSuffix(timer.tag)}${creatorSuffix(timer.createdBySessionId)}${pending}`
 }
 
 function presetListLine(preset: TimerPreset): string {
-  return `- ${preset.id}「${preset.name}」 模板 · 可用 · ${scheduleLabel(preset.schedule)}${tagSuffix(preset.tag)}`
+  return `- ${preset.id}「${preset.name}」 模板 · 可用 · ${scheduleLabel(preset.schedule)}${tagSuffix(preset.tag)}${creatorSuffix(preset.createdBySessionId)}`
 }
 
 function absenceListLine(absence: AbsenceTimer): string {
   const state = !absence.enabled ? '暂停' : absence.fired ? '已触发，待重新武装' : '启用'
   const firedCount = absence.firedCount ?? 0
   return `- ${absence.id}「${absence.name ?? '(未命名)'}」 ${state} · 安静 ${String(Math.round(absence.quietMs / 1000))} 秒 · `
-    + `${fireProgress(absence.maxFires, firedCount)}${tagSuffix(absence.tag)}`
+    + `${fireProgress(absence.maxFires, firedCount)}${tagSuffix(absence.tag)}${creatorSuffix(absence.createdBySessionId)}`
 }
 
 function ruleListLine(rule: EventRule): string {
   const state = !rule.enabled ? '暂停' : rule.pendingRetire === undefined ? '启用' : '待回收（等最终事件消费）'
   const next = rule.trigger.kind === 'time' ? formatInstant(rule.nextDueAt ?? null) : '非时间触发'
   return `- ${rule.id}「${rule.name}」 ${state} · 下次 ${next} · `
-    + `${fireProgress(rule.maxFires, rule.fireCount)}${tagSuffix(rule.tag)}`
+    + `${fireProgress(rule.maxFires, rule.fireCount)}${tagSuffix(rule.tag)}${creatorSuffix(rule.createdBySessionId)}`
 }
 
 /** One limited slice of a list and its full count. */
@@ -1114,7 +1264,8 @@ function formatSessionList(page: Page<SessionInfo>): string {
   const lines = [`共有 ${String(page.total)} 个群组成员${pageNote(page.total, page.items.length, page.offset)}：`]
   for (const session of page.items) {
     lines.push(`- ${session.sessionId}「${session.title ?? '(无标题)'}」 · ${session.running ? '运行中' : '空闲'}`
-      + `${session.blank ? ' · 空白会话' : ''}${session.groupName === undefined ? '' : ` · 群组 ${session.groupName}`}`)
+      + `${session.blank ? ' · 空白会话' : ''}${session.groupName === undefined ? '' : ` · 群组 ${session.groupName}`}`
+      + `${session.createdBySessionId === undefined ? '' : ` · 创建者 ${session.createdBySessionId}`}`)
   }
   return lines.join('\n')
 }
@@ -1130,12 +1281,27 @@ function formatSessionRead(result: {
   if (result.messages.length === 0) return `${header}\n没有可显示的文本消息。`
   const roleLabel = (role: SessionMessage['role']): string =>
     role === 'user' ? '用户' : role === 'assistant' ? '助手' : role === 'tool' ? '工具' : '其他'
-  const line = (label: string, message: SessionMessage): string =>
-    `${label}（${roleLabel(message.role)} · ${new Date(message.time).toISOString()} · seq ${String(message.seq)}）：`
-    + truncateText(message.text)
-  const first = result.messages[0] as SessionMessage
-  const last = result.messages[result.messages.length - 1] as SessionMessage
-  return [header, line('首条', first), ...(result.messages.length === 1 ? [] : [line('末条', last)])].join('\n')
+  const sourceLabel = (message: SessionMessage): string => {
+    if (message.source === 'cross-session') return '跨会话消息'
+    if (message.source === 'context') return '上下文注入'
+    if (message.source === 'human') return '人类输入'
+    return roleLabel(message.role)
+  }
+  const position = (index: number): string =>
+    index === 0 ? '首条' : index === result.messages.length - 1 ? '末条' : `第${String(index + 1)}条`
+  const envelopeLabel = (message: SessionMessage): string => {
+    const envelope = message.envelope
+    if (envelope === undefined) return ''
+    const sender = envelope.senderTitle === undefined
+      ? envelope.senderSessionId
+      : `「${envelope.senderTitle}」(${envelope.senderSessionId})`
+    return ` · 来自 ${sender} · messageId=${envelope.messageId} · 会话 ${envelope.conversationId}`
+      + `${envelope.replyTo === undefined ? '' : ` · 回复 ${envelope.replyTo}`}`
+  }
+  const lines = result.messages.map((message, index) =>
+    `- ${position(index)}（${roleLabel(message.role)} · ${sourceLabel(message)} · ${new Date(message.time).toISOString()} · seq ${String(message.seq)}）`
+    + `${envelopeLabel(message)}：${truncateText(message.text)}`)
+  return [header, ...lines].join('\n')
 }
 
 function formatCleanupPreview(result: CleanupResult): string {
@@ -1149,7 +1315,10 @@ function formatCleanupPreview(result: CleanupResult): string {
   const lines = [`预演：将清理 ${String(total)} 个定义（未做任何修改）：`]
   for (const entry of order) {
     for (const item of preview[entry.kind]) {
-      lines.push(`- ${entry.label} ${item.id}「${item.name}」${tagSuffix(item.tag)}`)
+      const owner = item.ownerSessionId === undefined
+        ? ''
+        : ` · 属于 ${item.ownerSessionId}${item.ownerTitle === undefined ? '' : `「${item.ownerTitle}」`}`
+      lines.push(`- ${entry.label} ${item.id}「${item.name}」${tagSuffix(item.tag)}${owner}`)
     }
   }
   return lines.join('\n')

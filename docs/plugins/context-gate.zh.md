@@ -56,6 +56,7 @@
 - 内置 timer preset；
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
 - 拥有 Session 工具：`session_list` / `session_read` / `session_send` / `session_create`；
+- 拥有 turn 消息订阅：`turn_subscribe` / `turn_unsubscribe` / `turn_list` / `turn_pause`；
 - 拥有会话群组数据和群组管理 API/页面；
 - 提供对应模型工具和 Web 面板。
 
@@ -157,6 +158,7 @@ ContextGate 自己实现时间引擎，不依赖 DSH 原生 Schedule。
 ```text
 id
 ownerSessionId
+createdBySessionId?
 presetId?
 name
 schedule:
@@ -242,6 +244,7 @@ ContextGate timer：唯一 ElyH 时间事件来源
 EventRule
   id
   ownerSessionId
+  createdBySessionId?
   name
   trigger
   where[]
@@ -321,9 +324,17 @@ ContextGate 不注册工具页、预设页或健康页。
 - 一个会话最多属于一个会话群组；
 - 无群组会话不显示 `事件 | 定时 | 日志`；
 - `session_list` / `session_read` / `session_send` / `session_create` 都只在当前群组内；
-- `session_send` 不再需要逐会话订阅配置；
-- turn 来源只能选择当前群组内的会话；
-- 创建 timer/absence/rule 可传 `targetSession`，目标必须在同一群组；
+- `session_send` 通过 ContextGate 队列投递，不调用 `sessionController.prompt`，也不需要逐会话订阅配置；
+- 跨会话消息带 envelope：`senderSessionId`、`senderTitle?`、`targetSessionId`、`messageId`、`conversationId`、`replyTo?`；`replyTo` 可保留回复轨迹；
+- 已知但离线的群组成员也接受 `session_send`：消息持久化排队，等它下次运行时注入；发送不改写目标标题，空白标题保持空白；
+- `session_read` 渲染请求范围内全部消息，并区分人类输入、助手回复、上下文注入与跨会话消息，跨会话消息显示 envelope 来源；
+- `session_create` 支持 `initialMessage`（创建后立即入队，使新会话可见）并记录 `createdBySessionId`；`session_list` / 结果都返回创建者；
+- turn 来源只能选择当前群组内的会话；订阅者与来源都必须已入组；
+- `turn_subscribe` 为一个订阅者维护多个来源；每个来源有独立 `{turn, seq}` cursor；多个订阅者可观察同一来源；
+- turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
+- turn 消息通过 ContextGate 队列投递，带 `TurnEnvelope`（订阅 id、发送者/接收者、messageId、群组 conversationId、turn、结束 seq 与原因）；持久化 cursor 防止重启重复；
+- 暂停订阅保留 cursor；群组变化会自动停用过期订阅；
+- 创建 timer/absence/rule 可传 `targetSession`，目标只要求在**当前群组内且会话已知**，不要求 live Agent；触发时进入目标持久队列；
 - `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；
 - 群组管理页在 ElyH 侧栏，顶部复用同一个群组选择器，可新建或直接切换群组；
@@ -382,6 +393,10 @@ session_list
 session_read
 session_send
 session_create
+turn_subscribe
+turn_unsubscribe
+turn_list
+turn_pause
 context_cleanup
 context_events
 ```
@@ -390,9 +405,9 @@ context_events
 
 列表工具返回 `id` / `name` / `type` / `enabled` / `nextDue` / `firedCount` / `remainingFires` 等操作字段，并支持 `limit` / `offset` 翻页，避免一次输出过多。
 
-创建类工具的 message 必须带新定义 id。`session_list` 的 message 列出每个成员的 `sessionId`、title、运行状态；`session_read` 的 message 带目标 title 与首条 / 末条消息的角色、时间、摘要；`session_send` 的 message 列出失败目标的 id、title 和原因，`targets` 可写 `@group` 但必须同时传 `confirmGroup=true` 才会群发；`session_create` 返回实际 title / preset / workspace。
+创建类工具的 message 必须带新定义 id。`session_list` 的 message 列出每个成员的 `sessionId`、title、运行状态和创建者；`session_read` 的 message 渲染请求范围内全部消息，区分人类输入与跨会话消息并显示 envelope 来源、messageId、conversationId 与 `replyTo`；`session_send` 的 message 列出每个目标的 id、title、成功/失败结果与失败原因，`targets` 可写 `@group` 但必须同时传 `confirmGroup=true` 才会群发，并支持 `replyTo`；`session_create` 返回实际 title / preset / workspace / 创建者，以及 `initialMessage` 是否已入队。
 
-`context_cleanup` 支持 `dryRun=true`：只返回匹配到的 id 与名称，不修改任何定义；确认后再调用一次执行。`context_events` 是只读日志查询，按 session / kind / rule / outcome / 时间过滤，返回 limit 内记录、扫描数与截断标记，失败行带原因。
+`context_cleanup` 支持 `dryRun=true`：只返回匹配到的 id、名称、所属会话及其 title，不修改任何定义；确认后再调用一次执行。`context_events` 是只读日志查询，按 session / kind / rule / outcome / 时间过滤，返回 limit 内记录、扫描数与截断标记，失败行带原因。
 
 创建 timer / absence / rule 时可选 `targetSession`；不传默认当前会话，传入必须同群组。
 
@@ -513,6 +528,7 @@ pnpm run bundle
 - HTTP poll 的 host allowlist 默认为空，需要显式配置；设置在 `定时` 视图持久化到 Host，动态生效。
 - 自动删除达到上限的定义时，会清理其待投递队列与规则订阅；历史日志保留。
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只显示提示。
+- 不提供 `session_archive` / `session_delete`：Host 的 `SessionController` 没有归档或删除接口（只有 create / rename / fork / cancel / prompt / queue 变更），ContextGate 不伪造该类工具。
 
 ## 17. 相关文档
 

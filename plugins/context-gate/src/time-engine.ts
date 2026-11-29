@@ -352,9 +352,9 @@ export class TimeEngine {
    * @returns the stored timer.
    * @throws ContextGateError `TIMER_INVALID` or `LIMIT_EXCEEDED`.
    */
-  async createTimer(sessionId: string, draft: TimerDraft): Promise<TimerInstance> {
+  async createTimer(sessionId: string, draft: TimerDraft, meta?: { readonly createdBySessionId?: string }): Promise<TimerInstance> {
     const now = Date.now()
-    return await this.createTimerWithSchedule(sessionId, draft, scheduleFromDraft(draft, now), now)
+    return await this.createTimerWithSchedule(sessionId, draft, scheduleFromDraft(draft, now), now, undefined, meta)
   }
 
   /**
@@ -363,6 +363,8 @@ export class TimeEngine {
    * @param draft - name, content, and wake choice.
    * @param schedule - validated schedule.
    * @param now - creation instant.
+   * @param presetId - adopted preset identity, when any.
+   * @param meta - creation audit carried by a cross-session request.
    * @returns the stored timer.
    */
   private async createTimerWithSchedule(
@@ -371,6 +373,7 @@ export class TimeEngine {
     schedule: TimerSchedule,
     now: number,
     presetId?: string,
+    meta?: { readonly createdBySessionId?: string },
   ): Promise<TimerInstance> {
     const owned = this.options.store.timers().filter(timer => timer.ownerSessionId === sessionId)
     if (owned.length >= this.options.maxTimersPerSession) {
@@ -383,6 +386,7 @@ export class TimeEngine {
     const timer: TimerInstance = {
       id: randomUUID(),
       ownerSessionId: sessionId,
+      ...(meta?.createdBySessionId === undefined ? {} : { createdBySessionId: meta.createdBySessionId }),
       ...(presetId === undefined ? {} : { presetId }),
       name: requireName(draft.name, 'timer'),
       schedule,
@@ -493,7 +497,7 @@ export class TimeEngine {
    * @param draft - template fields.
    * @returns the stored preset.
    */
-  async createPreset(sessionId: string, draft: TimerDraft): Promise<TimerPreset> {
+  async createPreset(sessionId: string, draft: TimerDraft, meta?: { readonly createdBySessionId?: string }): Promise<TimerPreset> {
     if (this.options.store.presets().length >= this.options.maxPresets) {
       throw new ContextGateError('LIMIT_EXCEEDED', `the timer preset library already holds ${String(this.options.maxPresets)} presets`)
     }
@@ -501,6 +505,7 @@ export class TimeEngine {
     const preset: TimerPreset = {
       id: randomUUID(),
       ownerSessionId: sessionId,
+      createdBySessionId: meta?.createdBySessionId ?? sessionId,
       name: requireName(draft.name, 'timer preset'),
       schedule: scheduleFromDraft(draft, now),
       content: requireContent(draft.content),
@@ -571,7 +576,7 @@ export class TimeEngine {
       name: preset.name,
       content: preset.content,
       wake: preset.wake,
-    }, normalizeSchedule(preset.schedule), now, preset.id)
+    }, normalizeSchedule(preset.schedule), now, preset.id, { createdBySessionId: sessionId })
   }
 
   /**
@@ -593,7 +598,7 @@ export class TimeEngine {
    * @param draft - watched kinds and quiet period.
    * @returns the stored watcher.
    */
-  async createAbsence(sessionId: string, draft: AbsenceDraft): Promise<AbsenceTimer> {
+  async createAbsence(sessionId: string, draft: AbsenceDraft, meta?: { readonly createdBySessionId?: string }): Promise<AbsenceTimer> {
     const owned = this.options.store.absences().filter(absence => absence.ownerSessionId === sessionId)
     if (owned.length >= this.options.maxAbsencesPerSession) {
       throw new ContextGateError('LIMIT_EXCEEDED', `session ${JSON.stringify(sessionId)} already owns ${String(owned.length)} absence watchers`, {
@@ -608,6 +613,7 @@ export class TimeEngine {
     const watcher: AbsenceTimer = {
       id: randomUUID(),
       ownerSessionId: sessionId,
+      ...(meta?.createdBySessionId === undefined ? {} : { createdBySessionId: meta.createdBySessionId }),
       ...(draft.name === undefined ? {} : { name: requireName(draft.name, 'absence') }),
       kinds,
       quietMs,

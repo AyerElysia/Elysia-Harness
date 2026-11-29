@@ -26,6 +26,7 @@ import type {
   PendingRetire, QueueRecord,
   RuleCondition, RuleScript, RuleTrigger, SessionGroup, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
 } from './types.ts'
+import type { TurnSubscriptionRecord } from './turn-subscriptions.ts'
 import { INTERNAL_EVENT_NAMES } from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
@@ -58,6 +59,7 @@ function emptyDocument(): GateDocument {
     rules: { definitions: [] },
     groups: { groups: [], sessionGroup: {} },
     settings: { httpPollAllowedHosts: [], updatedAt: 0 },
+    turnSubscriptions: [],
     updatedAt: new Date(0).toISOString(),
   }
 }
@@ -237,6 +239,9 @@ function parseSession(value: unknown, label: string, file: string): SessionRecor
       ? value['events'].map((entry, index) => parseLogEntry(entry, `${label}.events[${String(index)}]`, file))
       : [],
     ...(Object.keys(parsedParams).length === 0 ? {} : { params: parsedParams }),
+    ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
+      ? {}
+      : { createdBySessionId: value['createdBySessionId'] as string }),
     ...(optionalNumber(value['firstSeenAt'], `${label}.firstSeenAt`, file) === undefined
       ? {}
       : { firstSeenAt: value['firstSeenAt'] as number }),
@@ -298,6 +303,9 @@ function parseTimerInstance(value: unknown, label: string, file: string): TimerI
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
+    ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
+      ? {}
+      : { createdBySessionId: value['createdBySessionId'] as string }),
     ...(presetId === undefined ? {} : { presetId }),
     name: requiredString(value['name'], `${label}.name`, file),
     schedule: parseSchedule(value['schedule'], `${label}.schedule`, file),
@@ -336,6 +344,9 @@ function parseTimerPreset(value: unknown, label: string, file: string): TimerPre
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
+    ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
+      ? {}
+      : { createdBySessionId: value['createdBySessionId'] as string }),
     name: requiredString(value['name'], `${label}.name`, file),
     schedule: parseSchedule(value['schedule'], `${label}.schedule`, file),
     content: requiredString(value['content'], `${label}.content`, file),
@@ -356,6 +367,9 @@ function parseAbsence(value: unknown, label: string, file: string): AbsenceTimer
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
+    ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
+      ? {}
+      : { createdBySessionId: value['createdBySessionId'] as string }),
     ...(name === undefined ? {} : { name }),
     kinds: stringArray(value['kinds'], `${label}.kinds`, file),
     quietMs: requiredNumber(value['quietMs'], `${label}.quietMs`, file),
@@ -465,6 +479,9 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
   return {
     id: requiredString(value['id'], `${label}.id`, file),
     ownerSessionId: requiredString(value['ownerSessionId'], `${label}.ownerSessionId`, file),
+    ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
+      ? {}
+      : { createdBySessionId: value['createdBySessionId'] as string }),
     name: requiredString(value['name'], `${label}.name`, file),
     trigger: parseTrigger(value['trigger'], `${label}.trigger`, file),
     where: where === undefined
@@ -520,6 +537,36 @@ function parseFutureSubscription(value: unknown, label: string, file: string): F
     params,
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     ...(groupId === undefined ? {} : { groupId }),
+  }
+}
+
+/** Parse one persisted turn subscription and its per-source cursors. */
+function parseTurnSubscription(value: unknown, label: string, file: string): TurnSubscriptionRecord {
+  if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
+  const sources = value['sources']
+  if (!Array.isArray(sources)) throw invalid(file, `${label}.sources must be an array`)
+  return {
+    id: requiredString(value['id'], `${label}.id`, file),
+    subscriberSessionId: requiredString(value['subscriberSessionId'], `${label}.subscriberSessionId`, file),
+    groupId: requiredString(value['groupId'], `${label}.groupId`, file),
+    sources: sources.map((entry, index) => {
+      const sourceLabel = `${label}.sources[${String(index)}]`
+      if (!isRecord(entry)) throw invalid(file, `${sourceLabel} is not an object`)
+      const cursor = entry['cursor']
+      if (!isRecord(cursor)) throw invalid(file, `${sourceLabel}.cursor is not an object`)
+      const turn = requiredNumber(cursor['turn'], `${sourceLabel}.cursor.turn`, file)
+      const seq = requiredNumber(cursor['seq'], `${sourceLabel}.cursor.seq`, file)
+      if (!Number.isSafeInteger(turn) || turn < 0) throw invalid(file, `${sourceLabel}.cursor.turn must be a non-negative integer`)
+      if (!Number.isSafeInteger(seq) || seq < 0) throw invalid(file, `${sourceLabel}.cursor.seq must be a non-negative integer`)
+      return {
+        sessionId: requiredString(entry['sessionId'], `${sourceLabel}.sessionId`, file),
+        cursor: { turn, seq },
+      }
+    }),
+    enabled: value['enabled'] === true,
+    wake: value['wake'] === true,
+    createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
+    updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
   }
 }
 
@@ -622,6 +669,14 @@ function parseDocument(value: unknown, file: string): GateDocument {
     const rawSeen = timersSection['lastSeenByKind']
     if (rawSeen !== undefined) Object.assign(lastSeenByKind, numberRecord(rawSeen, 'timers.lastSeenByKind', file))
   }
+  const turnSubscriptions: TurnSubscriptionRecord[] = []
+  const turnSection = value['turnSubscriptions']
+  if (turnSection !== undefined) {
+    if (!Array.isArray(turnSection)) throw invalid(file, '"turnSubscriptions" must be an array')
+    for (const [index, entry] of turnSection.entries()) {
+      turnSubscriptions.push(parseTurnSubscription(entry, `turnSubscriptions[${String(index)}]`, file))
+    }
+  }
   const definitions: EventRule[] = []
   const rulesSection = value['rules']
   if (rulesSection !== undefined) {
@@ -643,6 +698,7 @@ function parseDocument(value: unknown, file: string): GateDocument {
     rules: { definitions },
     groups: parseGroups(value['groups'], file),
     settings: parseSettings(value['settings'], file),
+    turnSubscriptions,
     updatedAt: typeof value['updatedAt'] === 'string' ? value['updatedAt'] : new Date(0).toISOString(),
   }
 }
@@ -830,6 +886,30 @@ export class ContextGateStore {
   }
 
   /**
+   * Record which session created another session through ContextGate.
+   * @param sessionId - the created session.
+   * @param creatorSessionId - the requesting session.
+   * @returns after the document is durable.
+   */
+  async setSessionCreatedBy(sessionId: string, creatorSessionId: string): Promise<void> {
+    await this.change((document) => {
+      const current = document.sessions[sessionId] ?? EMPTY_SESSION
+      return {
+        ...document,
+        sessions: {
+          ...document.sessions,
+          [sessionId]: { ...current, createdBySessionId: creatorSessionId },
+        },
+      }
+    })
+  }
+
+  /** Session that created one session through ContextGate, when known. */
+  sessionCreatedBy(sessionId: string): string | undefined {
+    return this.document.sessions[sessionId]?.createdBySessionId
+  }
+
+  /**
    * Add a future-session subscription rule.
    * @param kind - kind future sessions subscribe.
    * @param params - parameter values applied to those subscriptions.
@@ -851,6 +931,29 @@ export class ContextGateStore {
     await this.change(document => ({
       ...document,
       futureSubscriptions: document.futureSubscriptions.filter(rule => rule.id !== id),
+    }))
+  }
+
+  /** Every persisted turn subscription. */
+  turnSubscriptions(): readonly TurnSubscriptionRecord[] {
+    return this.document.turnSubscriptions ?? []
+  }
+
+  /** Insert or replace one turn subscription by identity. */
+  async putTurnSubscription(record: TurnSubscriptionRecord): Promise<void> {
+    await this.change((document) => {
+      const existing = document.turnSubscriptions ?? []
+      const index = existing.findIndex(entry => entry.id === record.id)
+      const next = index < 0 ? [...existing, record] : existing.map(entry => entry.id === record.id ? record : entry)
+      return { ...document, turnSubscriptions: next }
+    })
+  }
+
+  /** Remove one turn subscription by identity. */
+  async removeTurnSubscription(id: string): Promise<void> {
+    await this.change(document => ({
+      ...document,
+      turnSubscriptions: (document.turnSubscriptions ?? []).filter(entry => entry.id !== id),
     }))
   }
 

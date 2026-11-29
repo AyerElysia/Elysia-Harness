@@ -99,21 +99,51 @@ event_rule_create  event_rule_list  event_rule_update  event_rule_test
 event_rule_pause  event_rule_resume  event_rule_cancel
 event_rule_subscribe  event_rule_unsubscribe
 session_list  session_read  session_send  session_create
+turn_subscribe  turn_unsubscribe  turn_list  turn_pause
 context_cleanup  context_events
 ```
 
 Create tools return the created id in their message. List tools return
 operation fields (`id`, `name`, `state`, `nextDue`, `firedCount`,
-`remainingFires`, `tag`, `autoDelete`) and accept `limit`/`offset` paging.
-`session_*` is limited to the caller's session group; `session_list` names each
-member's id, title, and running state; `session_read` names the target title and
-summarizes its first/last message; `session_send` names failed target ids,
-titles, and reasons and accepts the `@group` alias only after
-`confirmGroup=true`; `session_create` returns the actual title, preset, and
-workspace. `context_cleanup` removes definitions by kinds/name/tag or
-`testData`, keeping history, and `dryRun=true` previews matched ids and names
-without mutating. `context_events` is a read-only log query by
+`remainingFires`, `tag`, `autoDelete`, `createdBySessionId`) and accept
+`limit`/`offset` paging. `session_*` is limited to the caller's session group;
+`session_list` names each member's id, title, running state, and creator;
+`session_read` renders every requested message and labels human input versus a
+cross-session message with its envelope; `session_send` names every target and
+failed reason, accepts `replyTo`, and accepts the `@group` alias only after
+`confirmGroup=true`; `session_create` returns the actual title, preset,
+workspace, creator, and whether its `initialMessage` was queued.
+`context_cleanup` removes definitions by kinds/name/tag or `testData`, keeping
+history, and `dryRun=true` previews matched ids, names, and owning session with
+its title without mutating. `context_events` is a read-only log query by
 session/kind/rule/outcome/time with a bounded limit and failure reasons.
+
+## Cross-session messages
+
+`session_send` and `session_create.initialMessage` never call
+`sessionController.prompt`. They create a `SessionMessageEnvelope`
+(`senderSessionId`, `senderTitle?`, `targetSessionId`, `messageId`,
+`conversationId`, `replyTo?`) and queue an `agent.session.message` event through
+ContextGate. A live target receives it at its next pre-step; a known but
+offline group member keeps it in the durable queue until it next runs. Sending
+never renames a target, so a blank title stays blank.
+
+`turn_subscribe` watches same-group source sessions. A subscription has one
+durable `{turn, seq}` cursor per source; on `turn/end` the engine extracts only
+assistant text inside that turn and queues it for the subscriber with a
+`TurnEnvelope` and ContextGate `delivered`/`consumed` logging. A restart resumes
+from the persisted cursors, a paused subscription keeps them, and a group change
+auto-disables the stale subscription.
+
+`session_read` recovers
+the envelope from the injected message source and distinguishes human input
+from a cross-session message; a reply can carry `replyTo` to preserve the
+thread. A known offline group member is also a valid target for timer, absence,
+and rule creation; those definitions fire into the same durable queue.
+
+Session archive and delete are not exposed: the Host `SessionController` has no
+archive/delete operation (it exposes create, rename, fork, cancel, prompt, and
+queue mutation only), so ContextGate does not fake one.
 
 Every description states the semantic split: a pure time event uses `timer_*`;
 a condition or script over events uses `event_rule_*`. Chinese display names are

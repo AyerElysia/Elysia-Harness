@@ -30,6 +30,9 @@ import type {
 } from './types.ts'
 import type { ContextGateStore } from './state.ts'
 import { QUEUE_HISTORY_LIMIT } from './state.ts'
+import {
+  SESSION_ENVELOPE_SECTION, SESSION_MESSAGE_KIND, TURN_ENVELOPE_SECTION, TURN_MESSAGE_KIND,
+} from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -415,6 +418,7 @@ export class ContextBus {
 
       const selected: ContextEvent[] = []
       const sections: { name: string; text: string }[] = []
+      const envelopeSections: { name: string; text: string }[] = []
       let bytes = 0
       for (const event of kept.slice(0, this.options.maxEventsPerSnapshot)) {
         const rendered = clampBytes(renderEvent(event), Math.max(1, this.options.maxSnapshotBytes - bytes))
@@ -423,6 +427,8 @@ export class ContextBus {
         if (selected.length > 0 && bytes + renderedBytes + contentBytes > this.options.maxSnapshotBytes) break
         selected.push(event)
         sections.push({ name: `${RELAY_SECTION}:${event.kind}`, text: rendered })
+        const envelope = sessionEnvelopeSection(event)
+        if (envelope !== undefined) envelopeSections.push(envelope)
         bytes += renderedBytes + contentBytes
       }
       if (selected.length === 0) return { message: undefined, consumed: 0 }
@@ -460,7 +466,11 @@ export class ContextBus {
       return {
         message: createUserMessage({
           content,
-          source: { kind: RELAY_SOURCE, form: 'snapshot', sections },
+          source: {
+            kind: RELAY_SOURCE,
+            form: 'snapshot',
+            sections: [...sections, ...envelopeSections],
+          },
         }),
         consumed: selected.length,
       }
@@ -804,6 +814,25 @@ function normalizeOptionalId(value: string | undefined, label: string, kind: str
     throw new ContextGateError('EVENT_INVALID', `${label} must be a non-empty string`, { eventKind: kind })
   }
   return value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Build the message-source section that lets a later history read recognize a
+ * cross-session message and recover its envelope.
+ * @param event - one selected queue event.
+ * @returns the section, or undefined when the event is not a session message.
+ */
+function sessionEnvelopeSection(event: ContextEvent): { name: string; text: string } | undefined {
+  if (event.kind !== SESSION_MESSAGE_KIND && event.kind !== TURN_MESSAGE_KIND) return undefined
+  if (!isRecord(event.params) || !isRecord(event.params['envelope'])) return undefined
+  return {
+    name: event.kind === TURN_MESSAGE_KIND ? TURN_ENVELOPE_SECTION : SESSION_ENVELOPE_SECTION,
+    text: safeJson(event.params['envelope']),
+  }
 }
 
 /**

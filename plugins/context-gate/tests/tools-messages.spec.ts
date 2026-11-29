@@ -16,21 +16,21 @@ import { newSession, testAgent } from './helpers.ts'
 const NOW = Date.UTC(2026, 0, 1, 12, 0, 0)
 
 const timer: TimerInstance = {
-  id: 'timer-1', ownerSessionId: 's1', name: '喝水', schedule: { kind: 'seconds', everySeconds: 60 },
+  id: 'timer-1', ownerSessionId: 's1', createdBySessionId: 's1', name: '喝水', schedule: { kind: 'seconds', everySeconds: 60 },
   content: '该喝水了', wake: true, anchorAt: NOW, enabled: true, nextDueAt: NOW + 60_000,
   firedCount: 1, createdAt: NOW, updatedAt: NOW, tag: 'test-timer', maxFires: 3, autoDelete: false,
 }
 const preset: TimerPreset = {
-  id: 'preset-1', ownerSessionId: 's1', name: '每日提醒', schedule: { kind: 'after', afterMs: 3_600_000 },
+  id: 'preset-1', ownerSessionId: 's1', createdBySessionId: 's1', name: '每日提醒', schedule: { kind: 'after', afterMs: 3_600_000 },
   content: '每日', wake: true, createdAt: NOW, tag: 'test-preset',
 }
 const absence: AbsenceTimer = {
-  id: 'absence-1', ownerSessionId: 's1', name: '安静提醒', kinds: ['demo.ping'], quietMs: 30_000,
+  id: 'absence-1', ownerSessionId: 's1', createdBySessionId: 's1', name: '安静提醒', kinds: ['demo.ping'], quietMs: 30_000,
   lastSeenAt: NOW, fired: false, enabled: true, createdAt: NOW, updatedAt: NOW, firedCount: 0,
   maxFires: 2, autoDelete: false, tag: 'test-absence',
 }
 const rule: EventRule = {
-  id: 'rule-1', ownerSessionId: 's1', name: '回合规则', trigger: { kind: 'time', schedule: { kind: 'after', afterMs: 60_000 } },
+  id: 'rule-1', ownerSessionId: 's1', createdBySessionId: 's1', name: '回合规则', trigger: { kind: 'time', schedule: { kind: 'after', afterMs: 60_000 } },
   where: [], contentTemplate: 'x', wake: true, visibility: {}, cooldownMs: 0, maxFires: 2, autoDelete: false,
   enabled: true, fireCount: 1, nextDueAt: NOW + 60_000, anchorAt: NOW, createdAt: NOW, updatedAt: NOW, tag: 'test-rule',
 }
@@ -86,7 +86,25 @@ function fakeManager(sent: SentCall[]): ContextGateToolManager {
     async sessionCreate(): Promise<SessionCreateResult> {
       return {
         sessionId: 's9', groupId: 'g1', agentPreset: 'preset-x', workspace: '/tmp/ws',
-        title: '实际标题', warnings: ['模型未应用'],
+        title: '实际标题', createdBySessionId: 's1', initialMessageQueued: true, warnings: ['模型未应用'],
+      }
+    },
+    async turnList() {
+      return { subscriptions: [], watchers: [] }
+    },
+    async turnSubscribe() {
+      return {
+        id: 'turn-1', subscriberSessionId: 's1', groupId: 'g1', sources: [], enabled: true,
+        wake: true, createdAt: NOW, updatedAt: NOW,
+      }
+    },
+    async turnUnsubscribe() {
+      return { removedSubscriptionIds: [], removedSources: [] }
+    },
+    async turnSetEnabled() {
+      return {
+        id: 'turn-1', subscriberSessionId: 's1', groupId: 'g1', sources: [], enabled: true,
+        wake: true, createdAt: NOW, updatedAt: NOW,
       }
     },
     async cleanup(_sessionId, filter: CleanupFilter): Promise<CleanupResult> {
@@ -95,7 +113,7 @@ function fakeManager(sent: SentCall[]): ContextGateToolManager {
           removed: { timer: [], preset: [], absence: [], rule: [] },
           dryRun: true,
           preview: {
-            timer: [{ id: 'timer-1', name: '喝水', tag: 'test-timer' }],
+            timer: [{ id: 'timer-1', name: '喝水', tag: 'test-timer', ownerSessionId: 's1', ownerTitle: '本会话' }],
             preset: [], absence: [], rule: [],
           },
         }
@@ -162,6 +180,7 @@ describe('tool message usability', () => {
     expect(timerList).toContain('启用')
     expect(timerList).toContain('已触发 1/3 次（剩余 2）')
     expect(timerList).toContain('tag=test-timer')
+    expect(timerList).toContain('创建者 s1')
 
     const presetList = (await run(manager, 'timer_preset_list', {})).message
     expect(presetList).toContain('preset-1')
@@ -218,6 +237,8 @@ describe('tool message usability', () => {
     expect(message).toContain('s3')
     expect(message).toContain('忙碌会话')
     expect(message).toContain('会话正忙')
+    expect(message).toContain('成功 s2')
+    expect(message).toContain('失败 s3')
   })
 
   it('requires explicit confirmation before an @group send', async () => {
@@ -240,6 +261,7 @@ describe('tool message usability', () => {
     expect(message).toContain('未做任何修改')
     expect(message).toContain('timer-1')
     expect(message).toContain('喝水')
+    expect(message).toContain('属于 s1「本会话」')
   })
 
   it('renders a read-only event query with outcome, kind, session, and reason', async () => {
@@ -251,6 +273,54 @@ describe('tool message usability', () => {
     expect(message).toContain('投递失败')
   })
 
+  it('renders every requested message and labels cross-session provenance', async () => {
+    const base = fakeManager([])
+    const manager: ContextGateToolManager = {
+      ...base,
+      async sessionRead() {
+        return {
+          sessionId: 's2',
+          title: '目标会话',
+          hasMore: true,
+          messages: [
+            { seq: 1, time: NOW - 30_000, role: 'user', text: '人类第一条', source: 'human' },
+            {
+              seq: 2, time: NOW - 20_000, role: 'user', text: '跨会话第二条', source: 'cross-session',
+              envelope: {
+                senderSessionId: 's1', senderTitle: '发送者', targetSessionId: 's2',
+                messageId: 'm-2', conversationId: 'g-1', replyTo: 'm-1',
+              },
+            },
+            { seq: 3, time: NOW - 10_000, role: 'assistant', text: '助手第三条', source: 'assistant' },
+            { seq: 4, time: NOW, role: 'user', text: '人类第四条', source: 'human' },
+          ],
+        }
+      },
+    }
+    const message = (await run(manager, 'session_read', { targetSession: 's2' })).message
+    expect(message).toContain('4 条消息')
+    expect(message).toContain('首条（用户')
+    expect(message).toContain('人类第一条')
+    expect(message).toContain('第2条（用户')
+    expect(message).toContain('跨会话第二条')
+    expect(message).toContain('跨会话消息')
+    expect(message).toContain('发送者')
+    expect(message).toContain('messageId=m-2')
+    expect(message).toContain('回复 m-1')
+    expect(message).toContain('第3条（助手')
+    expect(message).toContain('助手第三条')
+    expect(message).toContain('末条（用户')
+    expect(message).toContain('人类第四条')
+  })
+
+  it('names the created rule id in the create reply', async () => {
+    const message = (await run(fakeManager([]), 'event_rule_create', {
+      name: '规则', trigger: { kind: 'internal', event: 'turn/start' }, contentTemplate: 'x',
+    })).message
+    expect(message).toContain('rule-1')
+    expect(message).toContain('已创建规则')
+  })
+
   it('reports actual title, preset, and workspace after session creation', async () => {
     const message = (await run(fakeManager([]), 'session_create', { title: '新会话' })).message
     expect(message).toContain('s9')
@@ -258,5 +328,7 @@ describe('tool message usability', () => {
     expect(message).toContain('preset-x')
     expect(message).toContain('/tmp/ws')
     expect(message).toContain('警告')
+    expect(message).toContain('创建者 s1')
+    expect(message).toContain('初始消息已入队')
   })
 })

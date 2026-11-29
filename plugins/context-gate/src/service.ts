@@ -15,7 +15,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupPreviewEntry, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
   ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
   EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
   GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
@@ -27,8 +27,15 @@ import { TimeEngine } from './time-engine.ts'
 import { RuleEngine } from './rules.ts'
 import { ruleKind } from './rules.ts'
 import { GroupService, normalizeGroupName } from './groups.ts'
-import { SessionTools } from './session-tools.ts'
-import { ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, TIMER_EVENT_KIND } from './constants.ts'
+import { SessionTools, type SessionDeliveryRequest } from './session-tools.ts'
+import { TurnSubscriptions, TurnSubscriptionError, extractCompletedTurn } from './turn-subscriptions.ts'
+import type {
+  TurnCursor, TurnDelivery, TurnEndReason, TurnLogEvent, TurnSubscriptionRecord, TurnUnsubscribeResult, TurnWatcherView,
+} from './turn-subscriptions.ts'
+import {
+  ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, SESSION_MESSAGE_KIND, SESSION_MESSAGE_SOURCE, TIMER_EVENT_KIND,
+  TURN_MESSAGE_KIND, TURN_MESSAGE_SOURCE,
+} from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -101,6 +108,7 @@ export class ContextGate extends TypertRemoteService {
   private rules: RuleEngine | undefined
   private groups: GroupService | undefined
   private sessionTools: SessionTools | undefined
+  private turns: TurnSubscriptions | undefined
   private scheduleTimer: ReturnType<typeof setInterval> | undefined
   private pumpChain: Promise<void> = Promise.resolve()
   private closed = false
@@ -284,9 +292,9 @@ export class ContextGate extends TypertRemoteService {
   async createTimer(sessionId: string, draft: TimerDraft, targetSession?: string): Promise<TimerInstance> {
     try {
       await this.ready
-      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
-      this.requireAgent(target)
-      return await this.requireEngine().createTimer(target, draft)
+      const target = await this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      await this.requireKnownSession(target)
+      return await this.requireEngine().createTimer(target, draft, { createdBySessionId: sessionId })
     } catch (error: unknown) {
       fail(error)
     }
@@ -356,7 +364,7 @@ export class ContextGate extends TypertRemoteService {
     try {
       await this.ready
       this.requireAgent(sessionId)
-      return await this.requireEngine().createPreset(sessionId, draft)
+      return await this.requireEngine().createPreset(sessionId, draft, { createdBySessionId: sessionId })
     } catch (error: unknown) {
       fail(error)
     }
@@ -424,9 +432,9 @@ export class ContextGate extends TypertRemoteService {
   async createAbsence(sessionId: string, draft: AbsenceDraft, targetSession?: string): Promise<AbsenceTimer> {
     try {
       await this.ready
-      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
-      this.requireAgent(target)
-      return await this.requireEngine().createAbsence(target, draft)
+      const target = await this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      await this.requireKnownSession(target)
+      return await this.requireEngine().createAbsence(target, draft, { createdBySessionId: sessionId })
     } catch (error: unknown) {
       fail(error)
     }
@@ -493,9 +501,9 @@ export class ContextGate extends TypertRemoteService {
   async createRule(sessionId: string, draft: EventRuleDraft, targetSession?: string): Promise<EventRule> {
     try {
       await this.ready
-      const target = this.targetOwner(sessionId, targetSession ?? draft.targetSession)
-      this.requireAgent(target)
-      return await this.requireRules().create(target, draft)
+      const target = await this.targetOwner(sessionId, targetSession ?? draft.targetSession)
+      await this.requireKnownSession(target)
+      return await this.requireRules().create(target, draft, { createdBySessionId: sessionId })
     } catch (error: unknown) {
       fail(error)
     }
@@ -784,11 +792,20 @@ export class ContextGate extends TypertRemoteService {
     return await this.requireSessionTools().read(sessionId, targetSessionId, maxMessages, signal)
   }
 
-  /** Session tools: direct send. */
-  async sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal): Promise<readonly SessionSendResult[]> {
+  /** Session tools: queue one cross-session message. */
+  async sessionSend(
+    sessionId: string,
+    targets: readonly string[],
+    text: string,
+    signal: AbortSignal,
+    replyTo?: string,
+  ): Promise<readonly SessionSendResult[]> {
     await this.ready
     this.requireAgent(sessionId)
-    return await this.requireSessionTools().send(sessionId, targets, text, signal)
+    for (const target of new Set(targets)) {
+      if (this.requireGroups().sameGroup(sessionId, target)) await this.requireKnownSession(target)
+    }
+    return await this.requireSessionTools().send(sessionId, targets, text, signal, replyTo)
   }
 
   /** Session tools: create one new conversation. */
@@ -796,6 +813,61 @@ export class ContextGate extends TypertRemoteService {
     await this.ready
     this.requireAgent(sessionId)
     return await this.requireSessionTools().create(sessionId, spec, signal)
+  }
+
+  /** Turn subscriptions owned by one session plus watchers of its turns. */
+  async turnList(sessionId: string): Promise<{
+    readonly subscriptions: readonly TurnSubscriptionRecord[]
+    readonly watchers: readonly TurnWatcherView[]
+  }> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      const turns = this.requireTurns()
+      return { subscriptions: turns.list(sessionId), watchers: turns.watchers(sessionId) }
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
+  }
+
+  /** Add one or more same-group source sessions to the caller's turn subscription. */
+  async turnSubscribe(
+    sessionId: string,
+    sources: readonly string[],
+    wake?: boolean,
+  ): Promise<TurnSubscriptionRecord> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      return await this.requireTurns().subscribe(sessionId, sources, { ...(wake === undefined ? {} : { wake }) })
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
+  }
+
+  /** Remove a turn subscription, selected sources, or every subscription of the caller. */
+  async turnUnsubscribe(
+    sessionId: string,
+    selector: { readonly subscriptionId?: string; readonly sources?: readonly string[] },
+  ): Promise<TurnUnsubscribeResult> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      return await this.requireTurns().unsubscribe(sessionId, selector)
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
+  }
+
+  /** Pause or resume one owned turn subscription. */
+  async turnSetEnabled(sessionId: string, subscriptionId: string, enabled: boolean): Promise<TurnSubscriptionRecord> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      return await this.requireTurns().setEnabled(sessionId, subscriptionId, enabled)
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
   }
 
   /** Read-only event-log query used by the context_events tool. */
@@ -826,7 +898,23 @@ export class ContextGate extends TypertRemoteService {
     }
     const groups = new GroupService(store)
     this.ctx.inject(['sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'llm'], (scoped) => {
-      this.sessionTools = new SessionTools(scoped, store, groups)
+      this.sessionTools = new SessionTools(scoped, store, groups, {
+        deliver: async (request: SessionDeliveryRequest) => {
+          const eventId = await bus.deliverDirect(request.targetSessionId, {
+            kind: SESSION_MESSAGE_KIND,
+            source: SESSION_MESSAGE_SOURCE,
+            summary: `跨会话消息 ${request.envelope.messageId}：${summarizeSessionText(request.text)}`,
+            params: { envelope: request.envelope, text: request.text },
+            content: [{ type: 'text', text: request.text }],
+            active: true,
+            dedupeKey: request.envelope.messageId,
+          })
+          return {
+            queued: eventId !== undefined,
+            offline: this.agentOf(request.targetSessionId) === undefined,
+          }
+        },
+      })
       scoped.effect(() => () => { this.sessionTools = undefined }, 'context-gate.session-tools')
     })
     const bus = new ContextBus({
@@ -859,13 +947,56 @@ export class ContextGate extends TypertRemoteService {
       httpTimeoutMs: this.config.ruleHttpTimeoutMs,
       httpMaxBytes: this.config.ruleHttpMaxBytes,
     })
+    const turns = new TurnSubscriptions({
+      store: {
+        list: () => store.turnSubscriptions(),
+        put: async record => { await store.putTurnSubscription(record) },
+        remove: async id => { await store.removeTurnSubscription(id) },
+      },
+      reader: {
+        latestCursor: async sourceSessionId => await this.latestTurnCursor(sourceSessionId),
+        completedTurn: async (sourceSessionId, turn, endSeq) => await this.completedTurn(sourceSessionId, turn, endSeq),
+      },
+      sink: {
+        deliver: async delivery => await this.deliverTurn(delivery),
+      },
+      sameGroup: (subscriber, source) => groups.sameGroup(subscriber, source),
+      groupIdOf: id => groups.groupIdOf(id),
+      titleOf: async id => await this.titleOfSession(id),
+      onError: (message, details) => {
+        this.ctx.logger.warn(`context-gate turns: ${message}`, details)
+      },
+    })
     this.store = store
     this.bus = bus
     this.engine = engine
     this.rules = rules
     this.groups = groups
+    this.turns = turns
     bus.attach()
     rules.start()
+    this.ctx.effect(
+      () => this.ctx.on('session/event', (session, event) => {
+        if (event.type !== 'turn/end') return
+        if (!isRecord(event.data)) return
+        const turn = event.data['turn']
+        const reason = isRecord(event.data['reason']) ? event.data['reason']['kind'] : undefined
+        if (typeof turn !== 'number' || !Number.isSafeInteger(turn) || turn < 0) return
+        const typedReason: TurnEndReason | undefined = typeof reason === 'string'
+          && ['completed', 'aborted', 'error', 'blocked', 'forked'].includes(reason)
+          ? reason as TurnEndReason
+          : 'other'
+        void turns.onTurnEnd({
+          sourceSessionId: session.id,
+          turn,
+          seq: event.seq,
+          ...(typedReason === undefined ? {} : { reason: typedReason }),
+        }).catch((error: unknown) => {
+          this.ctx.logger.warn(`context-gate turns: turn/end handling failed: ${describeError(error)}`)
+        })
+      }),
+      'context-gate.turns',
+    )
     this.ctx.effect(
       () => this.ctx.on('agent/created', ({ agent }) => {
         // A session created while the gate runs is newer than every future rule
@@ -887,6 +1018,7 @@ export class ContextGate extends TypertRemoteService {
         this.bus = undefined
         this.store = undefined
         this.groups = undefined
+        this.turns = undefined
       }, () => {
         rules.dispose()
         this.rules = undefined
@@ -895,6 +1027,7 @@ export class ContextGate extends TypertRemoteService {
         this.bus = undefined
         this.store = undefined
         this.groups = undefined
+        this.turns = undefined
       })
     }, 'context-gate.lifecycle')
     await engine.recover()
@@ -950,18 +1083,93 @@ export class ContextGate extends TypertRemoteService {
    * @returns the live Agent.
    * @throws ContextGateError `SESSION_NOT_FOUND` when no Agent owns the id.
    */
-  /** Resolve the definition owner for a cross-session create request. */
-  private targetOwner(callerSessionId: string, targetSessionId: string | undefined): string {
+  /**
+   * Resolve the definition owner for a cross-session create request. A known
+   * but offline group member is a valid target: its definition fires into the
+   * durable queue and is delivered when that session next runs.
+   */
+  private async targetOwner(callerSessionId: string, targetSessionId: string | undefined): Promise<string> {
     const target = targetSessionId ?? callerSessionId
     if (target !== callerSessionId) {
       this.requireGroups().assertSameGroup(callerSessionId, target)
-      if (this.agentOf(target) === undefined) {
-        throw new ContextGateError('SESSION_OUT_OF_GROUP', `target session ${JSON.stringify(target)} is not live`, {
-          callerSessionId, targetSessionId: target,
-        })
-      }
+      await this.requireKnownSession(target)
     }
     return target
+  }
+
+  /** Read the latest closed turn boundary for one source, live or cold. */
+  private async latestTurnCursor(sourceSessionId: string): Promise<TurnCursor | undefined> {
+    const events = await this.readTurnEvents(sourceSessionId)
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event?.type !== 'turn/end' || !isRecord(event.data)) continue
+      const turn = event.data['turn']
+      if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0) return { turn, seq: event.seq }
+    }
+    return undefined
+  }
+
+  /** Resolve exactly one completed source turn. */
+  private async completedTurn(sourceSessionId: string, turn: number, endSeq: number): Promise<ReturnType<typeof extractCompletedTurn>> {
+    const events = await this.readTurnEvents(sourceSessionId)
+    return extractCompletedTurn(events, { sourceSessionId, turn, endSeq })
+  }
+
+  /** Read one Session log from a live Agent or the Host Session catalog. */
+  private async readTurnEvents(sourceSessionId: string): Promise<readonly TurnLogEvent[]> {
+    const agent = this.agentOf(sourceSessionId)
+    if (agent !== undefined) {
+      return agent.session.snapshotEvents().map(event => ({ type: event.type, seq: event.seq, data: event.data }))
+    }
+    const controller = this.ctx.get('sessionController') as {
+      events(request: { readonly address: { readonly kind: 'session'; readonly sessionId: string }; readonly maxMessages?: number }, signal: AbortSignal): Promise<{
+        readonly records: readonly { readonly type: 'event'; readonly event: { readonly type: string; readonly seq: number; readonly data: unknown } }[]
+      }>
+    } | undefined
+    if (controller === undefined) {
+      throw new ContextGateError('TURN_READ_FAILED', 'session controller is unavailable for a cold turn read', { sourceSessionId })
+    }
+    const page = await controller.events({
+      address: { kind: 'session', sessionId: sourceSessionId },
+      maxMessages: 1000,
+    }, new AbortController().signal)
+    return page.records
+      .filter(record => record.type === 'event')
+      .map(record => ({ type: record.event.type, seq: record.event.seq, data: record.event.data }))
+  }
+
+  /** Queue one completed-turn assistant message for its subscriber. */
+  private async deliverTurn(delivery: TurnDelivery): Promise<{
+    readonly accepted: boolean
+    readonly eventId?: string
+    readonly queued?: boolean
+    readonly duplicate?: boolean
+  }> {
+    const eventId = await this.requireBus().deliverDirect(delivery.subscriberSessionId, {
+      kind: TURN_MESSAGE_KIND,
+      source: TURN_MESSAGE_SOURCE,
+      summary: `来自会话 ${delivery.sourceSessionId} 的 turn ${String(delivery.turn)} 消息`,
+      params: {
+        envelope: delivery.envelope,
+        turn: delivery.turn,
+        messageId: delivery.message.messageId,
+        text: delivery.message.text,
+      },
+      content: [{ type: 'text', text: delivery.message.text }],
+      active: delivery.active,
+      dedupeKey: delivery.dedupeKey,
+    })
+    return eventId === undefined
+      ? { accepted: true, duplicate: true }
+      : { accepted: true, eventId, queued: this.agentOf(delivery.subscriberSessionId) === undefined }
+  }
+
+  /** Convert a turn-engine refusal into the ContextGate wire vocabulary. */
+  private failTurn(error: unknown): never {
+    if (error instanceof TurnSubscriptionError) {
+      throw new ContextGateError(error.code, error.message, error.details)
+    }
+    fail(error)
   }
 
   /** Read-only log query scoped to the caller's session group. */
@@ -1026,32 +1234,40 @@ export class ContextGate extends TypertRemoteService {
       return true
     }
     const store = this.requireStore()
-    const matched: Record<CleanupKind, { id: string; name: string; tag?: string }[]> = {
+    const matched: Record<CleanupKind, CleanupPreviewEntry[]> = {
       timer: [], preset: [], absence: [], rule: [],
     }
     if (kinds.has('timer')) {
       for (const timer of store.timers()) {
         if (!inScope(timer.ownerSessionId) || !matches(timer)) continue
-        matched.timer.push({ id: timer.id, name: timer.name, ...(timer.tag === undefined ? {} : { tag: timer.tag }) })
+        matched.timer.push(await this.previewEntry(timer.ownerSessionId, {
+          id: timer.id, name: timer.name, ...(timer.tag === undefined ? {} : { tag: timer.tag }),
+        }))
       }
     }
     if (kinds.has('preset')) {
       for (const preset of store.presets()) {
         if (!inScope(preset.ownerSessionId) || !matches(preset)) continue
-        matched.preset.push({ id: preset.id, name: preset.name, ...(preset.tag === undefined ? {} : { tag: preset.tag }) })
+        matched.preset.push(await this.previewEntry(preset.ownerSessionId, {
+          id: preset.id, name: preset.name, ...(preset.tag === undefined ? {} : { tag: preset.tag }),
+        }))
       }
     }
     if (kinds.has('absence')) {
       for (const absence of store.absences()) {
         const display = { name: absence.name ?? '', ...(absence.tag === undefined ? {} : { tag: absence.tag }) }
         if (!inScope(absence.ownerSessionId) || !matches(display)) continue
-        matched.absence.push({ id: absence.id, name: absence.name ?? '(未命名)', ...(absence.tag === undefined ? {} : { tag: absence.tag }) })
+        matched.absence.push(await this.previewEntry(absence.ownerSessionId, {
+          id: absence.id, name: absence.name ?? '(未命名)', ...(absence.tag === undefined ? {} : { tag: absence.tag }),
+        }))
       }
     }
     if (kinds.has('rule')) {
       for (const rule of store.rules()) {
         if (!inScope(rule.ownerSessionId) || !matches(rule)) continue
-        matched.rule.push({ id: rule.id, name: rule.name, ...(rule.tag === undefined ? {} : { tag: rule.tag }) })
+        matched.rule.push(await this.previewEntry(rule.ownerSessionId, {
+          id: rule.id, name: rule.name, ...(rule.tag === undefined ? {} : { tag: rule.tag }),
+        }))
       }
     }
     if (dryRun) {
@@ -1078,6 +1294,51 @@ export class ContextGate extends TypertRemoteService {
       removed.rule.push(entry.id)
     }
     return { removed }
+  }
+
+  /** Add the owning session and its readable title to one cleanup preview row. */
+  private async previewEntry(
+    ownerSessionId: string,
+    entry: { readonly id: string; readonly name: string; readonly tag?: string },
+  ): Promise<CleanupPreviewEntry> {
+    const ownerTitle = await this.titleOfSession(ownerSessionId)
+    return {
+      ...entry,
+      ownerSessionId,
+      ...(ownerTitle === undefined ? {} : { ownerTitle }),
+    }
+  }
+
+  /** Read one session's display title without failing the caller. */
+  private async titleOfSession(sessionId: string): Promise<string | undefined> {
+    const agent = this.agentOf(sessionId)
+    if (agent !== undefined) {
+      try {
+        const titles = this.ctx.get('sessionTitle') as
+          | { get(session: unknown): { readonly title: string } | undefined }
+          | undefined
+        const title = titles?.get(agent.session)?.title
+        if (typeof title === 'string' && title !== '') return title
+      } catch {
+        // The optional title projection is absent in reduced compositions.
+      }
+    }
+    try {
+      const controller = this.ctx.get('sessionController') as
+        | {
+            projections(request: { readonly sessionId: string }, signal: AbortSignal): Promise<
+              | { readonly values: { readonly title?: unknown } }
+              | null
+            >
+          }
+        | undefined
+      const projections = await controller?.projections({ sessionId }, new AbortController().signal)
+      const title = projections?.values.title
+      if (typeof title === 'string' && title !== '') return title
+    } catch {
+      // A cold projection read must not turn a preview into a different failure.
+    }
+    return undefined
   }
 
   /** Sessions whose definitions a cleanup run may remove: the caller and its one session group. */
@@ -1181,6 +1442,11 @@ export class ContextGate extends TypertRemoteService {
     return this.rules
   }
 
+  private requireTurns(): TurnSubscriptions {
+    if (this.turns === undefined) throw new Error('context-gate is not ready')
+    return this.turns
+  }
+
   /** Add live titles and running state to group members for the management page. */
   private enrichGroups(snapshot: GroupSnapshot): GroupSnapshot {
     let titles: { get(session: unknown): { readonly title: string } | undefined } | undefined
@@ -1217,6 +1483,20 @@ export class ContextGate extends TypertRemoteService {
     if (this.sessionTools === undefined) throw new Error('context-gate is not ready')
     return this.sessionTools
   }
+}
+
+/**
+ * Bound a cross-session message for the queue summary shown to the target.
+ * @param text - message body.
+ * @returns one line no longer than 120 characters.
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function summarizeSessionText(text: string): string {
+  const single = text.replaceAll('\n', ' ').trim()
+  return single.length <= 120 ? single : `${single.slice(0, 120)}…`
 }
 
 /**

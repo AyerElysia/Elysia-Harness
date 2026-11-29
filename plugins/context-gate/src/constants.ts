@@ -25,6 +25,24 @@ export const ABSENCE_SOURCE = 'context-gate.absence'
 /** Source identity of generated custom events. */
 export const RULE_SOURCE = 'context-gate.rules'
 
+/** Kind written into a target queue for one cross-session direct message. */
+export const SESSION_MESSAGE_KIND = 'agent.session.message'
+
+/** Source identity of cross-session direct messages. */
+export const SESSION_MESSAGE_SOURCE = 'context-gate.session'
+
+/** Message-source section carrying one cross-session envelope as JSON. */
+export const SESSION_ENVELOPE_SECTION = 'context-gate-session-envelope'
+
+/** Kind written into a subscriber queue for one completed source turn message. */
+export const TURN_MESSAGE_KIND = 'agent.turn.message'
+
+/** Source identity of turn subscription deliveries. */
+export const TURN_MESSAGE_SOURCE = 'context-gate.turn'
+
+/** Message-source section carrying one turn envelope as JSON. */
+export const TURN_ENVELOPE_SECTION = 'context-gate-turn-envelope'
+
 /** Kind prefix of a generated custom event; the suffix is the sanitized rule id. */
 export const RULE_KIND_PREFIX = 'agent.script.'
 

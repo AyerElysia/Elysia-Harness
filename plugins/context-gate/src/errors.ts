@@ -35,6 +35,13 @@ export type ContextGateErrorCode =
   | 'SESSION_OUT_OF_GROUP'
   | 'CLEANUP_INVALID'
   | 'QUERY_INVALID'
+  | 'TURN_INVALID'
+  | 'TURN_UNGROUPED'
+  | 'TURN_OUT_OF_GROUP'
+  | 'TURN_GROUP_CHANGED'
+  | 'TURN_UNKNOWN'
+  | 'TURN_LIMIT'
+  | 'TURN_READ_FAILED'
 
 /** One refusal with its code and optional JSON details. */
 export class ContextGateError extends Error {
@@ -116,5 +123,19 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'contextGate/CLEANUP_INVALID': Readonly<Record<string, unknown>> | undefined
     /** A read-only event-log query is invalid. */
     'contextGate/QUERY_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** A turn subscription request is invalid. */
+    'contextGate/TURN_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** A turn subscription needs a session group. */
+    'contextGate/TURN_UNGROUPED': Readonly<Record<string, unknown>> | undefined
+    /** A turn source is outside the subscriber's group. */
+    'contextGate/TURN_OUT_OF_GROUP': Readonly<Record<string, unknown>> | undefined
+    /** The subscriber changed groups since subscribing. */
+    'contextGate/TURN_GROUP_CHANGED': Readonly<Record<string, unknown>> | undefined
+    /** A turn subscription id is unknown. */
+    'contextGate/TURN_UNKNOWN': Readonly<Record<string, unknown>> | undefined
+    /** A turn subscription exceeds its source ceiling. */
+    'contextGate/TURN_LIMIT': Readonly<Record<string, unknown>> | undefined
+    /** A completed turn could not be read. */
+    'contextGate/TURN_READ_FAILED': Readonly<Record<string, unknown>> | undefined
   }
 }
