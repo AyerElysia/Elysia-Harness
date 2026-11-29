@@ -257,6 +257,7 @@ SessionGroup
 
 - `session_list` / `session_read` / `session_send` / `session_create` 只在当前群组内；
 - `session_send` 发给同群组的一个或多个会话，不再逐会话配置订阅；
+- `session_create` 支持群组、预设、工作区、标题和宿主支持的模型配置；
 - turn 订阅来源只能选择同群组会话；
 - 创建 timer / absence / rule 的 `targetSession` 必须同群组；
 - 群组管理页在 ElyH 侧栏，第一阶段只管理群组；

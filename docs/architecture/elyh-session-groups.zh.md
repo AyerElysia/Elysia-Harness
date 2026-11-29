@@ -53,6 +53,18 @@ interface SessionGroup {
 - 选择无群组时，会话是默认会话，不带 ContextGate 的事件/定时/日志功能；
 - 创建后仍可在群组管理页调整成员关系。
 
+除了群组，新建会话仍要能选择会话基本配置：
+
+```text
+预设：默认 / 任意可用 agent preset
+工作区：默认 / 已注册工作区或合法 cwd
+模型：默认 / provider + model（如当前宿主支持）
+标题：可选
+```
+
+人类操作界面和 Agent 的 `session_create` 使用同一套配置语义。群组只是额外的
+作用域字段，不替代预设、工作区、模型等 DSH 会话配置。
+
 ## 4. ElyH 侧栏
 
 新增一个侧栏选项卡：
@@ -125,6 +137,29 @@ session_create
 - `session_send` 可以发送给群组内一个或多个会话，不再需要逐会话配置订阅；
 - `session_create` 创建的新会话默认加入当前群组；也可以显式选择当前群组内的群组参数；
 - 跨群组目标一律拒绝，并返回 `SESSION_OUT_OF_GROUP` 或等价的明确错误。
+
+`session_create` 的会话基本配置：
+
+```ts
+interface SessionCreateSpec {
+  group?: SessionGroupId       // 默认当前会话的 group；无群组则 ungrouped
+  preset?: string              // agentPreset id；省略使用宿主默认
+  workspace?: string           // 已注册工作区或合法 cwd；省略使用宿主默认
+  title?: string
+  provider?: string            // 可选，宿主支持时
+  model?: string               // 可选，宿主支持时
+  reasoningEffort?: string     // 可选，宿主支持时
+}
+```
+
+校验规则：
+
+- `preset` 必须是当前可用 preset；不存在/不可访问时明确拒绝；
+- `workspace` 必须是当前可用工作区或合法 cwd；不允许 Agent 任意写宿主机路径；
+- `provider` / `model` / `reasoningEffort` 仅在宿主支持选择时接受，不支持则明确报错；
+- 创建出的会话继承所选 group；若父会话无 group，默认创建 ungrouped 会话；
+- 不允许创建其他会话群组中的会话，除非后续明确提供跨群组管理权限；
+- 创建结果返回 session id、group id、preset、workspace 和实际采用的模型信息。
 
 ### 6.3 Turn 订阅
 

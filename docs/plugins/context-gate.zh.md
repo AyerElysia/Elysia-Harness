@@ -307,6 +307,7 @@ ContextGate 不注册工具页、预设页或健康页。
 - `session_send` 不再需要逐会话订阅配置；
 - turn 来源只能选择当前群组内的会话；
 - 创建 timer/absence/rule 可传 `targetSession`，目标必须在同一群组；
+- `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；
 - 群组管理页在 ElyH 侧栏，第一阶段只管理群组。
 

@@ -40,7 +40,8 @@ Event-Scripts 不再安装为独立包。
 ```
 
 ContextGate 自己同时承载第二层和第三层，并承载会话通信、会话创建和
-会话群组。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
+会话群组。`session_create` 与人类新建会话一样选择预设、工作区、标题和宿主支持的模型配置，
+但只能在当前会话群组内创建。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
 
 ## 3. 视图顺序
 

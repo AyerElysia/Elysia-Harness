@@ -88,7 +88,9 @@ Non-negotiable invariants from that spec:
 - **Session groups are the cross-session boundary.** ElyH `会话群组` is not the
   official DSH Agent group. A session has at most one session group. Cross-session
   event creation/targeting, `session_send`, turn sources, and `session_create`
-  are limited to the current session group. A session without a session group
+  are limited to the current session group. `session_create` also selects the
+  same session basics as human creation: preset/agentPreset, workspace/cwd,
+  title, and host-supported model settings. A session without a session group
   does not show `事件 | 定时 | 日志`; the group management page lives in the
   ElyH sidebar. Context Gate is independent of the session tool editing mode.
   A provider without Context Gate must degrade explicitly, not invent a private

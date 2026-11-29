@@ -598,7 +598,7 @@ Context Gate 独立注册：
 - 内置时间引擎：相对/绝对/重复/秒级/absence；timer 属于 owner 会话，不订阅；
 - 内置 timer preset：采用后生成独立实例，不 fan-out；
 - 内置自定义事件引擎：模板、脚本、内部/外部触发器；Event-Scripts 已合并；
-- 拥有 `session_list` / `session_read` / `session_send` / `session_create`；这些工具受会话群组约束；
+- 拥有 `session_list` / `session_read` / `session_send` / `session_create`；`session_create` 支持群组、预设、工作区和宿主支持的模型配置，且这些工具受会话群组约束；
 - 拥有会话群组数据和群组管理页；无群组会话不显示 Context Gate 三视图；
 - 不使用、不导入或不拦截原生 DSH Schedule；
 - 没有 `status`、健康页或健康计数；

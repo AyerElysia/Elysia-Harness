@@ -36,7 +36,7 @@ Session 工具和 turn 订阅都受 `会话群组` 约束：
 - `session_list` 只显示当前会话所在会话群组的成员；
 - `session_read` 只读同群组会话的可见历史；
 - `session_send` 只能发给同群组成员，不需要逐会话订阅配置；
-- `session_create` 创建的新会话默认加入当前群组；
+- `session_create` 创建的新会话默认加入当前群组；也可选择 preset、workspace、title 和宿主支持的模型配置；
 - turn 订阅只能选择当前群组内的来源会话；
 - 跨群组目标一律拒绝。
 
