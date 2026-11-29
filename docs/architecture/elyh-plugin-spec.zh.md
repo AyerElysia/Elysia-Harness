@@ -69,7 +69,7 @@
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
 | **Elysia/VillV-Helix** | `@elysia/villv-helix` / `villv-helix` | `plugins/villv-helix/` | 工具面 / 门禁 |
-| **Elysia/Context-Gate** | `@elysia/context-gate` / `context-gate` | `plugins/context-gate/` | 上下文事件订阅 / 注入队列 / 日志 |
+| **Elysia/Context-Gate** | `@elysia/context-gate` / `context-gate` | `plugins/context-gate/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
 | **Elysia/Mobius-Infinity** | `@elysia/mobius-infinity` / `mobius-infinity` | `plugins/mobius-infinity/` | 预设管理 |
 
 规则的边界：
@@ -455,7 +455,7 @@ await ctx.contextGate.publish({
 ### 7.3 三层事件模型
 
 ```text
-第一层：独立源插件事件
+第一层：独立外部插件事件
   → 注册 kind、发布、多会话订阅
 
 第二层：ContextGate 自定义事件
@@ -468,10 +468,11 @@ await ctx.contextGate.publish({
   → 不订阅
 ```
 
-- Event-Scripts 已合并到 ContextGate，不再是独立包。
+- Event-Scripts 和 Session-Communication 已合并到 ContextGate，不再是独立包。
 - 纯时间事件使用 timer 工具，复杂条件使用 event rule 工具。
 - 原生 DSH Schedule 不作为 ElyH 时间源，也不在 ContextGate 中拦截。
 - 时间引擎使用通用 RRULE / 时区库，支持到秒。
+- 会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；详见 [ElyH 会话群组](elyh-session-groups.zh.md)。
 
 ### 7.4 Event Adapter 与 Service
 
@@ -513,8 +514,9 @@ src/client/*        工具/预设视图、模式胶囊
 ### 8.3 工具编辑模式
 
 - 会话标题栏有一个胶囊：**工具编辑模式**。
-- 关闭：隐藏 `工具 | 预设` 标签；Context Gate 的 `事件 | 定时 | 日志` 仍然显示。
+- 关闭：隐藏 `工具 | 预设` 标签；属于会话群组的 Context Gate `事件 | 定时 | 日志` 仍然显示。
 - 开启：显示 `工具 | 预设`；所有全局工具初始 deny；预设静态工具保留。
+- 无会话群组：不显示 `事件 | 定时 | 日志`。
 - 模式持久化到 session；切换不新开会话；下一次 step 生效。
 - 现有会话和新会话都可以切换。
 - 关闭工具编辑模式时移除限制；开启时安装限制。
@@ -589,20 +591,22 @@ Context Gate 独立注册：
 
 `@elysia/context-gate` 是上下文事件平台，不属于 Helix：
 
-- Remote：`contextGate/list`、`contextGate/setContext`，以及 timer/rule 接口；
+- Remote：`contextGate/list`、`contextGate/setContext`，以及 timer/rule/session/group 接口；
 - 管理通用 envelope：`source`/可选 `origin`、`params`、已准入 `content`、`causationId`；
 - 所有第一、二层 kind 都允许多个会话订阅；`source` 只做元数据、日志、去重和因果，不做通用过滤；
 - 订阅参数可包含来源会话、来源客户端、全部、未来新会话；
 - 内置时间引擎：相对/绝对/重复/秒级/absence；timer 属于 owner 会话，不订阅；
 - 内置 timer preset：采用后生成独立实例，不 fan-out；
 - 内置自定义事件引擎：模板、脚本、内部/外部触发器；Event-Scripts 已合并；
+- 拥有 `session_list` / `session_read` / `session_send` / `session_create`；这些工具受会话群组约束；
+- 拥有会话群组数据和群组管理页；无群组会话不显示 Context Gate 三视图；
 - 不使用、不导入或不拦截原生 DSH Schedule；
 - 没有 `status`、健康页或健康计数；
 - 不读取 Helix 的 `orchestrated`；
 - 订阅、队列、TTL、dedupe、按 kind 背压、日志独立持久化到 `context-gate-state.json`；
 - 默认 `batchMs = 1200`、`maxWaitMs = 5000`；忙时只排队，空闲时合并唤醒；
-- 事件注入在 `agent/pre-step`，不创建 session；
-- UI 在事件/定时/日志三个原生 view 中展示，不注册工具或预设页。
+- 事件注入在 `agent/pre-step`，不创建 DSH 官方 Agent 群组；
+- UI 在事件/定时/日志三个原生 view 中展示，群组管理页在 ElyH 侧栏。
 
 ## 9. Client 规范
 

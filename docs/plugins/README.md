@@ -1,6 +1,6 @@
 # ElyH 插件文档索引
 
-> 状态：2026-11-28。每个 ElyH 插件一份独立文档；开发约束见
+> 状态：2026-11-29。每个 ElyH 插件一份独立文档；开发约束见
 > [插件开发规范](../architecture/elyh-plugin-spec.zh.md)。
 >
 > 本文解决两个问题：
@@ -12,11 +12,11 @@
 | 插件 | 包名 | 当前状态 | 角色 | 管理插件 | 支持 standalone |
 |---|---|---|---|---|---|
 | [VillV-Helix](villv-helix.zh.md) | `@elysia/villv-helix` | 当前启用 | 工具面 / 门禁 / 工具面板 | 无 | 否 |
-| [Context-Gate](context-gate.zh.md) | `@elysia/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 | 自身是 manager | 作为 manager 独立可用 |
+| [Context-Gate](context-gate.zh.md) | `@elysia/context-gate` | 当前启用；会话群组/会话工具待实现 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组 | 自身是 manager | 作为 manager 独立可用 |
 | [Mobius-Infinity](mobius-infinity.zh.md) | `@elysia/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
 | [Channel-IM](channel-im.zh.md) | `@elysia/channel-im` | 规划 | QQ / KOOK / 飞书入站与出站 | Context-Gate | 是 |
 | [Ayla-Channel](ayla-channel.zh.md) | `@elysia/ayla-channel` | 规划 | Ayla 入站与出站 | Context-Gate | 是 |
-| [Session-Communication](session-communication.zh.md) | `@elysia/session-communication` | 规划 | session 工具 + turn 增量订阅 | Context-Gate | 是 |
+| [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Context-Gate | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Context-Gate | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
 “规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
@@ -25,8 +25,8 @@ Event-Scripts 不再安装为独立包。
 ## 2. 三层事件模型
 
 ```text
-第一层：独立源插件事件
-  Channel-IM / Ayla-Channel / Session-Communication
+第一层：独立外部插件事件
+  Channel-IM / Ayla-Channel
   → 多会话订阅
 
 第二层：ContextGate 自定义事件
@@ -39,8 +39,8 @@ Event-Scripts 不再安装为独立包。
   → 不订阅
 ```
 
-ContextGate 自己同时承载第二层和第三层；Channel-IM、Ayla-Channel、
-Session-Communication 仍是独立源插件。
+ContextGate 自己同时承载第二层和第三层，并承载会话通信、会话创建和
+会话群组。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
 
 ## 3. 视图顺序
 
@@ -136,19 +136,17 @@ Mobius-Infinity
 
 Context-Gate
   管理上下文事件的订阅、队列和注入。
-  自己承载时间引擎和自定义事件引擎。
-  是所有支持 standalone 的事件源的对应 manager。
+  自己承载时间引擎、自定义事件引擎、会话工具、会话创建和会话群组。
+  是所有支持 standalone 的外部事件源的对应 manager。
   它自身不显示 manage 开关。
 
 Channel-IM / Ayla-Channel
   manager = Context-Gate
   standalone = 自己的入站订阅与投递
-
-Session-Communication
-  manager = Context-Gate（仅管理 turn 订阅）
-  standalone = 自己的 turn 订阅条目
-  session_send 始终是定向工具，不随 manage 改变
 ```
+
+Session-Communication 和 Event-Scripts 已合并进 Context-Gate，不再是独立包。
+完整的群组模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)。
 
 ## 6. 每插件文档模板
 

@@ -4,7 +4,8 @@
 > 事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及
 > 每会话时间事件和自定义事件规则。
 >
-> `Event-Scripts` 已合并进本插件，不再是独立包。
+> `Event-Scripts` 和 `Session-Communication` 已合并进本插件，不再是独立包。
+> ContextGate 同时拥有会话群组、Session 工具和会话创建。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 > 包内实现见 [`plugins/context-gate/README.md`](../../plugins/context-gate/README.md)。
 > 每插件契约见 [`docs/plugins/context-gate.zh.md`](../plugins/context-gate.zh.md)。
@@ -12,8 +13,8 @@
 ## 1. 三层事件模型
 
 ```text
-第一层：独立源插件
-  Channel-IM / Ayla-Channel / Session-Communication
+第一层：独立外部插件
+  Channel-IM / Ayla-Channel
   → registerKind + publish
   → 多会话订阅
 
@@ -28,7 +29,8 @@
 ```
 
 第一、二层是触发式事件；第三层是时间式事件。
-ContextGate 同时承载第二、三层，源插件仍是独立包。
+ContextGate 同时承载第二、三层，并承载会话通信、会话创建和会话群组；只有
+Channel-IM / Ayla-Channel 是独立外部源插件。
 
 ## 2. 事件模型
 
@@ -238,21 +240,44 @@ composite   all / any / not / sequence
 - 纯时间规则推荐使用 timer 工具，而不是 event rule；
 - 第二层的时间条件复用同一个时间引擎。
 
-## 7. 管理插件与 standalone
+## 7. 会话群组与 Session
+
+ContextGate 拥有 ElyH 的会话群组、Session 工具和会话创建，不再把这些职责放在
+独立的 Session-Communication 插件中。
+
+```text
+SessionGroup
+  id / name / ownerSessionId / memberSessionIds
+
+一个会话最多属于一个会话群组
+无群组 = default session，不显示 ContextGate 三视图
+```
+
+群组边界：
+
+- `session_list` / `session_read` / `session_send` / `session_create` 只在当前群组内；
+- `session_send` 发给同群组的一个或多个会话，不再逐会话配置订阅；
+- turn 订阅来源只能选择同群组会话；
+- 创建 timer / absence / rule 的 `targetSession` 必须同群组；
+- 群组管理页在 ElyH 侧栏，第一阶段只管理群组；
+- 无群组不显示 `事件 | 定时 | 日志`。
+
+完整模型见 [ElyH 会话群组](elyh-session-groups.zh.md)。
+
+## 8. 管理插件与 standalone
 
 ContextGate 是 manager：
 
 ```text
 Channel-IM
 Ayla-Channel
-Session-Communication（turn 订阅）
 ```
 
 源插件在 ContextGate 挂载时才显示 manage 开关；默认仍 standalone。
 ContextGate 自身不显示 manage 开关。
-Event-Scripts 已合并，没有 standalone。
+Event-Scripts 和 Session-Communication 已合并，没有 standalone。
 
-## 8. 视图
+## 9. 视图
 
 ```text
 事件 | 定时 | 日志
@@ -270,6 +295,9 @@ Event-Scripts 已合并，没有 standalone。
 事件 | 定时 | 日志
 ```
 
+只有加入会话群组的会话才显示 `事件 | 定时 | 日志`；无群组会话不显示这三个视图。
+群组管理页在 ElyH 侧栏，不在会话标签内。
+
 | 视图 | 内容 |
 |---|---|
 | 事件 | 来源 kind、订阅、订阅参数、自定义事件规则 |
@@ -278,7 +306,7 @@ Event-Scripts 已合并，没有 standalone。
 
 `定时` 是独立视图，不并入 `事件`。
 
-## 9. 状态
+## 10. 状态
 
 ```text
 stateDir = dshHomePath('context-gate')
@@ -304,13 +332,16 @@ timers:
 rules:
   definitions
   runtime
+groups:
+  groups
+  sessionGroup
 updatedAt
 ```
 
 旧文档的 `payload` 读取兼容；新字段可选。
 与 `villv-helix-state.json` 分离。
 
-## 10. 当前实现与边界
+## 11. 当前实现与边界
 
 已实现：
 
@@ -325,6 +356,14 @@ updatedAt
 - timer/absence/rule 工具和面板编辑；
 - manager 类型、限流和状态 v2 迁移。
 
+待实现：
+
+- 会话群组数据与群组管理页；
+- `session_list` / `session_read` / `session_send` / `session_create`；
+- 跨会话 `targetSession` 和群组越权校验；
+- turn 来源的群组选择；
+- 无群组会话隐藏 ContextGate 三视图。
+
 已知边界：
 
 - webhook 入口是 `contextGate/webhook` 这个已认证 Remote 方法，不是公开的 HTTP URL 路由；外部推送应使用 HTTP poll 或后续增加 HTTP route。
@@ -334,17 +373,15 @@ updatedAt
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只提供提示。
 - 不读取、不拦截原生 DSH Schedule。
 
-## 11. 边界
+## 12. 边界
 
 ContextGate 不处理：
 
 - 工具面与工具限制；
 - 预设创建；
-- Session 创建和切换；
+- 官方 DSH Agent 群组；
 - 渠道协议、附件下载和发送；
-- turn delta 生成；
-- `session_send` 的目标选择；
 - 原生 Schedule。
 
-这些分别属于 Helix、Mobius、Channel-IM、Ayla-Channel 和
-Session-Communication。
+这些分别属于 Helix、Mobius、Channel-IM/Ayla-Channel 和 DSH。
+Session 创建、Session 工具、turn 订阅和会话群组属于 ContextGate。

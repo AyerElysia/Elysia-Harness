@@ -125,19 +125,19 @@ Event Adapter 可以是：
 
 ```text
 VillV-Helix      工具面 / 门禁 / 工具面板
-Context-Gate     上下文事件订阅 / 注入队列 / 注入日志
+Context-Gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 Mobius-Infinity  预设组合 / 预设 UI
 ```
 
-Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，也不拥有健康统计。渠道和会话通信源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 已合并进 Context Gate，不再是独立插件。没有“主意识插件”。
+Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Context Gate，不再是独立插件；Context Gate 还拥有会话群组和会话创建。没有“主意识插件”。
 
 ## 4. 当前运行态
 
 当前 Web profile 实际挂载的 ElyH 插件：
 
 ```text
-@elysia/villv-helix      工具面 / 门禁 / 能力面板
-@elysia/context-gate     上下文订阅 / 队列 / 注入日志
+@elysia/villv-helix      工具面 / 门禁 / 工具面板
+@elysia/context-gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 @elysia/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
 ```
 
@@ -145,7 +145,6 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 ```text
 渠道消息
-会话间通信
 语音 / 直播
 感知 / 记忆
 请求归档 / 请求查看器
@@ -153,6 +152,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 以上能力只在旧归档实现中存在，不能把旧插件当作当前运行组件描述。
 
+会话群组、Session 工具和会话创建已定为 ContextGate 目标，当前尚未实现。
 第三方插件（插件市场、ModSearch、技能中心、远程 UI 等）属于独立扩展，不归 ElyH 核心架构所有。
 
 ## 5. 工具面语义
@@ -211,9 +211,11 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 - 第二层：内置自定义事件引擎，支持模板、脚本、内部/外部触发；
 - 第三层：内置时间引擎，支持相对/绝对/重复/秒级/absence 和 timer preset；
 - 时间事件属于创建它的会话，不订阅；
+- 内置 Session 工具、turn 订阅、`session_create` 和会话群组；
+- 会话群组是跨会话事件/消息/turn 的唯一作用域；无群组会话不显示三个 ContextGate 标签；
 - 视图为 `事件 | 定时 | 日志`；完整顺序是 `工具 | 预设 | 事件 | 定时 | 日志`。
 
-Context Gate 不实现渠道消息、Session-Communication 的传输、turn delta 生成或原生 Schedule 拦截，也不依赖 Helix 的工具编辑模式。
+Context Gate 不实现渠道协议、外部附件下载或原生 Schedule 拦截；它自己承载 Session 工具、turn 订阅、会话创建和会话群组，不依赖 Helix 的工具编辑模式。
 
 健康统计已删除：Helix 与 Context Gate 都不再提供健康页或 `status` 计数接口。
 
@@ -223,7 +225,7 @@ Context Gate 不实现渠道消息、Session-Communication 的传输、turn delt
 |---|---|
 | `conscious-mind` | `send_text` / `send_voice` 工具 + 入站 Event Adapter + 上下文 Provider + `pass` + 发送 guard |
 | `subconscious` | `session/event` 消费者 + 观察/批次服务 + 可选 Router/Memory Session + 派工工具 |
-| `session-communication` | `session_*` 工具 + 内部消息事件 + 存储服务 |
+| `session-communication` | 合并进 Context Gate：`session_*` 工具 + turn 订阅 + 会话创建 |
 | `session-compaction` | Session compaction policy |
 | `request-archive` | `llm/stream` 事件拦截器 |
 | `context-inspector` | 请求查看 UI / 只读服务 |
@@ -259,6 +261,7 @@ ElyH 的时间事件不使用原生 schedule；它由 Context Gate 自己的 tim
 
 - [扩展组件架构](architecture/elyh-plugin-architecture.zh.md) / [PNG](architecture/elyh-plugin-architecture.png)
 - [上下文事件门](architecture/elyh-context-gate.zh.md)
+- [ElyH 会话群组](architecture/elyh-session-groups.zh.md)
 - [插件文档索引](plugins/README.md)
 - [能力关系](architecture/elyh-capability-relationships.html) / [PNG](architecture/elyh-capability-relationships.png)
 - [用例图](architecture/elyh-usecase.html) / [PNG](architecture/elyh-usecase.png)

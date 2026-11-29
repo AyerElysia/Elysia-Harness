@@ -1,6 +1,6 @@
 # @elysia/context-gate
 
-> 状态：当前启用；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则和三视图已落地。
+> 状态：当前启用；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则和三视图已落地。会话群组、Session 工具和会话创建是已固化目标，尚未实现。
 >
 > 本文是 ContextGate 的正式契约；包级快速说明见
 > [`plugins/context-gate/README.md`](../../plugins/context-gate/README.md)。
@@ -14,7 +14,7 @@
 | 插件 id | `context-gate` |
 | 目录 | `plugins/context-gate/` |
 | Host + Web | 是 |
-| 角色 | 上下文事件 manager + 时间引擎 + 自定义事件引擎 |
+| 角色 | 上下文事件 manager + 时间引擎 + 自定义事件引擎 + 会话工具 + 会话群组 |
 | 管理插件 | 自身 |
 | standalone | 作为 manager 独立可用；不显示 manage 开关 |
 
@@ -23,8 +23,8 @@
 ## 2. 三层事件模型
 
 ```text
-第一层：独立源插件
-  Channel-IM / Ayla-Channel / Session-Communication
+第一层：独立外部插件
+  Channel-IM / Ayla-Channel
   → 注册 kind
   → 发布触发式事件
   → 多会话订阅
@@ -51,22 +51,24 @@
 - `agent/pre-step` 合并注入，保留已准入 content；
 - 静默窗口和唤醒策略；
 - 注入日志；
-- 作为 Channel-IM、Ayla-Channel、Session-Communication 的 manager；
+- 作为 Channel-IM、Ayla-Channel 的 manager；
 - 内置时间引擎：相对/绝对/重复/秒级/absence；
 - 内置 timer preset；
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
+- 拥有 Session 工具：`session_list` / `session_read` / `session_send` / `session_create`；
+- 拥有会话群组数据和群组管理 API/页面；
 - 提供对应模型工具和 Web 面板。
 
 ## 4. 非职责
 
 - 不管理工具面（VillV-Helix）；
 - 不管理预设（Mobius-Infinity）；
-- 不创建或切换 Session；
-- 不实现渠道协议、session 通信传输和 turn delta 生成；
+- 不实现官方 DSH Agent 群组；只实现 ElyH 的“会话群组”；
+- 不实现渠道协议、外部附件下载和发送；
 - 不实现原生 Schedule，也不拦截它的投递；
 - 不提供健康/status 计数；
 - 不要求源插件暴露通用 source 过滤；能不能发布由源插件决定；
-- 不把 `session_send` 改成广播事件；
+- 不把 `session_send` 改成无边界广播；
 - 不让脚本直接改 ContextGate 或 DSH 内部状态。
 
 ## 5. 触发式事件
@@ -294,7 +296,29 @@ kind: agent.script.<ruleId>
 `定时` 是独立标签，不塞进 `事件`。
 ContextGate 不注册工具页、预设页或健康页。
 
-## 9. 模型工具
+## 9. 会话群组与 Session
+
+会话群组是 ContextGate 的内部作用域，不是 DSH 官方 Agent 群组。完整契约见
+[ElyH 会话群组](../architecture/elyh-session-groups.zh.md)。
+
+- 一个会话最多属于一个会话群组；
+- 无群组会话不显示 `事件 | 定时 | 日志`；
+- `session_list` / `session_read` / `session_send` / `session_create` 都只在当前群组内；
+- `session_send` 不再需要逐会话订阅配置；
+- turn 来源只能选择当前群组内的会话；
+- 创建 timer/absence/rule 可传 `targetSession`，目标必须在同一群组；
+- 新会话可在创建时选择群组，默认无群组；
+- 群组管理页在 ElyH 侧栏，第一阶段只管理群组。
+
+群组数据状态：
+
+```text
+groups:
+  groups: SessionGroup[]
+  sessionGroup: Record<sessionId, groupId>
+```
+
+## 10. 模型工具
 
 时间：
 
@@ -325,6 +349,19 @@ event_rule_resume
 event_rule_cancel
 ```
 
+Session：
+
+```text
+session_list
+session_read
+session_send
+session_create
+```
+
+群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供，不作为独立模型工具暴露。
+
+创建 timer / absence / rule 时可选 `targetSession`；不传默认当前会话，传入必须同群组。
+
 工具说明必须写清：
 
 ```text
@@ -334,7 +371,7 @@ event_rule_cancel
 
 可以合并成更少的工具，但必须保留这个语义分流。
 
-## 10. 状态
+## 11. 状态
 
 ```text
 stateDir = dshHomePath('context-gate')
@@ -360,12 +397,15 @@ timers:
 rules:
   definitions
   runtime
+groups:
+  groups
+  sessionGroup
 updatedAt
 ```
 
 旧版 `payload` 文档无需版本升级即可读取；新字段可选。
 
-## 11. standalone / managed
+## 12. standalone / managed
 
 ContextGate 是 manager，不是 standalone 源：
 
@@ -380,11 +420,10 @@ ContextGate 是 manager，不是 standalone 源：
 |---|---|---|
 | Channel-IM | Context-Gate | 有 Context-Gate 才显示 manage 开关 |
 | Ayla-Channel | Context-Gate | 有 Context-Gate 才显示 manage 开关 |
-| Session-Communication | Context-Gate | 管理 turn 订阅；`session_send` 定向语义不变 |
 
-Event-Scripts 不再有 standalone 或 manage 开关。
+Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage 开关。
 
-## 12. 权限与安全
+## 13. 权限与安全
 
 - 源插件负责事件能否发布和内容准入；
 - ContextGate 负责谁订阅了；
@@ -396,7 +435,7 @@ Event-Scripts 不再有 standalone 或 manage 开关。
 - 事件、timer、rule 和队列都有大小/数量上限；
 - 所有监听器、timer、Remote 在 effect 内清理。
 
-## 13. 失败与恢复
+## 14. 失败与恢复
 
 - 源插件卸载：kind 注销，相关订阅不投递；
 - ContextGate 卸载：timer/rule 调度停止，状态保留；
@@ -406,7 +445,7 @@ Event-Scripts 不再有 standalone 或 manage 开关。
 - Manager 消失：managed 源插件进入 unavailable，不自动 fallback；
 - 不自动重发状态未知的消息。
 
-## 14. 测试
+## 15. 测试
 
 ```powershell
 cd plugins/context-gate
@@ -430,7 +469,7 @@ pnpm run bundle
 - 标签顺序与工具编辑模式下的隐藏；
 - 卸载清理。
 
-## 15. 已知边界
+## 16. 已知边界
 
 - webhook 当前是 `contextGate/webhook` 已认证 Remote 方法，不是公开 HTTP URL；外部推送使用 HTTP poll，或后续单独增加 HTTP route。
 - `not` 组合只接受一个内部事件子触发器；组合不能嵌套。
@@ -438,7 +477,7 @@ pnpm run bundle
 - HTTP poll 的 host allowlist 默认为空，需要显式配置。
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只显示提示。
 
-## 16. 相关文档
+## 17. 相关文档
 
 - [Context Gate 架构](../architecture/elyh-context-gate.zh.md)
 - [插件开发规范](../architecture/elyh-plugin-spec.zh.md)
