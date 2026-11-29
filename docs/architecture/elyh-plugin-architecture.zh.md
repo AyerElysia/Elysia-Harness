@@ -57,7 +57,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 ### `@elysia/context-gate`
 
 - **职责**：上下文事件 kind、通用 envelope（origin/params/content/causation）、session 订阅、持久队列、TTL/dedupe/按 kind 背压、下一 step 注入、注入日志；内置时间引擎、自定义事件引擎、Session 工具、turn 订阅、会话创建和会话群组
-- **模型工具**：`timer_*`、`absence_*`、`event_rule_*`、`session_*`（会话群组/会话工具已实现）
+- **模型工具**：`timer_*`、`absence_*`、`event_rule_*`、`session_*`、`turn_*`（会话群组/会话工具/turn 订阅已实现）
 - **Remote**：`contextGate/list`、`contextGate/setContext`，以及时间/事件规则/会话群组接口
 - **不是**：工具面、预设、健康面板
 - **边界**：独立于 Helix 和工具编辑模式；作为 Channel-IM、Ayla-Channel 的 manager，但不实现这些外部源插件；Event-Scripts 和 Session-Communication 已合并进来。

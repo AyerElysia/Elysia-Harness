@@ -363,7 +363,8 @@ updatedAt
 - 会话群组数据与群组管理页；
 - `session_list` / `session_read` / `session_send` / `session_create`；
 - 跨会话 `targetSession` 和群组越权校验；
-- turn 来源的群组选择；
+- turn 订阅引擎（每来源独立 cursor、`turn/end` 完成边界、重启/离线安全）；
+- `turn_subscribe` / `turn_unsubscribe` / `turn_list` / `turn_pause` 工具；
 - 无群组会话隐藏 ContextGate 三视图；
 - 新建会话的紧凑群组选择器（默认无群组，选择后归属真实新会话）。
 
