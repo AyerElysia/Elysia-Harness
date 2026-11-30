@@ -155,7 +155,7 @@ describe('session tools', () => {
     expect(created.sessionId).toBe('s4')
     expect(created.groupId).toBe(env.group.id)
     expect(created.createdBySessionId).toBe('s1')
-    expect(created.initialMessageQueued).toBe(true)
+    expect(created.initialMessageDelivered).toBe(true)
     expect(env.store.groupOf('s4')).toBe(env.group.id)
     expect(env.store.sessionCreatedBy('s4')).toBe('s1')
     const initial = env.delivered.find(entry => entry.targetSessionId === 's4')

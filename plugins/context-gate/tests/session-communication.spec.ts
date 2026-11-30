@@ -238,10 +238,10 @@ describe('session_send through the ContextGate queue', () => {
 
     const created = await ctx.contextGate.sessionCreate('s1', { title: '新会话', initialMessage: '你好' }, signal)
     expect(created.createdBySessionId).toBe('s1')
-    expect(created.initialMessageQueued).toBe(true)
+    expect(created.initialMessageDelivered).toBe(true)
     const reloaded = await ContextGateStore.open(stateDir)
     expect(reloaded.sessionCreatedBy(created.sessionId)).toBe('s1')
-    expect(created.initialMessageQueued).toBe(true)
+    expect(created.initialMessageDelivered).toBe(true)
     expect(s1.session.id).toBe('s1')
   })
 })

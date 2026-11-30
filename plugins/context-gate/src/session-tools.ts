@@ -363,7 +363,7 @@ export class SessionTools {
     // the audit and future-session rules see it immediately.
     await this.store.setSessionCreatedBy(created.sessionId, callerSessionId)
     await this.store.noteSession(created.sessionId, Date.now())
-    let initialMessageQueued = false
+    let initialMessageDelivered = false
     {
       const senderTitle = await this.titleOf(callerSessionId, signal)
       const messageId = randomUUID()
@@ -377,7 +377,7 @@ export class SessionTools {
       try {
         await this.store.rememberMessageRoot(messageId, messageId)
         await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage })
-        initialMessageQueued = true
+        initialMessageDelivered = true
       } catch (error: unknown) {
         warnings.push(`initial message was not delivered: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -397,7 +397,7 @@ export class SessionTools {
       }),
       ...(appliedTitle === undefined ? {} : { title: appliedTitle }),
       createdBySessionId: callerSessionId,
-      ...(initialMessageQueued ? { initialMessageQueued: true } : {}),
+      ...(initialMessageDelivered ? { initialMessageDelivered: true } : {}),
       ...(warnings.length === 0 ? {} : { warnings }),
     }
   }

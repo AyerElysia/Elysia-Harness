@@ -805,7 +805,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
               + `${result.workspace === undefined ? '' : ` · 工作区 ${result.workspace}`}`
               + `${result.groupId === undefined ? ' · 无群组' : ` · 群组 ${result.groupId}`}`
               + `${result.createdBySessionId === undefined ? '' : ` · 创建者 ${result.createdBySessionId}`}`
-              + `${result.initialMessageQueued === true ? ' · 初始消息已直接送达' : ''}`
+              + `${result.initialMessageDelivered === true ? ' · 初始消息已直接送达' : ''}`
               + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
             data: json(result),
           }

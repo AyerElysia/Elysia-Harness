@@ -852,7 +852,7 @@ export interface SessionCreateResult {
   /** Session that requested the creation. */
   readonly createdBySessionId?: string
   /** True when the required initial message was handed to the new session. */
-  readonly initialMessageQueued?: boolean
+  readonly initialMessageDelivered?: boolean
   readonly warnings?: readonly string[]
 }
 

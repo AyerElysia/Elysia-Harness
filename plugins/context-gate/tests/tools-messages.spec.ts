@@ -86,7 +86,7 @@ function fakeManager(sent: SentCall[]): ContextGateToolManager {
     async sessionCreate(): Promise<SessionCreateResult> {
       return {
         sessionId: 's9', groupId: 'g1', agentPreset: 'preset-x', workspace: '/tmp/ws',
-        title: '实际标题', createdBySessionId: 's1', initialMessageQueued: true, warnings: ['模型未应用'],
+        title: '实际标题', createdBySessionId: 's1', initialMessageDelivered: true, warnings: ['模型未应用'],
       }
     },
     async turnList() {
