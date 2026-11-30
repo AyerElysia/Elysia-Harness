@@ -14,7 +14,8 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ParameterSchemaSpec, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, EventQueryFilter, EventQueryResult, EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, DeliveryMode, EventQueryFilter, EventQueryResult,
+  EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
   RuleCondition, RuleScript, RuleTestResult, RuleTrigger, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
   TimerSchedule, TimerSnapshot, CleanupFilter, CleanupKind, CleanupResult, SessionCreateResult, SessionInfo,
   SessionMessage, SessionSendResult, ContextCancelResult, ContextDefinitionKind, ContextDefinitionSummary,
@@ -72,7 +73,7 @@ export interface ContextGateToolManager {
     readonly messages: readonly SessionMessage[]
     readonly hasMore: boolean
   }>
-  sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal, replyTo?: string): Promise<readonly SessionSendResult[]>
+  sessionSend(sessionId: string, targets: readonly string[], text: string, signal: AbortSignal, replyTo?: string, delivery?: DeliveryMode): Promise<readonly SessionSendResult[]>
   sessionCreate(sessionId: string, spec: {
     group?: string
     preset?: string
@@ -83,6 +84,7 @@ export interface ContextGateToolManager {
     model?: string
     reasoningEffort?: string
     initialMessage: string
+    delivery?: DeliveryMode
   }, signal: AbortSignal): Promise<SessionCreateResult>
   /** Turn subscriptions owned by one session plus watchers of its turns. */
   turnList(sessionId: string): Promise<{
@@ -236,6 +238,28 @@ function asStringArray(value: unknown, label: string): string[] {
   return [...value]
 }
 
+/** Read the shared `delivery` argument; omitted means direct insertion. */
+function deliveryOf(args: Record<string, unknown>): DeliveryMode {
+  const value = args['delivery']
+  if (value === undefined) return 'direct'
+  if (value === 'direct' || value === 'queue') return value
+  throw new ContextGateError('PARAM_INVALID', 'delivery 必须是 "direct" 或 "queue"')
+}
+
+/** Spread the optional delivery field for a draft or patch. */
+function deliveryField(args: Record<string, unknown>): { readonly delivery?: DeliveryMode } {
+  return args['delivery'] === undefined ? {} : { delivery: deliveryOf(args) }
+}
+
+/** Schema fragment shared by every tool that chooses a delivery path. */
+const DELIVERY_PARAMETER = {
+  delivery: {
+    type: 'string' as const,
+    enum: ['direct', 'queue'],
+    description: '投递方式：direct（默认）直接插入并唤醒；queue 进入排队缓冲，等目标下次运行时注入。',
+  },
+}
+
 /**
  * Build every ContextGate tool.
  * @param manager - the Host manager implementing the operations.
@@ -265,6 +289,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         name: { type: 'string', required: true, description: '定时器名称。' },
         content: { type: 'string', required: true, description: '到点时注入的正文。' },
         wake: { type: 'boolean', description: '到点是否唤醒一轮；默认 true。高频秒级定时器会自动合并。' },
+        ...DELIVERY_PARAMETER,
         ...scheduleParameters,
         targetSession: { type: 'string', description: '目标会话；默认当前会话，必须同属一个会话群组。' },
         tag: { type: 'string', description: '清理标签，例如 test 前缀表示测试数据。' },
@@ -454,6 +479,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         name: { type: 'string', description: '提醒名称。' },
         kinds: { type: 'array', required: true, items: { type: 'string' }, description: '事件类型列表；传 ["*"] 表示任意类型。' },
         quietSeconds: { type: 'number', required: true, description: '安静多少秒后提醒。' },
+        ...DELIVERY_PARAMETER,
         targetSession: { type: 'string', description: '目标会话；默认当前会话，必须同属一个会话群组。' },
         tag: { type: 'string', description: '清理标签。' },
         maxFires: { type: 'integer', description: '最大提醒次数；0 或不传表示不限。' },
@@ -538,6 +564,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         trigger: { type: 'json', required: true, description: '触发源对象：{kind: "internal"|"time"|"absence"|"http-poll"|"webhook"|"composite", ...}。' },
         where: { type: 'json', description: '条件数组，元素形如 {field, op, value}。' },
         contentTemplate: { type: 'string', required: true, description: '生成事件正文，可使用 {{params.foo}} 插值。' },
+        ...DELIVERY_PARAMETER,
         script: { type: 'json', description: '可选的隔离脚本 {source, timeoutMs?, memoryMb?}，返回真值才触发。' },
         wake: { type: 'boolean', description: '生成事件是否唤醒一轮；默认 true。' },
         visibilitySessionIds: { type: 'array', items: { type: 'string' }, description: '可选的可见会话范围，只可收窄。' },
@@ -730,6 +757,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         },
         text: { type: 'string', required: true, description: '发送的正文。' },
         replyTo: { type: 'string', description: '可选：要回复的上一条消息 messageId；回复继承该线程的根 conversationId。' },
+        ...DELIVERY_PARAMETER,
       },
       async (args, exec) => {
         try {
@@ -746,7 +774,8 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             if (targets.length === 0) return { message: '当前群组没有其他成员，未发送。' }
           }
           const replyTo = optionalString(args, 'replyTo')
-          const results = await manager.sessionSend(caller, targets, String(args['text']), exec.signal, replyTo)
+          const delivery = deliveryOf(args)
+          const results = await manager.sessionSend(caller, targets, String(args['text']), exec.signal, replyTo, delivery)
           const accepted = results.filter(result => result.accepted).length
           const failed = results.filter(result => !result.accepted)
           const lines = results.map((result) => {
@@ -782,6 +811,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         model: { type: 'string', description: '可选的模型 id；与 provider 同时提供。' },
         reasoningEffort: { type: 'string', description: '可选的推理强度；宿主支持时生效。' },
         initialMessage: { type: 'string', required: true, description: '必填：创建后立即直接唤醒新会话的首条消息；不能为空。' },
+        ...DELIVERY_PARAMETER,
       },
       async (args, exec) => {
         try {
@@ -797,6 +827,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
             ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
             initialMessage,
+            ...(args['delivery'] === undefined ? {} : { delivery: deliveryOf(args) }),
           }, exec.signal)
           return {
             message: `已创建会话 ${result.sessionId}`
@@ -1080,6 +1111,7 @@ function timerDraft(args: Record<string, unknown>): TimerDraft & { readonly sche
     name: String(args['name']),
     content: String(args['content']),
     ...(args['wake'] === undefined ? {} : { wake: args['wake'] === true }),
+    ...deliveryField(args),
     ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
     ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
     ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
@@ -1092,6 +1124,7 @@ function timerPatch(args: Record<string, unknown>): TimerPatch {
     ...(args['name'] === undefined ? {} : { name: String(args['name']) }),
     ...(args['content'] === undefined ? {} : { content: String(args['content']) }),
     ...(args['wake'] === undefined ? {} : { wake: args['wake'] === true }),
+    ...deliveryField(args),
     ...(args['enabled'] === undefined ? {} : { enabled: args['enabled'] === true }),
     ...(args['at'] === undefined ? {} : { at: String(args['at']) }),
     ...(args['afterSeconds'] === undefined ? {} : { afterSeconds: Number(args['afterSeconds']) }),
@@ -1129,6 +1162,7 @@ function ruleDraft(args: Record<string, unknown>): EventRuleDraft {
     contentTemplate: String(args['contentTemplate']),
     ...(script === undefined ? {} : { script }),
     ...(args['wake'] === undefined ? {} : { wake: args['wake'] === true }),
+    ...deliveryField(args),
     ...(visibility === undefined ? {} : { visibility }),
     ...(args['cooldownMs'] === undefined ? {} : { cooldownMs: Number(args['cooldownMs']) }),
     ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
@@ -1148,6 +1182,7 @@ function rulePatch(args: Record<string, unknown>): EventRulePatch {
     ...(args['contentTemplate'] === undefined ? {} : { contentTemplate: String(args['contentTemplate']) }),
     ...(args['script'] === undefined ? {} : { script: args['script'] === null ? null : asScript(args['script']) }),
     ...(args['wake'] === undefined ? {} : { wake: args['wake'] === true }),
+    ...deliveryField(args),
     ...(args['visibilitySessionIds'] === undefined
       ? {}
       : { visibility: { sessionIds: asStringArray(args['visibilitySessionIds'], 'visibilitySessionIds') } }),

@@ -32,6 +32,8 @@ async function setup(existingStateDir?: string): Promise<Env> {
   const harness = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(gate, { stateDir, batchMs: 30, maxWaitMs: 150 })
   const agent = await harness.create(SessionId('s1'), { provider: 'mock', model: 'mock' })
+  // These specs cover the optional queue buffer, so they select it explicitly.
+  await ctx.contextGate.updateSettings('s1', [], 'queue')
   onTestFinished(async () => {
     await ctx.fiber.dispose()
     await rm(stateDir, { recursive: true, force: true })

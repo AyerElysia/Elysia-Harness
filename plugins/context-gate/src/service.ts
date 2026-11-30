@@ -17,7 +17,7 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupPreviewEntry, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
   ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
-  EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
+  DeliveryMode, EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
   GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
   TurnListSnapshot, ContextCancelResult, ContextDefinitionKind, ContextDefinitionSummary,
@@ -145,7 +145,7 @@ export class ContextGate extends TypertRemoteService {
   async publish(input: ContextEventInput): Promise<PublishReceipt> {
     try {
       await this.ready
-      return await this.requireBus().publish(input)
+      return await this.requireBus().publish(input, this.requireStore().settings().publishDelivery ?? 'direct')
     } catch (error: unknown) {
       fail(error)
     }
@@ -737,12 +737,15 @@ export class ContextGate extends TypertRemoteService {
 
   /** Replace the HTTP-poll allowlist. */
   @Remote('updateSettings')
-  async updateSettings(sessionId: string, httpPollAllowedHosts: readonly string[]): Promise<GateSettings> {
+  async updateSettings(sessionId: string, httpPollAllowedHosts: readonly string[], publishDelivery?: DeliveryMode): Promise<GateSettings> {
     try {
       await this.ready
       this.requireAgent(sessionId)
+      const store = this.requireStore()
+      const at = Date.now()
+      if (publishDelivery !== undefined) await store.setPublishDelivery(publishDelivery, at)
       const hosts = [...new Set(httpPollAllowedHosts.map(host => host.trim().toLowerCase()).filter(host => host !== ''))]
-      return await this.requireStore().setHttpAllowedHosts(hosts, Date.now())
+      return await store.setHttpAllowedHosts(hosts, at)
     } catch (error: unknown) {
       fail(error)
     }
@@ -803,10 +806,11 @@ export class ContextGate extends TypertRemoteService {
     text: string,
     signal: AbortSignal,
     replyTo?: string,
+    delivery: DeliveryMode = 'direct',
   ): Promise<readonly SessionSendResult[]> {
     await this.ready
     this.requireAgent(sessionId)
-    return await this.requireSessionTools().send(sessionId, targets, text, signal, replyTo)
+    return await this.requireSessionTools().send(sessionId, targets, text, signal, replyTo, delivery)
   }
 
   /** Session tools: create one new conversation. */
@@ -841,11 +845,12 @@ export class ContextGate extends TypertRemoteService {
     sessionId: string,
     sources: readonly string[],
     wake?: boolean,
+    delivery: DeliveryMode = 'direct',
   ): Promise<TurnSubscriptionRecord> {
     await this.ready
     await this.requireKnownSession(sessionId)
     try {
-      return await this.requireTurns().subscribe(sessionId, sources, { ...(wake === undefined ? {} : { wake }) })
+      return await this.requireTurns().subscribe(sessionId, sources, { ...(wake === undefined ? {} : { wake }), delivery })
     } catch (error: unknown) {
       this.failTurn(error)
     }
@@ -970,15 +975,15 @@ export class ContextGate extends TypertRemoteService {
     const groups = new GroupService(store)
     this.ctx.inject(['sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'llm'], (scoped) => {
       this.sessionTools = new SessionTools(scoped, store, groups, {
-        deliver: async (request: SessionDeliveryRequest) => {
-          await bus.deliverNow(request.targetSessionId, {
+        deliver: async (request: SessionDeliveryRequest, delivery: DeliveryMode) => {
+          await bus.deliver(request.targetSessionId, {
             kind: SESSION_MESSAGE_KIND,
             source: SESSION_MESSAGE_SOURCE,
             summary: `跨会话消息 ${request.envelope.messageId}：${summarizeSessionText(request.text)}`,
             params: { envelope: request.envelope, text: request.text },
             content: [{ type: 'text', text: request.text }],
             active: true,
-          })
+          }, delivery)
           return { delivered: true }
         },
       })
@@ -999,7 +1004,7 @@ export class ContextGate extends TypertRemoteService {
     })
     const engine = new TimeEngine({
       store,
-      deliver: async (sessionId, input) => await bus.deliverNow(sessionId, input),
+      deliver: async (sessionId, input, delivery) => await bus.deliver(sessionId, input, delivery),
       onError: (message) => { this.ctx.logger.warn(`context-gate: ${message}`) },
       maxTimersPerSession: this.config.maxTimersPerSession,
       maxPresets: this.config.maxPresets,
@@ -1211,7 +1216,7 @@ export class ContextGate extends TypertRemoteService {
     readonly accepted: boolean
     readonly duplicate?: boolean
   }> {
-    await this.requireBus().deliverNow(delivery.subscriberSessionId, {
+    const eventId = await this.requireBus().deliver(delivery.subscriberSessionId, {
       kind: TURN_MESSAGE_KIND,
       source: TURN_MESSAGE_SOURCE,
       summary: `来自会话 ${delivery.sourceSessionId} 的 turn ${String(delivery.turn)} 消息`,
@@ -1223,8 +1228,11 @@ export class ContextGate extends TypertRemoteService {
       },
       content: [{ type: 'text', text: delivery.message.text }],
       active: delivery.active,
-    })
-    return { accepted: true }
+      dedupeKey: delivery.dedupeKey,
+    }, delivery.delivery)
+    return eventId === undefined && delivery.delivery === 'queue'
+      ? { accepted: true, duplicate: true }
+      : { accepted: true }
   }
 
   /** Convert a turn-engine refusal into the ContextGate wire vocabulary. */

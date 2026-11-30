@@ -116,25 +116,47 @@ Preset management, turn subscriptions, the event log, bulk cleanup, session
 history, and session archive/delete remain available through the UI and Remote
 APIs even though they are no longer model tools.
 
-## Direct delivery
+## Delivery path
 
-Every delivered message and definition is sent directly to a resolved or
-on-demand-loaded Agent. There is no offline target class, no retry queue, and
-no "next run" delivery. `session_send` reports success or a concrete failure per
-target. `@group` expands to every same-group member except the sender and sends
-without a confirmation parameter; an explicit self target is allowed.
+Every delivery chooses one of two paths, and `direct` is the default:
+
+| Path | Behaviour |
+|---|---|
+| `direct` | Resolve or load the target Agent and write the event into its inbox immediately. |
+| `queue` | Keep the event in the target's durable per-session queue and inject it at that session's next pre-step. |
+
+The choice is per definition or per message, not global:
+
+- `timer_create` / `timer_update` accept `delivery`, stored on the timer and on
+  a timer preset (an adopted instance inherits the preset's path).
+- `absence_create` / `absence_update` accept `delivery`.
+- `event_rule_create` / `event_rule_update` accept `delivery` for the generated
+  event.
+- `session_send` and `session_create` accept `delivery`; the per-target receipt
+  reports which path was used.
+- A turn subscription stores its own path, chosen in the Events view when the
+  subscription is created.
+- External channels that call `contextGate.publish()` follow one Host setting,
+  `publishDelivery`, edited in the 定时 view's settings section.
+
+A queued event is still subject to the kind's TTL and dedupe key, and a queued
+event that has not been drained yet is visible in the session backlog.
+
+Every delivery resolves a target that may still be cold; there is no offline
+target class. `session_send` reports success or a concrete failure per target.
+`@group` expands to every same-group member except the sender and sends without
+a confirmation parameter; an explicit self target is allowed.
 
 A `SessionMessageEnvelope` carries `senderSessionId`, `senderTitle?`,
 `targetSessionId`, `messageId`, `conversationId`, and `replyTo?`.
 `conversationId` is the root message id: the first message is its own root, and
 a reply inherits the root it answers. `session_create` requires a non-empty
-`initialMessage` and hands it directly to the new session.
+`initialMessage`.
 
 The Events view exposes Turn subscriptions. The UI stores one durable
 `{turn, seq}` cursor per source; on `turn/end` it delivers only assistant text
 inside that turn with a `TurnEnvelope`. A restart resumes from persisted
 cursors, pause keeps them, and a group change disables the stale subscription.
-Turn delivery is direct as well.
 
 Session archive and delete are not exposed: the Host `SessionController` has no
 archive/delete operation, so ContextGate does not fake one.

@@ -324,17 +324,17 @@ ContextGate 不注册工具页、预设页或健康页。
 - 一个会话最多属于一个会话群组；
 - 无群组会话不显示 `事件 | 定时 | 日志`；
 - `session_list` / `session_send` / `session_create` 只在当前群组内；群组内所有会话一视同仁，没有“离线会话”分类；
-- `session_send` 直接解析或加载目标 Agent 后投递并唤醒，不经过 ContextGate 短队列，不重试；失败立即按目标返回原因；
+- `session_send` 解析或加载目标 Agent 后按所选投递方式送达，不重试；失败立即按目标返回原因；
 - 跨会话消息带 envelope：`senderSessionId`、`senderTitle?`、`targetSessionId`、`messageId`、`conversationId`、`replyTo?`；
 - `conversationId` 是根消息的 `messageId`：首条消息以自己的 messageId 为根，回复继承被回复消息的根；
 - `targets: ["@group"]` 直接群发给群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式把自己作为 target；
 - 发送不改写目标标题，空白标题保持空白；
-- `session_create` 必须带非空 `initialMessage`，创建后直接唤醒新会话，不再生成空白会话；记录 `createdBySessionId`；
+- `session_create` 必须带非空 `initialMessage`，创建后立即送达新会话，不再生成空白会话；记录 `createdBySessionId`；
 - `session_list` 返回群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
-- Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；turn 消息直接唤醒订阅者；
+- Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；
 - Turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
 - Turn 订阅每个来源有独立 `{turn, seq}` cursor；持久化 cursor 防止重启重复；暂停保留 cursor；
-- 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；触发时直接加载目标并投递；
+- 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；
 - `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；
 - 群组管理页在 ElyH 侧栏，顶部复用同一个群组选择器，可新建或直接切换群组；
@@ -349,7 +349,29 @@ groups:
   sessionGroup: Record<sessionId, groupId>
 ```
 
-## 10. 模型工具
+## 10. 投递方式
+
+每条投递都走两条路径之一，默认 `direct`：
+
+| 方式 | 行为 |
+|---|---|
+| `direct` | 解析或按需加载目标 Agent，立即把事件写进它的收件箱并唤醒。 |
+| `queue` | 写进目标会话的持久队列，等它下一次 pre-step 时注入。 |
+
+选择是**按定义或按消息**的，不是全局开关：
+
+| 来源 | 在哪里选 |
+|---|---|
+| 定时器 | `timer_create` / `timer_update` 的 `delivery`；timer preset 也保存该选择，adopt 时继承 |
+| 安静提醒 | `absence_create` / `absence_update` 的 `delivery` |
+| 规则生成事件 | `event_rule_create` / `event_rule_update` 的 `delivery` |
+| 跨会话消息 | `session_send` / `session_create` 的 `delivery`；回执按目标写明实际方式 |
+| turn 订阅消息 | 事件页创建订阅时选择，保存在订阅记录上 |
+| 外部渠道（Channel-IM、Ayla-Channel 等 `contextGate.publish()`） | 定时页设置区的 `publishDelivery`，Host 级统一设置 |
+
+排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。
+
+## 11. 模型工具
 
 Context Gate 最终只向模型暴露 9 个工具：
 
@@ -377,8 +399,10 @@ context_cancel
 - 授权：定义所有者、创建者（且仍同群组）或群组 owner；
 - 只取消单个定义，不按 name/tag 批量删除。
 
+会向会话投递的创建类工具都带 `delivery`（`direct` / `queue`），省略时 `direct`：`timer_create`、`absence_create`、`event_rule_create`、`session_send`、`session_create`。
+
 其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供。
-## 11. 状态
+## 12. 状态
 
 ```text
 stateDir = dshHomePath('context-gate')
@@ -414,7 +438,7 @@ settings:
 
 旧版 `payload` 文档无需版本升级即可读取；新字段可选。
 
-## 12. standalone / managed
+## 13. standalone / managed
 
 ContextGate 是 manager，不是 standalone 源：
 
@@ -432,7 +456,7 @@ ContextGate 是 manager，不是 standalone 源：
 
 Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage 开关。
 
-## 13. 权限与安全
+## 14. 权限与安全
 
 - 源插件负责事件能否发布和内容准入；
 - ContextGate 负责谁订阅了；
@@ -444,7 +468,7 @@ Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage
 - 事件、timer、rule 和队列都有大小/数量上限；
 - 所有监听器、timer、Remote 在 effect 内清理。
 
-## 14. 失败与恢复
+## 15. 失败与恢复
 
 - 源插件卸载：kind 注销，相关订阅不投递；
 - ContextGate 卸载：timer/rule 调度停止，状态保留；
@@ -454,7 +478,7 @@ Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage
 - Manager 消失：managed 源插件进入 unavailable，不自动 fallback；
 - 不自动重发状态未知的消息。
 
-## 15. 测试
+## 16. 测试
 
 ```powershell
 cd plugins/context-gate
@@ -478,7 +502,7 @@ pnpm run bundle
 - 标签顺序与工具编辑模式下的隐藏；
 - 卸载清理。
 
-## 16. 已知边界
+## 17. 已知边界
 
 - webhook 当前是 `contextGate/webhook` 已认证 Remote 方法，不是公开 HTTP URL；外部推送使用 HTTP poll，或后续单独增加 HTTP route。
 - `not` 组合只接受一个内部事件子触发器；组合不能嵌套。
@@ -488,7 +512,7 @@ pnpm run bundle
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只显示提示。
 - 不提供 `session_archive` / `session_delete`：Host 的 `SessionController` 没有归档或删除接口（只有 create / rename / fork / cancel / prompt / queue 变更），ContextGate 不伪造该类工具。
 
-## 17. 相关文档
+## 18. 相关文档
 
 - [Context Gate 架构](../architecture/elyh-context-gate.zh.md)
 - [插件开发规范](../architecture/elyh-plugin-spec.zh.md)

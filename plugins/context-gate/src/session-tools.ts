@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ContextGateStore } from './state.ts'
 import type { GroupService } from './groups.ts'
 import type {
-  SessionCreateResult, SessionInfo, SessionMessage, SessionMessageEnvelope, SessionMessageSource, SessionSendResult,
+  DeliveryMode, SessionCreateResult, SessionInfo, SessionMessage, SessionMessageEnvelope, SessionMessageSource, SessionSendResult,
 } from './types.ts'
 import { SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION } from './constants.ts'
 import { RELAY_SOURCE } from './context-bus.ts'
@@ -85,6 +85,8 @@ export interface SessionCreateSpec {
   readonly reasoningEffort?: string
   /** Required first message handed directly to the new Session. */
   readonly initialMessage: string
+  /** Delivery path for the initial message; omitted means direct. */
+  readonly delivery?: DeliveryMode
 }
 
 /** One cross-session message handed to the direct delivery sink. */
@@ -96,14 +98,14 @@ export interface SessionDeliveryRequest {
 
 /** Delivery accounting for one direct message. */
 export interface SessionDeliveryReceipt {
-  /** True when the target Agent accepted the follow-up. */
+  /** True when the selected path accepted the message. */
   readonly delivered: true
 }
 
 /** Optional composition seams; the Host service always supplies `deliver`. */
 export interface SessionToolsOptions {
-  /** Direct delivery of one cross-session message; failures propagate immediately. */
-  readonly deliver?: (request: SessionDeliveryRequest) => Promise<SessionDeliveryReceipt>
+  /** Deliver one cross-session message through the selected path. */
+  readonly deliver?: (request: SessionDeliveryRequest, delivery: DeliveryMode) => Promise<SessionDeliveryReceipt>
 }
 
 /** Session tools for one Host. */
@@ -213,6 +215,7 @@ export class SessionTools {
     text: string,
     signal: AbortSignal,
     replyTo?: string,
+    delivery: DeliveryMode = 'direct',
   ): Promise<readonly SessionSendResult[]> {
     const content = text.trim()
     if (content === '') throw new ContextGateError('SESSION_OUT_OF_GROUP', 'message text must not be blank')
@@ -239,12 +242,13 @@ export class SessionTools {
       }
       try {
         await this.store.rememberMessageRoot(messageId, conversationId)
-        await this.deliver({ targetSessionId: target, envelope, text: content })
+        await this.deliver({ targetSessionId: target, envelope, text: content }, delivery)
         results.push({
           sessionId: target,
           ...(title === undefined ? {} : { title }),
           accepted: true,
           messageId,
+          delivery,
         })
       } catch (error: unknown) {
         results.push({
@@ -259,12 +263,12 @@ export class SessionTools {
   }
 
   /** Hand one message to the direct sink, or refuse in a reduced composition. */
-  private async deliver(request: SessionDeliveryRequest): Promise<SessionDeliveryReceipt> {
+  private async deliver(request: SessionDeliveryRequest, delivery: DeliveryMode): Promise<SessionDeliveryReceipt> {
     const deliver = this.options.deliver
     if (deliver === undefined) {
       throw new ContextGateError('SESSION_NOT_FOUND', 'cross-session delivery is unavailable in this composition')
     }
-    return await deliver(request)
+    return await deliver(request, delivery)
   }
 
   /** Create one Session with the caller's group and the requested basics. */
@@ -376,7 +380,7 @@ export class SessionTools {
       }
       try {
         await this.store.rememberMessageRoot(messageId, messageId)
-        await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage })
+        await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage }, spec.delivery ?? 'direct')
         initialMessageDelivered = true
       } catch (error: unknown) {
         warnings.push(`initial message was not delivered: ${error instanceof Error ? error.message : String(error)}`)

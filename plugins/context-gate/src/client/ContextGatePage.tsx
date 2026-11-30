@@ -11,7 +11,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  AbsenceDraft, ContextEntry, ContextSnapshot, EventParameterValues, EventRule, EventRuleDraft, TimerDraft,
+  AbsenceDraft, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule, EventRuleDraft, TimerDraft,
   TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
 import type { ContextGateApi } from './api.ts'
@@ -165,8 +165,8 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     void run(() => api.subscribeFuture(kind, params, new AbortController().signal))
   }
 
-  const subscribeTurns = (sources: readonly string[], wake: boolean): void => {
-    void run(() => api.turnSubscribe(sources, wake, new AbortController().signal))
+  const subscribeTurns = (sources: readonly string[], wake: boolean, delivery: DeliveryMode): void => {
+    void run(() => api.turnSubscribe(sources, wake, delivery, new AbortController().signal))
   }
 
   const unsubscribeTurns = (subscriptionId: string, sources?: readonly string[]): void => {
@@ -280,8 +280,8 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     void run(() => api.cancelAbsence(id, new AbortController().signal))
   }
 
-  const updateSettings = (hosts: readonly string[]): void => {
-    void run(() => api.updateSettings(hosts, new AbortController().signal))
+  const updateSettings = (hosts: readonly string[], publishDelivery?: DeliveryMode): void => {
+    void run(() => api.updateSettings(hosts, publishDelivery, new AbortController().signal))
   }
 
   const cleanup = (filter: import('../types.ts').CleanupFilter): void => {

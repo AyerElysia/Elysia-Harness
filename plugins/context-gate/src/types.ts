@@ -15,6 +15,9 @@ import type { TurnSubscriptionRecord, TurnWatcherView } from './turn-subscriptio
 /** Map key of the session scope in the Host's per-session records. */
 export type ScopeKey = string
 
+/** How one delivery enters the target session. */
+export type DeliveryMode = 'direct' | 'queue'
+
 /**
  * What one session sees of a registered context kind.
  *
@@ -365,6 +368,8 @@ export interface TimerInstance {
   readonly content: string
   /** True opens a turn after the batch window. */
   readonly wake: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Schedule anchor fixed when the schedule was created or last replaced. */
   readonly anchorAt: number
   /** False pauses firing without losing the schedule. */
@@ -411,6 +416,8 @@ export interface TimerPreset {
   readonly content: string
   /** Default wake flag of an adopted instance. */
   readonly wake: boolean
+  /** Default delivery path of an adopted instance; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Creation time. */
   readonly createdAt: number
   /** Last template change; adopted instances are unaffected. */
@@ -439,6 +446,8 @@ export interface AbsenceTimer {
   readonly fired: boolean
   /** False pauses the watcher. */
   readonly enabled: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Creation time. */
   readonly createdAt: number
   /** Last update time. */
@@ -465,6 +474,8 @@ export interface TimerDraft {
   readonly content: string
   /** True wakes the owner; false waits for the next step. */
   readonly wake?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Absolute ISO-8601 instant for a `once` timer. */
   readonly at?: string
   /** Relative seconds for a `after` timer. */
@@ -492,6 +503,8 @@ export interface TimerPatch {
   readonly name?: string
   readonly content?: string
   readonly wake?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   readonly enabled?: boolean
   readonly at?: string
   readonly afterSeconds?: number
@@ -518,6 +531,8 @@ export interface AbsenceDraft {
   readonly maxFires?: number
   /** Delete the watcher after `maxFires`. */
   readonly autoDelete?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Target session; defaults to the caller, must share its group. */
   readonly targetSession?: string
 }
@@ -531,6 +546,8 @@ export interface AbsencePatch {
   readonly tag?: string | null
   readonly maxFires?: number
   readonly autoDelete?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
 }
 
 /** Internal DSH events a rule may observe. Raw payloads are never exposed to subscribers. */
@@ -606,6 +623,8 @@ export interface EventRule {
   readonly script?: RuleScript
   /** True wakes the owner; false waits for the next step. */
   readonly wake: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Publisher-side restriction of the generated event. */
   readonly visibility: ContextVisibility
   /** Minimum time between two firings. */
@@ -652,6 +671,8 @@ export interface EventRuleDraft {
   readonly contentTemplate: string
   readonly script?: RuleScript
   readonly wake?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   readonly visibility?: ContextVisibility
   readonly cooldownMs?: number
   readonly maxFires?: number
@@ -673,6 +694,8 @@ export interface EventRulePatch {
   readonly contentTemplate?: string
   readonly script?: RuleScript | null
   readonly wake?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   readonly visibility?: ContextVisibility
   readonly cooldownMs?: number
   readonly maxFires?: number
@@ -746,6 +769,8 @@ export interface GroupDocument {
 
 /** Host-owned runtime settings that survive restarts. */
 export interface GateSettings {
+  /** UI-controlled delivery path for external context publications. */
+  readonly publishDelivery?: DeliveryMode
   /** Hostnames the HTTP-poll trigger may reach; empty denies every URL. */
   readonly httpPollAllowedHosts: readonly string[]
   readonly updatedAt: number
@@ -837,6 +862,8 @@ export interface SessionSendResult {
   readonly error?: string
   /** Envelope identity of the delivered message, when accepted. */
   readonly messageId?: string
+  /** Delivery path used for this target. */
+  readonly delivery?: DeliveryMode
 }
 
 /** Result of one session creation. */

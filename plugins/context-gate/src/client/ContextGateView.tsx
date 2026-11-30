@@ -9,7 +9,8 @@
 import { useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, EventLogEntry, EventOutcome, EventParameterSchema,
+  AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, DeliveryMode, EventLogEntry, EventOutcome,
+  EventParameterSchema,
   EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleTrigger, TimerDraft, TimerInstance,
   TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind, TurnListSnapshot,
 } from '../types.ts'
@@ -110,7 +111,7 @@ export interface EventsViewProps extends ViewShellProps {
   readonly onRuleSubscribed: (id: string, subscribed: boolean) => void
   readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
   readonly turnList?: TurnListSnapshot | undefined
-  readonly onTurnSubscribe?: ((sources: readonly string[], wake: boolean) => void) | undefined
+  readonly onTurnSubscribe?: ((sources: readonly string[], wake: boolean, delivery: DeliveryMode) => void) | undefined
   readonly onTurnUnsubscribe?: ((subscriptionId: string, sources?: readonly string[]) => void) | undefined
   readonly onTurnPause?: ((subscriptionId: string, enabled: boolean) => void) | undefined
 }
@@ -515,6 +516,30 @@ interface TimerFormInitial {
   readonly maxFires?: number
   readonly autoDelete?: boolean
   readonly targetSession?: string
+  readonly delivery?: DeliveryMode
+}
+
+/** Delivery-path selector shared by every definition form. */
+function DeliveryField({ t, value, onChange }: {
+  readonly t: T
+  readonly value: DeliveryMode
+  readonly onChange: (next: DeliveryMode) => void
+}): ReactNode {
+  return (
+    <div className={css.field}>
+      <label className={css.fieldLabel} htmlFor="delivery-mode">{t('deliveryLabel')}</label>
+      <select
+        id="delivery-mode"
+        className={css.select}
+        value={value}
+        onChange={(event) => { onChange(event.currentTarget.value as DeliveryMode) }}
+      >
+        <option value="direct">{t('deliveryDirect')}</option>
+        <option value="queue">{t('deliveryQueue')}</option>
+      </select>
+      <p className={css.hint}>{t('deliveryHint')}</p>
+    </div>
+  )
 }
 
 function initialTimerForm(initial: TimerFormInitial | undefined): {
@@ -575,6 +600,7 @@ function TimerForm({
   const [maxFires, setMaxFires] = useState(initial?.maxFires === undefined ? '' : String(initial.maxFires))
   const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
   const [targetSession, setTargetSession] = useState(initial?.targetSession ?? '')
+  const [delivery, setDelivery] = useState<DeliveryMode>(initial?.delivery ?? 'direct')
   return (
     <form
       className={css.form}
@@ -582,7 +608,7 @@ function TimerForm({
         event.preventDefault()
         const base = scheduleFromForm(kind, schedule)
         onSubmit({
-          ...base, name, content, wake,
+          ...base, name, content, wake, delivery,
           ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
           ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
           autoDelete,
@@ -605,6 +631,7 @@ function TimerForm({
         <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
         {t('wakeLabel')}
       </label>
+      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
       <div className={css.field}>
         <label className={css.fieldLabel} htmlFor="timer-tag">{t('tagLabel')}</label>
         <input id="timer-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
@@ -673,6 +700,7 @@ function RuleForm({
   const [where, setWhere] = useState(initial === undefined || initial.where.length === 0 ? '' : JSON.stringify(initial.where))
   const [script, setScript] = useState(initial?.script?.source ?? '')
   const [wake, setWake] = useState(initial?.wake ?? true)
+  const [delivery, setDelivery] = useState<DeliveryMode>(initial?.delivery ?? 'direct')
   const [maxFires, setMaxFires] = useState(initial === undefined ? '' : String(initial.maxFires))
   const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
   const [autoSubscribe, setAutoSubscribe] = useState(initial?.autoSubscribe !== false)
@@ -705,6 +733,7 @@ function RuleForm({
       ...(conditions === undefined ? {} : { where: conditions }),
       ...(script.trim() === '' ? {} : { script: { source: script } }),
       wake,
+      delivery,
       ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
       autoDelete,
       autoSubscribe,
@@ -803,6 +832,7 @@ function RuleForm({
         <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
         {t('wakeLabel')}
       </label>
+      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
       <div className={css.field}>
         <label className={css.fieldLabel} htmlFor="rule-max">{t('maxFires')}</label>
         <input id="rule-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
@@ -847,6 +877,7 @@ function AbsenceEditForm({
   const [tag, setTag] = useState(absence.tag ?? '')
   const [maxFireText, setMaxFireText] = useState(absence.maxFires === undefined ? '' : String(absence.maxFires))
   const [autoDelete, setAutoDelete] = useState(absence.autoDelete ?? false)
+  const [delivery, setDelivery] = useState<DeliveryMode>(absence.delivery ?? 'direct')
   return (
     <form
       className={css.form}
@@ -859,6 +890,7 @@ function AbsenceEditForm({
           ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
           ...(maxFireText.trim() === '' ? {} : { maxFires: Number(maxFireText) }),
           autoDelete,
+          delivery,
         })
       }}
     >
@@ -894,6 +926,7 @@ function AbsenceEditForm({
         <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
         {t('autoDelete')}
       </label>
+      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
       <div className={css.formActions}>
         <button type="submit" className={css.secondary}>{t('save')}</button>
         <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
@@ -924,6 +957,7 @@ export function EventsView({
   const [editingRule, setEditingRule] = useState<EventRule | undefined>(undefined)
   const [turnSources, setTurnSources] = useState<readonly string[]>([])
   const [turnWake, setTurnWake] = useState(true)
+  const [turnDelivery, setTurnDelivery] = useState<DeliveryMode>('direct')
   const rules = snapshot.rules ?? []
   const members = (turnList?.members ?? []).filter(member => member.sessionId !== sessionId)
   const subscriptions = turnList?.subscriptions ?? []
@@ -961,13 +995,14 @@ export function EventsView({
                 <input type="checkbox" checked={turnWake} onChange={(event) => { setTurnWake(event.currentTarget.checked) }} />
                 {t('turnWake')}
               </label>
+              <DeliveryField t={t} value={turnDelivery} onChange={setTurnDelivery} />
               <span className={css.formActions}>
                 <button
                   type="button"
                   className={css.secondary}
                   disabled={pending || turnSources.length === 0 || onTurnSubscribe === undefined}
                   onClick={() => {
-                    onTurnSubscribe?.(turnSources, turnWake)
+                    onTurnSubscribe?.(turnSources, turnWake, turnDelivery)
                     setTurnSources([])
                   }}
                 >{t('turnSubscribe')}</button>
@@ -1107,7 +1142,7 @@ export interface TimersViewProps extends ViewShellProps {
   readonly onCreateAbsence: (draft: AbsenceDraft) => void
   readonly onUpdateAbsence: (id: string, draft: AbsenceDraft) => void
   readonly onCancelAbsence: (id: string) => void
-  readonly onUpdateSettings: (hosts: readonly string[]) => void
+  readonly onUpdateSettings: (hosts: readonly string[], publishDelivery?: DeliveryMode) => void
   readonly onCleanup: (filter: import('../types.ts').CleanupFilter) => void
 }
 
@@ -1132,7 +1167,9 @@ export function TimersView({
   const [absenceMax, setAbsenceMax] = useState('')
   const [absenceAutoDelete, setAbsenceAutoDelete] = useState(false)
   const [absenceTarget, setAbsenceTarget] = useState('')
+  const [absenceDelivery, setAbsenceDelivery] = useState<DeliveryMode>('direct')
   const [allowlist, setAllowlist] = useState(snapshot.settings.httpPollAllowedHosts.join('\n'))
+  const [publishDelivery, setPublishDelivery] = useState<DeliveryMode>(snapshot.settings.publishDelivery ?? 'direct')
   const [cleanupName, setCleanupName] = useState('')
   const [cleanupTag, setCleanupTag] = useState('')
   const [cleanupKinds, setCleanupKinds] = useState<readonly CleanupKind[]>(['timer', 'preset', 'absence', 'rule'])
@@ -1277,6 +1314,7 @@ export function TimersView({
                 ...(absenceTag.trim() === '' ? {} : { tag: absenceTag.trim() }),
                 ...(absenceMax.trim() === '' ? {} : { maxFires: Number(absenceMax) }),
                 autoDelete: absenceAutoDelete,
+                delivery: absenceDelivery,
                 ...(absenceTarget.trim() === '' ? {} : { targetSession: absenceTarget.trim() }),
               })
             }}
@@ -1305,6 +1343,7 @@ export function TimersView({
               <label className={css.fieldLabel} htmlFor="absence-target">{t('targetSession')}</label>
               <input id="absence-target" className={css.input} value={absenceTarget} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setAbsenceTarget(event.currentTarget.value) }} />
             </div>
+            <DeliveryField t={t} value={absenceDelivery} onChange={setAbsenceDelivery} />
             <div className={css.formActions}>
               <button type="submit" className={css.secondary}>{t('absenceCreate')}</button>
             </div>
@@ -1315,6 +1354,9 @@ export function TimersView({
           <h2 className={css.sectionTitle}>{t('settingsTitle')}</h2>
           <p className={css.hint}>{t('allowlistHint')}</p>
           <p className={css.hint}>{t('webhookLimited')}</p>
+          <h3 className={css.fieldLabel}>{t('publishDeliveryTitle')}</h3>
+          <p className={css.hint}>{t('publishDeliveryHint')}</p>
+          <DeliveryField t={t} value={publishDelivery} onChange={setPublishDelivery} />
           <div className={css.field}>
             <label className={css.fieldLabel} htmlFor="http-allowlist">{t('allowlistTitle')}</label>
             <textarea id="http-allowlist" className={css.textarea} value={allowlist} onChange={(event) => { setAllowlist(event.currentTarget.value) }} />
@@ -1324,7 +1366,7 @@ export function TimersView({
               type="button"
               className={css.secondary}
               disabled={pending}
-              onClick={() => { onUpdateSettings(allowlist.split(/\r?\n/).map(host => host.trim()).filter(host => host !== '')) }}
+              onClick={() => { onUpdateSettings(allowlist.split(/\r?\n/).map(host => host.trim()).filter(host => host !== ''), publishDelivery) }}
             >{t('saveSettings')}</button>
           </div>
         </section>

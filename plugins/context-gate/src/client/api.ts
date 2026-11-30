@@ -14,7 +14,7 @@ import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/cli
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextOrigin, ContextSnapshot, EventLogEntry,
   EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleTestResult, TimerDraft,
-  TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings,
+  TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings, DeliveryMode,
   GroupPickerSnapshot, GroupSnapshot, SessionGroup, TurnListSnapshot,
 } from '../types.ts'
 import type { TurnSubscriptionRecord, TurnUnsubscribeResult } from '../turn-subscriptions.ts'
@@ -78,13 +78,13 @@ export interface ContextGateApi {
   /** Explicitly subscribe or unsubscribe the owner to a generated rule kind. */
   setRuleSubscribed(id: string, subscribed: boolean, signal: AbortSignal): Promise<EventRule>
   /** Persist the HTTP-poll allowlist. */
-  updateSettings(hosts: readonly string[], signal: AbortSignal): Promise<GateSettings>
+  updateSettings(hosts: readonly string[], publishDelivery: DeliveryMode | undefined, signal: AbortSignal): Promise<GateSettings>
   /** Bulk-remove definitions. */
   cleanup(filter: CleanupFilter, signal: AbortSignal): Promise<CleanupResult>
   /** Read turn subscriptions and same-group candidate members. */
   turnList(signal: AbortSignal): Promise<TurnListSnapshot>
   /** Add same-group sources to the caller's turn subscription. */
-  turnSubscribe(sources: readonly string[], wake: boolean, signal: AbortSignal): Promise<TurnSubscriptionRecord>
+  turnSubscribe(sources: readonly string[], wake: boolean, delivery: DeliveryMode, signal: AbortSignal): Promise<TurnSubscriptionRecord>
   /** Remove a turn subscription or selected sources. */
   turnUnsubscribe(selector: {
     readonly subscriptionId?: string
@@ -273,6 +273,7 @@ function isAbsence(value: unknown): value is AbsenceTimer {
 
 function isSettings(value: unknown): value is GateSettings {
   return isRecord(value)
+    && (value['publishDelivery'] === undefined || value['publishDelivery'] === 'direct' || value['publishDelivery'] === 'queue')
     && Array.isArray(value['httpPollAllowedHosts'])
     && value['httpPollAllowedHosts'].every(host => typeof host === 'string')
     && isFiniteNumber(value['updatedAt'])
@@ -455,8 +456,12 @@ export function createContextGateApi(
       if (!isRule(value)) throw new Error('context-gate/invalid-rule-response')
       return value
     },
-    async updateSettings(hosts, signal) {
-      const value = await invoke(ENDPOINTS.updateSettings, { sessionId, httpPollAllowedHosts: hosts }, signal)
+    async updateSettings(hosts, publishDelivery, signal) {
+      const value = await invoke(ENDPOINTS.updateSettings, {
+        sessionId,
+        httpPollAllowedHosts: hosts,
+        ...(publishDelivery === undefined ? {} : { publishDelivery }),
+      }, signal)
       if (!isSettings(value)) throw new Error('context-gate/invalid-settings-response')
       return value
     },
@@ -470,8 +475,8 @@ export function createContextGateApi(
       if (!isTurnListSnapshot(value)) throw new Error('context-gate/invalid-turn-list-response')
       return value
     },
-    async turnSubscribe(sources, wake, signal) {
-      const value = await invoke(ENDPOINTS.turnSubscribe, { sessionId, sources, wake }, signal)
+    async turnSubscribe(sources, wake, delivery, signal) {
+      const value = await invoke(ENDPOINTS.turnSubscribe, { sessionId, sources, wake, delivery }, signal)
       if (!isRecord(value) || typeof value['id'] !== 'string') throw new Error('context-gate/invalid-turn-response')
       return value as unknown as TurnSubscriptionRecord
     },

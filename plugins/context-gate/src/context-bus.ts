@@ -25,7 +25,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import type { ContentBlock, ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {
-  ContextEvent, ContextEventInput, ContextKindRegistration, ContextOrigin, ContextVisibility,
+  ContextEvent, ContextEventInput, ContextKindRegistration, ContextOrigin, ContextVisibility, DeliveryMode,
   EventOutcome, EventParameterOption, EventParameterRegistration, EventParameterType, PublishReceipt, ResolvedContextKind,
 } from './types.ts'
 import type { ContextGateStore } from './state.ts'
@@ -237,6 +237,19 @@ export class ContextBus {
   }
 
   /**
+   * Deliver one owner-only event through the selected path.
+   * @param sessionId - receiving session.
+   * @param input - event to inject.
+   * @param mode - direct insert or durable queue buffer.
+   * @returns the queued event id, or undefined after direct insertion.
+   */
+  async deliver(sessionId: string, input: DirectEventInput, mode: DeliveryMode = 'direct'): Promise<string | undefined> {
+    if (mode === 'queue') return await this.deliverDirect(sessionId, input)
+    await this.deliverNow(sessionId, input)
+    return undefined
+  }
+
+  /**
    * Publish one event directly to every currently subscribed and visible
    * Session. This is the rule-path counterpart to {@link deliverNow}: no queue,
    * no TTL, no retry, and a failure is counted per recipient.
@@ -342,7 +355,8 @@ export class ContextBus {
    * @returns delivery accounting for the publication.
    * @throws ContextGateError `CONTEXT_UNKNOWN`, `EVENT_INVALID`, `EVENT_PAYLOAD_INVALID`, or `EVENT_TOO_LARGE`.
    */
-  async publish(input: ContextEventInput): Promise<PublishReceipt> {
+  async publish(input: ContextEventInput, mode: DeliveryMode = 'queue'): Promise<PublishReceipt> {
+    if (mode === 'direct') return await this.publishNow(input)
     if (typeof input !== 'object' || input === null) {
       throw new ContextGateError('EVENT_INVALID', 'a context event publication must be an object')
     }

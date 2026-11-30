@@ -21,7 +21,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {
-  AbsenceTimer, ContextEvent, ContextOrigin, EventLogEntry, EventOutcome, EventRule,
+  AbsenceTimer, ContextEvent, ContextOrigin, DeliveryMode, EventLogEntry, EventOutcome, EventRule,
   EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName,
   PendingRetire, QueueRecord,
   RuleCondition, RuleScript, RuleTrigger, SessionGroup, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
@@ -58,7 +58,7 @@ function emptyDocument(): GateDocument {
     timers: { instances: [], presets: [], absence: [], lastSeenByKind: {} },
     rules: { definitions: [] },
     groups: { groups: [], sessionGroup: {} },
-    settings: { httpPollAllowedHosts: [], updatedAt: 0 },
+    settings: { httpPollAllowedHosts: [], publishDelivery: 'direct', updatedAt: 0 },
     turnSubscriptions: [],
     messageRoots: {},
     updatedAt: new Date(0).toISOString(),
@@ -293,6 +293,12 @@ function parsePendingRetire(value: unknown, label: string, file: string): Pendin
   }
 }
 
+function optionalDelivery(value: unknown, label: string, file: string): DeliveryMode | undefined {
+  if (value === undefined) return undefined
+  if (value === 'direct' || value === 'queue') return value
+  throw invalid(file, `${label} must be "direct" or "queue"`)
+}
+
 function parseTimerInstance(value: unknown, label: string, file: string): TimerInstance {
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const presetId = optionalString(value['presetId'], `${label}.presetId`, file)
@@ -312,6 +318,9 @@ function parseTimerInstance(value: unknown, label: string, file: string): TimerI
     schedule: parseSchedule(value['schedule'], `${label}.schedule`, file),
     content: requiredString(value['content'], `${label}.content`, file),
     wake: value['wake'] === true,
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
     anchorAt,
     enabled: value['enabled'] === true,
     nextDueAt,
@@ -352,6 +361,9 @@ function parseTimerPreset(value: unknown, label: string, file: string): TimerPre
     schedule: parseSchedule(value['schedule'], `${label}.schedule`, file),
     content: requiredString(value['content'], `${label}.content`, file),
     wake: value['wake'] === true,
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     ...(updatedAt === undefined ? {} : { updatedAt }),
     ...(optionalString(value['tag'], `${label}.tag`, file) === undefined
@@ -377,6 +389,9 @@ function parseAbsence(value: unknown, label: string, file: string): AbsenceTimer
     lastSeenAt: requiredNumber(value['lastSeenAt'], `${label}.lastSeenAt`, file),
     fired: value['fired'] === true,
     enabled: value['enabled'] === true,
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
     ...(lastFiredAt === undefined ? {} : { lastFiredAt }),
@@ -491,6 +506,9 @@ function parseRule(value: unknown, label: string, file: string): EventRule {
     contentTemplate: requiredString(value['contentTemplate'], `${label}.contentTemplate`, file),
     ...(script === undefined ? {} : { script }),
     wake: value['wake'] === true,
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
     visibility: sessionIds === undefined
       ? {}
       : { sessionIds: stringArray(sessionIds, `${label}.visibility.sessionIds`, file) },
@@ -550,6 +568,9 @@ function parseTurnSubscription(value: unknown, label: string, file: string): Tur
     id: requiredString(value['id'], `${label}.id`, file),
     subscriberSessionId: requiredString(value['subscriberSessionId'], `${label}.subscriberSessionId`, file),
     groupId: requiredString(value['groupId'], `${label}.groupId`, file),
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
     sources: sources.map((entry, index) => {
       const sourceLabel = `${label}.sources[${String(index)}]`
       if (!isRecord(entry)) throw invalid(file, `${sourceLabel} is not an object`)
@@ -603,12 +624,15 @@ function parseGroups(value: unknown, file: string): GroupDocument {
 }
 
 function parseSettings(value: unknown, file: string): GateSettings {
-  if (value === undefined) return { httpPollAllowedHosts: [], updatedAt: 0 }
+  if (value === undefined) return { httpPollAllowedHosts: [], publishDelivery: 'direct', updatedAt: 0 }
   if (!isRecord(value)) throw invalid(file, '"settings" must be an object')
   return {
     httpPollAllowedHosts: value['httpPollAllowedHosts'] === undefined
       ? []
       : stringArray(value['httpPollAllowedHosts'], 'settings.httpPollAllowedHosts', file),
+    ...(optionalDelivery(value['publishDelivery'], 'settings.publishDelivery', file) === undefined
+      ? {}
+      : { publishDelivery: value['publishDelivery'] as DeliveryMode }),
     updatedAt: value['updatedAt'] === undefined ? 0 : requiredNumber(value['updatedAt'], 'settings.updatedAt', file),
   }
 }
@@ -1175,7 +1199,24 @@ export class ContextGateStore {
 
   /** Replace the HTTP-poll hostname allowlist. */
   async setHttpAllowedHosts(hosts: readonly string[], at: number): Promise<GateSettings> {
-    const settings = { httpPollAllowedHosts: [...hosts], updatedAt: at }
+    const previous = this.settings()
+    const settings: GateSettings = {
+      httpPollAllowedHosts: [...hosts],
+      ...(previous.publishDelivery === undefined ? {} : { publishDelivery: previous.publishDelivery }),
+      updatedAt: at,
+    }
+    await this.change(document => ({ ...document, settings }))
+    return settings
+  }
+
+  /** Replace the UI-selected delivery path for external context publications. */
+  async setPublishDelivery(delivery: DeliveryMode, at: number): Promise<GateSettings> {
+    const previous = this.settings()
+    const settings: GateSettings = {
+      httpPollAllowedHosts: previous.httpPollAllowedHosts,
+      publishDelivery: delivery,
+      updatedAt: at,
+    }
     await this.change(document => ({ ...document, settings }))
     return settings
   }

@@ -41,6 +41,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { describeError } from './errors.ts'
+import type { DeliveryMode } from './types.ts'
 
 /** How one source turn closed. */
 export type TurnEndReason = 'completed' | 'aborted' | 'error' | 'blocked' | 'forked' | 'other'
@@ -102,6 +103,8 @@ export interface TurnSubscriptionRecord {
   readonly enabled: boolean
   /** True asks ContextGate to open a turn after the batch; offline subscribers only queue. */
   readonly wake: boolean
+  /** Delivery path selected from the UI; omitted means direct. */
+  readonly delivery?: DeliveryMode
   /** Creation time in epoch milliseconds. */
   readonly createdAt: number
   /** Last definition/cursor change in epoch milliseconds. */
@@ -208,6 +211,8 @@ export interface TurnDelivery {
   readonly envelope: TurnEnvelope
   /** True opens a turn after the batch; offline subscribers only queue. */
   readonly active: boolean
+  /** Delivery path selected on the subscription. */
+  readonly delivery: DeliveryMode
   /** Stable dedupe key for the sink's queue. */
   readonly dedupeKey: string
 }
@@ -461,7 +466,7 @@ export class TurnSubscriptions {
   async subscribe(
     subscriberSessionId: string,
     sourceSessionIds: readonly string[],
-    options: { readonly wake?: boolean } = {},
+    options: { readonly wake?: boolean; readonly delivery?: DeliveryMode } = {},
   ): Promise<TurnSubscriptionRecord> {
     const sources = normalizeSources(sourceSessionIds, subscriberSessionId)
     return await this.exclusive(async () => {
@@ -493,6 +498,7 @@ export class TurnSubscriptions {
             sources: [],
             enabled: true,
             wake: options.wake ?? true,
+            delivery: options.delivery ?? 'direct',
             createdAt: now,
             updatedAt: now,
           }
@@ -688,6 +694,7 @@ export class TurnSubscriptions {
                 createdAt: now,
               },
               active: record.wake,
+              delivery: record.delivery ?? 'direct',
               dedupeKey: `turn:${record.id}:${String(input.turn)}:${String(input.seq)}:${messageId}`,
             })
             if (!receipt.accepted) {

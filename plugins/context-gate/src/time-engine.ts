@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto'
 import { RRule, canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import type {
-  AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEvent, EventRule, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
+  AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEvent, DeliveryMode, EventRule, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
   TimerSchedule, TimerSnapshot,
 } from './types.ts'
 import { ABSENCE_EVENT_KIND, ABSENCE_SOURCE, MAX_TIMER_SECONDS, MIN_TIMER_SECONDS, TIMER_EVENT_KIND, TIMER_SOURCE } from './constants.ts'
@@ -29,7 +29,7 @@ export interface TimeEngineOptions {
   /** Persisted timers, presets, absence watchers, and last-seen map. */
   readonly store: ContextGateStore
   /** Owner-only injection used by timers and absence watchers. */
-  readonly deliver: (sessionId: string, input: DirectEventInput) => Promise<string | undefined>
+  readonly deliver: (sessionId: string, input: DirectEventInput, delivery: DeliveryMode) => Promise<string | undefined>
   /** Diagnostics sink. */
   readonly onError: (message: string) => void
   /** Maximum timer instances one session may own. */
@@ -392,6 +392,7 @@ export class TimeEngine {
       schedule,
       content: requireContent(draft.content),
       wake: draft.wake ?? true,
+      ...(draft.delivery === undefined ? {} : { delivery: draft.delivery }),
       anchorAt: now,
       enabled: true,
       nextDueAt: firstDue(schedule, now),
@@ -454,6 +455,7 @@ export class TimeEngine {
       ...(patch.name === undefined ? {} : { name: requireName(patch.name, 'timer') }),
       ...(patch.content === undefined ? {} : { content: requireContent(patch.content) }),
       ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+      ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
       enabled,
       schedule,
       anchorAt,
@@ -510,6 +512,7 @@ export class TimeEngine {
       schedule: scheduleFromDraft(draft, now),
       content: requireContent(draft.content),
       wake: draft.wake ?? true,
+      ...(draft.delivery === undefined ? {} : { delivery: draft.delivery }),
       createdAt: now,
       updatedAt: now,
       ...(draft.tag === undefined ? {} : { tag: requireTag(draft.tag) }),
@@ -550,6 +553,7 @@ export class TimeEngine {
       ...(patch.name === undefined ? {} : { name: requireName(patch.name, 'timer preset') }),
       ...(patch.content === undefined ? {} : { content: requireContent(patch.content) }),
       ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+      ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
       schedule,
       updatedAt: now,
       ...(patch.tag === undefined || patch.tag === null
@@ -576,6 +580,7 @@ export class TimeEngine {
       name: preset.name,
       content: preset.content,
       wake: preset.wake,
+      ...(preset.delivery === undefined ? {} : { delivery: preset.delivery }),
     }, normalizeSchedule(preset.schedule), now, preset.id, { createdBySessionId: sessionId })
   }
 
@@ -620,6 +625,7 @@ export class TimeEngine {
       lastSeenAt: Math.max(now, latestSeen(this.options.store.lastSeenByKind(), kinds)),
       fired: false,
       enabled: true,
+      ...(draft.delivery === undefined ? {} : { delivery: draft.delivery }),
       firedCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -657,6 +663,7 @@ export class TimeEngine {
       kinds,
       quietMs,
       enabled: patch.enabled ?? watcher.enabled,
+      ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
       lastSeenAt: patch.kinds === undefined
         ? watcher.lastSeenAt
         : Math.max(now, latestSeen(this.options.store.lastSeenByKind(), kinds)),
@@ -704,7 +711,7 @@ export class TimeEngine {
       active: timer.wake && !highFrequency,
       dedupeKey: `${timer.id}:${String(state.dueAt ?? now)}`,
       ttlMs,
-    })
+    }, timer.delivery ?? 'direct')
     const finished = timer.schedule.kind === 'once' || timer.schedule.kind === 'after'
     const firedCount = timer.firedCount + 1
     const firedState = {
@@ -755,7 +762,7 @@ export class TimeEngine {
         active: true,
         dedupeKey: `${watcher.id}:${String(watcher.lastSeenAt)}`,
         ttlMs: ABSENCE_RETIRE_TTL_MS,
-      })
+      }, watcher.delivery ?? 'direct')
       const firedCount = (watcher.firedCount ?? 0) + 1
       if (reachedFiringLimit(watcher.maxFires, watcher.autoDelete, firedCount)) {
         if (eventId === undefined) {

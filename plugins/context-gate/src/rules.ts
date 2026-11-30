@@ -37,6 +37,12 @@ const MAX_TRIGGER_BYTES = 32_768
 /** Largest content a generated event may carry, in UTF-8 bytes. */
 const MAX_GENERATED_BYTES = 32_768
 
+/** TTL a queued generated kind observes; a pending retire waits this long for consumption. */
+const RULE_RETIRE_TTL_MS = 15 * 60_000
+
+/** Extra time after the TTL before the TTL fallback retires the rule. */
+const RETIRE_GRACE_MS = 5_000
+
 
 
 
@@ -264,6 +270,7 @@ export class RuleEngine {
       contentTemplate: this.validateTemplate(draft.contentTemplate),
       ...(draft.script === undefined ? {} : { script: this.validateScript(draft.script) }),
       wake: draft.wake ?? true,
+      ...(draft.delivery === undefined ? {} : { delivery: draft.delivery }),
       visibility: normalizeVisibility(draft.visibility),
       cooldownMs: validateCooldown(draft.cooldownMs),
       maxFires,
@@ -312,6 +319,7 @@ export class RuleEngine {
       ...(patch.contentTemplate === undefined ? {} : { contentTemplate: this.validateTemplate(patch.contentTemplate) }),
       ...(patch.script === undefined || patch.script === null ? {} : { script: this.validateScript(patch.script) }),
       ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+      ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
       ...(patch.visibility === undefined ? {} : { visibility: normalizeVisibility(patch.visibility) }),
       ...(patch.cooldownMs === undefined ? {} : { cooldownMs: validateCooldown(patch.cooldownMs) }),
       ...(patch.maxFires === undefined ? {} : { maxFires: validateFiringLimit(patch.maxFires, patch.autoDelete ?? current.autoDelete === true) }),
@@ -506,7 +514,8 @@ export class RuleEngine {
     this.firing.add(rule.id)
     try {
       this.registerKind(rule)
-      const receipt = await this.options.bus.publishNow({
+      const direct = rule.delivery !== 'queue'
+      const receipt = await this.options.bus.publish({
         kind: ruleKind(rule.id),
         source: RULE_SOURCE,
         origin: {
@@ -523,15 +532,22 @@ export class RuleEngine {
         active: rule.wake,
         visibility: rule.visibility,
         dedupeKey: `${rule.id}:${String(now)}`,
-      })
+      }, direct ? 'direct' : 'queue')
       const fireCount = rule.fireCount + 1
       const limitReached = rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires
+      const pendingRetire = !direct && limitReached && receipt.delivered > 0
+        ? { eventId: receipt.eventId, deadlineAt: now + RULE_RETIRE_TTL_MS + RETIRE_GRACE_MS }
+        : undefined
       await this.options.store.patchRule(rule.id, {
         fireCount,
         lastFiredAt: now,
         ...(limitReached ? { enabled: false } : {}),
+        ...(pendingRetire === undefined ? {} : { pendingRetire }),
       }, rule.updatedAt, ['lastError'])
-      if (limitReached) await this.finalizeRetiredRule(rule.id, fireCount)
+      if (limitReached) {
+        if (pendingRetire === undefined) await this.finalizeRetiredRule(rule.id, fireCount)
+        else this.disarmTriggers(rule.id)
+      }
       return {
         matched: true,
         fired: true,

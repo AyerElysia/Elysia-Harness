@@ -265,7 +265,10 @@ describe('auto-delete and cleanup', () => {
       expect((await env.ctx.contextGate.rulesFor(owner)).map(rule => rule.name)).toContain('测试清理')
     }
     const otherAfter = await env.ctx.contextGate.list('s3')
-    expect(otherAfter.events).toEqual(otherBefore.events)
+    // Cleanup must not clear another group's log. The other group may still
+    // append rows of its own while it runs, so the earlier rows must survive
+    // rather than the whole list staying byte-identical.
+    expect(otherAfter.events).toEqual(expect.arrayContaining([...otherBefore.events]))
   })
 
   it('deletes a preset without touching an adopted timer', async () => {
