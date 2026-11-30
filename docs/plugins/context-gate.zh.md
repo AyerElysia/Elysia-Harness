@@ -55,8 +55,8 @@
 - 内置时间引擎：相对/绝对/重复/秒级/absence；
 - 内置 timer preset；
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
-- 拥有 Session 工具：`session_list` / `session_read` / `session_send` / `session_create`；
-- 拥有 turn 消息订阅：`turn_subscribe` / `turn_unsubscribe` / `turn_list` / `turn_pause`；
+- 模型面只保留 `session_list` / `session_send` / `session_create`；`session_read` 由对话页承接；
+- Turn 消息订阅保留 UI/Remote 能力（来源选择、暂停、取消），模型面不再暴露 turn 工具；
 - 拥有会话群组数据和群组管理 API/页面；
 - 提供对应模型工具和 Web 面板。
 
