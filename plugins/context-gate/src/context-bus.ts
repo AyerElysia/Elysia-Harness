@@ -560,7 +560,7 @@ export class ContextBus {
       }]
       for (const event of selected) {
         if (event.content === undefined || event.content.length === 0) continue
-        content.push({ type: 'text', text: `[context] content for ${event.kind} (${event.id}):` })
+        content.push({ type: 'text', text: `\n[context] content for ${event.kind} (${event.id}):` })
         content.push(...event.content)
       }
       return {
