@@ -8,7 +8,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { buildContextGateTools, type ContextGateToolManager } from '../src/tools.ts'
 import type {
-  AbsenceTimer, CleanupFilter, CleanupResult, EventQueryFilter, EventQueryResult, EventRule, SessionCreateResult,
+  AbsenceDraft, AbsenceTimer, CleanupFilter, CleanupResult, EventQueryFilter, EventQueryResult, EventRule, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerInstance, TimerPreset, TimerSnapshot,
 } from '../src/types.ts'
 import { newSession, testAgent } from './helpers.ts'
@@ -51,7 +51,9 @@ const readMessages: SessionMessage[] = [
 
 interface SentCall { readonly targets: readonly string[]; readonly text: string }
 
-function fakeManager(sent: SentCall[]): ContextGateToolManager {
+interface Captured { readonly absenceDrafts: AbsenceDraft[] }
+
+function fakeManager(sent: SentCall[], captured: Captured = { absenceDrafts: [] }): ContextGateToolManager {
   return {
     async timers() { return snapshot },
     async createTimer() { return timer },
@@ -62,7 +64,7 @@ function fakeManager(sent: SentCall[]): ContextGateToolManager {
     async updateTimerPreset() { return preset },
     async deleteTimerPreset() {},
     async adoptTimerPreset() { return timer },
-    async createAbsence() { return absence },
+    async createAbsence(_sessionId, draft) { captured.absenceDrafts.push(draft); return absence },
     async updateAbsence() { return absence },
     async cancelAbsence() {},
     async rulesFor() { return [rule] },
@@ -341,5 +343,17 @@ describe('tool message usability', () => {
     expect(message).toContain('警告')
     expect(message).toContain('创建者 s1')
     expect(message).toContain('初始消息已直接插入')
+  })
+
+  it('forwards the delivery path from create arguments into the draft', async () => {
+    const captured: Captured = { absenceDrafts: [] }
+    const manager = fakeManager([], captured)
+    await run(manager, 'absence_create', { kinds: ['demo.ping'], quietSeconds: 30, delivery: 'queue' })
+    expect(captured.absenceDrafts).toHaveLength(1)
+    expect(captured.absenceDrafts[0]?.delivery).toBe('queue')
+
+    const direct: Captured = { absenceDrafts: [] }
+    await run(fakeManager([], direct), 'absence_create', { kinds: ['demo.ping'], quietSeconds: 30 })
+    expect(direct.absenceDrafts[0]?.delivery).toBeUndefined()
   })
 })

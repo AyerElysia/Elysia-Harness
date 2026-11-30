@@ -491,6 +491,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['name'] === undefined ? {} : { name: String(args['name']) }),
             kinds: asStringArray(args['kinds'], 'kinds'),
             quietMs: Number(args['quietSeconds']) * 1000,
+            ...deliveryField(args),
             ...(args['tag'] === undefined ? {} : { tag: String(args['tag']) }),
             ...(args['maxFires'] === undefined ? {} : { maxFires: Number(args['maxFires']) }),
             ...(args['autoDelete'] === undefined ? {} : { autoDelete: args['autoDelete'] === true }),
