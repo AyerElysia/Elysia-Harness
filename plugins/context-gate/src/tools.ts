@@ -82,7 +82,7 @@ export interface ContextGateToolManager {
     provider?: string
     model?: string
     reasoningEffort?: string
-    initialMessage?: string
+    initialMessage: string
   }, signal: AbortSignal): Promise<SessionCreateResult>
   /** Turn subscriptions owned by one session plus watchers of its turns. */
   turnList(sessionId: string): Promise<{
