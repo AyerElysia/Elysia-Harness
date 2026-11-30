@@ -4,7 +4,7 @@
 
 Context Gate is the ElyH context-event platform. It owns provider-registered
 event kinds, generic event envelopes, per-session subscriptions and queues, TTL,
-dedupe, per-kind backpressure, batched pre-step injection, the injection log,
+dedupe, unbounded per-session queues, batched pre-step injection, the injection log,
 the per-session time engine, and the merged custom-event rule engine.
 
 Per-plugin contract: [`docs/plugins/context-gate.zh.md`](../../docs/plugins/context-gate.zh.md).
@@ -27,7 +27,7 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 |---|---|
 | Event registry | required `nameZh` / description, traffic limits, subscription parameter schema |
 | Subscriptions | per-session kind state; source-defined params such as session/source multiselect, all current, future sessions |
-| Queues | durable per-session events, TTL, dedupe, per-kind backpressure |
+| Queues | durable per-session events, TTL, dedupe, unbounded depth |
 | Injection | one merged snapshot at `agent/pre-step`; active batching and passive next-step |
 | Time engine | once / after / RRULE / seconds / timezone / absence; own scheduler, no native DSH Schedule |
 | Timer presets | templates; adoption creates independent per-session instances, never fan-out |
