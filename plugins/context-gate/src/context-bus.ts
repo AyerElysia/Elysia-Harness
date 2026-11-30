@@ -15,7 +15,9 @@
  * it, and `maxWaitMs` caps the total postponement. The wake-up is one follow-up
  * message, and the merged snapshot drains at the next pre-step. A busy Agent is
  * never given a second turn: its events stay queued for a pre-step or for the
- * idle transition.
+ * idle transition. Direct events bypass the queue: they insert into the
+ * Agent's next step, steering an idle Agent only when the event is active and
+ * waiting passively otherwise; they never land in the next-turn list.
  *
  * @module @elysia/context-gate/context-bus
  */
@@ -57,12 +59,16 @@ export interface ContextDefaults {
   readonly maxQueueDepth: number
 }
 
-/** The Agent surface the bus reads: identity, lifecycle state, and one wake path. */
+/** The Agent surface the bus reads: identity, lifecycle state, and step insertion. */
 export interface ContextAgent {
   /** Live session whose queue this Agent drains. */
   readonly session: Session
   /** `idle` may receive one wake-up; `running` never does while busy. */
   readonly status: 'idle' | 'running'
+  /** Insert one message at the next step boundary and wake an idle Agent. */
+  steer(message: UserMessage): void
+  /** Insert one message at the next step boundary without waking the Agent. */
+  inject(message: UserMessage): void
   /** Queue one follow-up turn; the batch window calls this at most once. */
   followup(message: UserMessage): void
 }
@@ -228,7 +234,7 @@ export class ContextBus {
    * a failure is raised to the caller.
    * @param sessionId - receiving session.
    * @param input - event to inject.
-   * @returns the event id after the follow-up was accepted.
+   * @returns undefined after the target Agent accepted the injection.
    */
   async deliverNow(sessionId: string, input: DirectEventInput): Promise<undefined> {
     const event = this.normalizeDirect(input)
@@ -304,7 +310,11 @@ export class ContextBus {
       type: 'text',
       text: `[context] ${event.summary}`,
     }, ...(event.content ?? [])]
-    agent.followup(createUserMessage({ content, source }))
+    const message = createUserMessage({ content, source })
+    // A direct event belongs to the target's next step, never to a later turn:
+    // active events wake an idle Agent, passive events wait without waking it.
+    if (event.active) agent.steer(message)
+    else agent.inject(message)
     await this.log(sessionId, 'delivered', `direct ${event.kind} ${event.id}`, event)
     await this.log(sessionId, 'consumed', `direct ${event.id}`, event)
     await this.settle('consumed', event)
@@ -503,15 +513,20 @@ export class ContextBus {
 
       const selected: ContextEvent[] = []
       const sections: { name: string; text: string }[] = []
+      const sourceSections: { name: string; text: string }[] = []
       const envelopeSections: { name: string; text: string }[] = []
       let bytes = 0
       for (const event of kept.slice(0, this.options.maxEventsPerSnapshot)) {
-        const rendered = clampBytes(renderEvent(event), Math.max(1, this.options.maxSnapshotBytes - bytes))
+        const hasContent = event.content !== undefined && event.content.length > 0
+        // An event with content already carries its body in the content blocks;
+        // repeating structured params in the visible section duplicates it.
+        const rendered = clampBytes(renderEvent(event, !hasContent), Math.max(1, this.options.maxSnapshotBytes - bytes))
         const renderedBytes = Buffer.byteLength(rendered, 'utf8')
         const contentBytes = event.content === undefined ? 0 : Buffer.byteLength(safeJson(event.content), 'utf8')
         if (selected.length > 0 && bytes + renderedBytes + contentBytes > this.options.maxSnapshotBytes) break
         selected.push(event)
         sections.push({ name: `${RELAY_SECTION}:${event.kind}`, text: rendered })
+        sourceSections.push({ name: `${RELAY_SECTION}:${event.kind}`, text: clampBytes(renderEvent(event), this.options.maxSnapshotBytes) })
         const envelope = sessionEnvelopeSection(event)
         if (envelope !== undefined) envelopeSections.push(envelope)
         bytes += renderedBytes + contentBytes
@@ -554,7 +569,7 @@ export class ContextBus {
           source: {
             kind: RELAY_SOURCE,
             form: 'snapshot',
-            sections: [...sections, ...envelopeSections],
+            sections: [...sourceSections, ...envelopeSections],
           },
         }),
         consumed: selected.length,
@@ -923,9 +938,11 @@ function sessionEnvelopeSection(event: ContextEvent): { name: string; text: stri
 /**
  * Render one event for the merged snapshot.
  * @param event - the event to render.
+ * @param includeParams - whether to render structured params; the visible
+ * section skips them when the event's content already carries the body.
  * @returns model-facing text.
  */
-function renderEvent(event: ContextEvent): string {
+function renderEvent(event: ContextEvent, includeParams = true): string {
   const at = new Date(event.createdAt).toISOString()
   const origin = event.origin === undefined ? '' : ` origin ${formatOrigin(event.origin)}`
   const cause = event.causationId === undefined ? '' : ` causation ${event.causationId}`
@@ -934,7 +951,7 @@ function renderEvent(event: ContextEvent): string {
     `- ${event.kind} from ${event.source}${origin} (${event.active ? 'active' : 'passive'}) at ${at}${cause}`,
     `  summary: ${event.summary}`,
   ]
-  if (params !== undefined) lines.push(`  params: ${safeJson(params)}`)
+  if (includeParams && params !== undefined) lines.push(`  params: ${safeJson(params)}`)
   return lines.join('\n')
 }
 

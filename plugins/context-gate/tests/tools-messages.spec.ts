@@ -340,6 +340,6 @@ describe('tool message usability', () => {
     expect(message).toContain('/tmp/ws')
     expect(message).toContain('警告')
     expect(message).toContain('创建者 s1')
-    expect(message).toContain('初始消息已直接送达')
+    expect(message).toContain('初始消息已直接插入')
   })
 })

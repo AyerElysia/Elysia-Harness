@@ -215,6 +215,7 @@ breeze-realtime-review/results/
 # Orchestration and preset documents are per-home runtime state.
 homes/*/villv-helix/
 homes/*/mobius-infinity/
+homes/*/context-gate/
 # Legacy state kept only for migration/reference.
 homes/*/capability-core/
 homes/*/capability-host/

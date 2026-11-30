@@ -340,6 +340,22 @@ describe('turn subscription lifecycle', () => {
       .rejects.toMatchObject({ code: 'TURN_UNKNOWN' })
     expect(env.engine.list('s2')[0]?.enabled).toBe(true)
   })
+
+  it('updates the delivery path when an existing subscription is renewed', async () => {
+    const env = setup()
+    const first = await env.engine.subscribe('s2', ['s1'])
+    expect(first.delivery).toBe('direct')
+
+    const renewed = await env.engine.subscribe('s2', ['s1'], { delivery: 'queue' })
+    expect(renewed.id).toBe(first.id)
+    expect(renewed.delivery).toBe('queue')
+    expect((env.store.list()[0] as TurnSubscriptionRecord).delivery).toBe('queue')
+
+    // A renewal that names no path keeps the stored one instead of resetting it.
+    const kept = await env.engine.subscribe('s2', ['s3'])
+    expect(kept.delivery).toBe('queue')
+    expect((env.store.list()[0] as TurnSubscriptionRecord).delivery).toBe('queue')
+  })
 })
 
 describe('offline handling', () => {

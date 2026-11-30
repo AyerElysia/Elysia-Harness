@@ -355,8 +355,11 @@ groups:
 
 | 方式 | 行为 |
 |---|---|
-| `direct` | 解析或按需加载目标 Agent，立即把事件写进它的收件箱并唤醒。 |
+| `direct` | 解析或按需加载目标 Agent，把事件插到它的下一个步骤；active 事件在 Agent 空闲时唤醒，passive 事件不唤醒。 |
 | `queue` | 写进目标会话的持久队列，等它下一次 pre-step 时注入。 |
+
+direct 不会落到 next-turn 列表。多条队列事件合并成一条 snapshot 时，正文已由
+content 块承载的事件不再在可见文本里重复 params；source sections 仍保留完整渲染。
 
 选择是**按定义或按消息**的，不是全局开关：
 

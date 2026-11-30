@@ -506,6 +506,7 @@ export class TurnSubscriptions {
             ...existing,
             enabled: true,
             ...(options.wake === undefined ? {} : { wake: options.wake }),
+            ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
             updatedAt: now,
           }
       const cursors = new Map(record.sources.map(source => [source.sessionId, source.cursor]))

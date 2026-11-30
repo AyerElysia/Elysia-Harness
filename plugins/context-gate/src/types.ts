@@ -900,6 +900,8 @@ export interface ContextDefinitionSummary {
   readonly firedCount?: number
   readonly remainingFires?: number
   readonly tag?: string
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
   readonly ownerSessionId: string
   readonly createdBySessionId?: string
 }

@@ -200,7 +200,7 @@ describe('session_send through the ContextGate queue', () => {
       async rename(request: { readonly title: string }) { renames.push(request); return { title: request.title, seq: 1 } },
       async prompt() { prompts.push(1); return { accepted: true as const } },
       async resolveAgent(request: { readonly sessionId: string }) {
-        if (request.sessionId === 's-new') return { agent: { session: { id: 's-new' }, followup: () => {} } }
+        if (request.sessionId === 's-new') return { agent: { session: { id: 's-new' }, steer: () => {}, inject: () => {}, followup: () => {} } }
         return { error: { message: 'not live' } }
       },
     } as never)
@@ -209,7 +209,7 @@ describe('session_send through the ContextGate queue', () => {
     await ctx.plugin(gate, { stateDir, batchMs: 20, maxWaitMs: 100, tickMs: 20 })
     const createdController = ctx.get('sessionController') as { resolveAgent?: (id: string) => Promise<unknown> }
     createdController.resolveAgent = async (id: string) => id === 's-new'
-      ? { agent: { session: { id: 's-new' }, followup: () => {} } }
+      ? { agent: { session: { id: 's-new' }, steer: () => {}, inject: () => {}, followup: () => {} } }
       : { error: { message: 'not live' } }
     const s1 = await harness.create(SessionId('s1'), { provider: 'mock', model: 'mock' })
     const s2 = await harness.create(SessionId('s2'), { provider: 'mock', model: 'mock' })

@@ -9,9 +9,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ContextSnapshot, TimerSnapshot } from '../../src/types.ts'
 import {
-  EventsView, LogView, TimersView, type EventsViewProps, type LogViewProps, type TimersViewProps,
+  EventsView, LogView, TimersView, presetFormInitial, timerFormInitial,
+  type EventsViewProps, type LogViewProps, type TimersViewProps,
 } from '../../src/client/ContextGateView.tsx'
 import { CONTEXT_VIEWS } from '../../src/client/index.ts'
+import { absencePatch, rulePatch } from '../../src/client/ContextGatePage.tsx'
 import { zh, type ContextGateLocaleKey } from '../../src/client/locales.ts'
 import type { ContextGateTranslate } from '../../src/client/ContextGateView.tsx'
 
@@ -243,5 +245,72 @@ describe('context gate views', () => {
       expect(markup).not.toContain('编排')
       expect(markup).not.toContain('健康')
     }
+  })
+})
+
+describe('delivery path in edit forms', () => {
+  it('keeps the timer delivery path in the edit form initial values', () => {
+    const timer = timers().timers[0]
+    if (timer === undefined) throw new Error('missing timer fixture')
+    expect(timerFormInitial({ ...timer, delivery: 'queue' })).toMatchObject({
+      name: '喝水',
+      content: '该喝水了。',
+      schedule: { kind: 'after', afterMs: 60_000 },
+      delivery: 'queue',
+    })
+  })
+
+  it('keeps the preset delivery path in the edit form initial values', () => {
+    const preset = timers().presets[0]
+    if (preset === undefined) throw new Error('missing preset fixture')
+    expect(presetFormInitial({ ...preset, delivery: 'queue' })).toMatchObject({
+      name: '每日提醒',
+      schedule: { kind: 'seconds', everySeconds: 3_600 },
+      delivery: 'queue',
+    })
+  })
+
+  it('omits delivery when the definition never chose one', () => {
+    const timer = timers().timers[0]
+    const preset = timers().presets[0]
+    if (timer === undefined || preset === undefined) throw new Error('missing timer fixtures')
+    expect('delivery' in timerFormInitial(timer)).toBe(false)
+    expect('delivery' in presetFormInitial(preset)).toBe(false)
+  })
+
+  it('renders the subscription delivery path next to its source count', () => {
+    const markup = renderEvents({
+      snapshot: { contexts: [], events: [], rules: [] },
+      turnList: {
+        subscriptions: [{
+          id: 'turn-1', subscriberSessionId: 's1', groupId: 'g1',
+          sources: [{ sessionId: 's2', cursor: { turn: 2, seq: 9 } }],
+          enabled: true, wake: true, delivery: 'queue', createdAt: 1, updatedAt: 1,
+        }],
+        watchers: [],
+        members: [{ sessionId: 's2', title: '目标会话', running: false, blank: false, updatedAt: 1 }],
+      },
+    })
+    expect(markup).toContain('data-turn-delivery="queue"')
+    expect(markup).toContain('排队缓冲')
+  })
+
+  it('keeps the rule delivery path in the update patch', () => {
+    const previous = snapshot().rules?.[0]
+    if (previous === undefined) throw new Error('missing rule fixture')
+    const patch = rulePatch({
+      name: '回合规则', trigger: { kind: 'internal', event: 'turn/start' }, where: [],
+      contentTemplate: '回合开始', wake: false, delivery: 'queue',
+    }, previous)
+    expect(patch.delivery).toBe('queue')
+    expect(patch.name).toBe('回合规则')
+  })
+
+  it('keeps the absence delivery path in the update patch', () => {
+    const patch = absencePatch({
+      kinds: ['app.message'], quietMs: 300_000, delivery: 'queue',
+    })
+    expect(patch.delivery).toBe('queue')
+    expect(patch.quietMs).toBe(300_000)
   })
 })

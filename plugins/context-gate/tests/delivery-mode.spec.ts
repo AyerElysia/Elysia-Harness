@@ -3,9 +3,10 @@
  * (the default) or the queue buffer, and the external-publish path is a Host
  * setting.
  *
- * Direct insertion writes the event body into the target Session immediately.
- * The queue buffer keeps the body until the target's next pre-step, so only a
- * wake-up placeholder appears before that step.
+ * Direct insertion writes the event body into the target's next step: an active
+ * event also wakes an idle Agent, a passive event waits without waking it. The
+ * queue buffer keeps the body until the target's next pre-step, merging several
+ * events into one snapshot whose body is rendered once.
  */
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -13,12 +14,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Context } from '@deepseek-ai/cordis'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { SessionId, type Session } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as gate from '../src/index.ts'
+import { ContextBus, type ContextAgent } from '../src/context-bus.ts'
 import { ContextGateStore } from '../src/state.ts'
 import { ruleKind } from '../src/rules.ts'
-import { firePreStep, takeDirect, sleep, textOf } from './helpers.ts'
+import { firePreStep, newSession, sleep, takeDirect, testAgent, textOf } from './helpers.ts'
 
 interface Env {
   readonly ctx: Context
@@ -45,6 +48,158 @@ async function setup(): Promise<Env> {
 function insertedText(agent: Agent): string {
   return takeDirect(agent).map(textOf).join('\n')
 }
+
+interface DirectEnv {
+  readonly ctx: Context
+  readonly bus: ContextBus
+  readonly session: Session
+  readonly steers: UserMessage[]
+  readonly injects: UserMessage[]
+  readonly followups: UserMessage[]
+}
+
+/**
+ * A structural Agent whose step and turn sinks are observable. `steer` is the
+ * next-step insert that also wakes an idle Agent, `inject` is the same insert
+ * without the wake, and `followup` is the next-turn list direct delivery must
+ * no longer use.
+ */
+async function setupDirectBus(): Promise<DirectEnv> {
+  const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-direct-'))
+  const store = await ContextGateStore.open(stateDir)
+  const ctx = new Context()
+  const session = newSession('s-direct')
+  const steers: UserMessage[] = []
+  const injects: UserMessage[] = []
+  const followups: UserMessage[] = []
+  const agent: ContextAgent = {
+    session,
+    status: 'idle',
+    steer(message) { steers.push(message) },
+    inject(message) { injects.push(message) },
+    followup(message) { followups.push(message) },
+  }
+  const bus = new ContextBus({
+    ctx,
+    store,
+    agentOf: () => agent,
+    candidates: () => [session.id],
+    defaults: { ttlMs: 15 * 60_000, maxBytes: 65_536, maxQueueDepth: 64 },
+    maxEventsPerSnapshot: 16,
+    maxSnapshotBytes: 8_192,
+    batchMs: 20,
+    maxWaitMs: 100,
+  })
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    await rm(stateDir, { recursive: true, force: true })
+  })
+  return { ctx, bus, session, steers, injects, followups }
+}
+
+interface MergeEnv {
+  readonly ctx: Context
+  readonly bus: ContextBus
+  readonly session: Session
+  readonly agent: Agent
+}
+
+/** A bus whose real pre-step drains queued publications for one Session. */
+async function setupMergeBus(): Promise<MergeEnv> {
+  const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-merge-'))
+  const store = await ContextGateStore.open(stateDir)
+  const ctx = new Context()
+  const session = newSession('s-merge')
+  const { agent } = testAgent(session)
+  const bus = new ContextBus({
+    ctx,
+    store,
+    agentOf: () => agent,
+    candidates: () => [session.id],
+    defaults: { ttlMs: 15 * 60_000, maxBytes: 65_536, maxQueueDepth: 64 },
+    maxEventsPerSnapshot: 16,
+    maxSnapshotBytes: 8_192,
+    batchMs: 20,
+    maxWaitMs: 100,
+  })
+  await store.setContext(session.id, 'demo.merge', true)
+  bus.registerKind({
+    kind: 'demo.merge',
+    nameZh: '合并事件',
+    description: 'Queue merge fixture.',
+    activeByDefault: false,
+  })
+  bus.attach()
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    await rm(stateDir, { recursive: true, force: true })
+  })
+  return { ctx, bus, session, agent }
+}
+
+describe('direct event insertion', () => {
+  it('steers an active direct event into the next step, not the next turn', async () => {
+    const env = await setupDirectBus()
+    await env.bus.deliverNow(env.session.id, {
+      kind: 'agent.timer',
+      source: 'test',
+      summary: '活动直接事件',
+      content: [{ type: 'text', text: '活动事件正文' }],
+      active: true,
+    })
+    expect(env.steers).toHaveLength(1)
+    expect(env.injects).toHaveLength(0)
+    expect(env.followups).toHaveLength(0)
+    expect(textOf(env.steers[0] as UserMessage)).toContain('活动事件正文')
+    expect(textOf(env.steers[0] as UserMessage)).toContain('活动直接事件')
+  })
+
+  it('injects a passive direct event without waking the Agent', async () => {
+    const env = await setupDirectBus()
+    await env.bus.deliverNow(env.session.id, {
+      kind: 'agent.timer',
+      source: 'test',
+      summary: '被动直接事件',
+      content: [{ type: 'text', text: '被动事件正文' }],
+      active: false,
+    })
+    expect(env.injects).toHaveLength(1)
+    expect(env.steers).toHaveLength(0)
+    expect(env.followups).toHaveLength(0)
+    expect(textOf(env.injects[0] as UserMessage)).toContain('被动事件正文')
+  })
+})
+
+describe('queue merge', () => {
+  it('merges queued events into one snapshot whose body appears once', async () => {
+    const env = await setupMergeBus()
+    await env.bus.publish({
+      kind: 'demo.merge',
+      source: 'test',
+      summary: '第一条',
+      params: { body: '合并正文甲' },
+      content: [{ type: 'text', text: '合并正文甲' }],
+    })
+    await env.bus.publish({
+      kind: 'demo.merge',
+      source: 'test',
+      summary: '第二条',
+      params: { body: '合并正文乙' },
+      content: [{ type: 'text', text: '合并正文乙' }],
+    })
+    const { injected } = await firePreStep(env.ctx, env.agent)
+    expect(injected).toHaveLength(1)
+    const merged = textOf(injected[0] as UserMessage)
+    expect(merged).toContain('第一条')
+    expect(merged).toContain('第二条')
+    expect(merged.match(/合并正文甲/g)).toHaveLength(1)
+    expect(merged.match(/合并正文乙/g)).toHaveLength(1)
+    // The body is carried by the content block, so the visible section omits
+    // params; the source sections keep the full render for reconstruction.
+    expect(merged).not.toContain('params:')
+    expect(JSON.stringify(injected[0]?.source)).toContain('params:')
+  })
+})
 
 describe('definition delivery path', () => {
   it('inserts a timer directly by default and keeps a queued timer buffered', async () => {
@@ -170,6 +325,11 @@ describe('cross-session delivery path', () => {
     expect(insertedText(second)).not.toContain('排队消息')
     const store = await ContextGateStore.open(stateDir)
     expect(store.queue('s2').events.some(event => event.kind === 'agent.session.message')).toBe(true)
+    // The summary identifies the reply; the body is carried only by the content
+    // block, so it is not repeated in the visible section.
+    const sessionEvent = store.queue('s2').events.find(event => event.kind === 'agent.session.message')
+    expect(sessionEvent?.summary).toBe(`跨会话消息 ${queued[0]?.messageId}`)
+    expect(sessionEvent?.summary).not.toContain('排队消息')
   })
 })
 

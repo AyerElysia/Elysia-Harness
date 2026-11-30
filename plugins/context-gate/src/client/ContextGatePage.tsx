@@ -11,8 +11,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  AbsenceDraft, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule, EventRuleDraft, TimerDraft,
-  TimerSnapshot, TurnListSnapshot,
+  AbsenceDraft, AbsencePatch, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule,
+  EventRuleDraft, EventRulePatch, TimerDraft, TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
 import type { ContextGateApi } from './api.ts'
 import { notifyContextChanged, subscribeContextChanged } from './context-events.ts'
@@ -41,6 +41,51 @@ type LoadState =
   | { readonly status: 'loading' }
   | { readonly status: 'error' }
   | { readonly status: 'ready'; readonly snapshot: ContextSnapshot }
+
+/**
+ * Build the partial rule change for an edit. The delivery path travels with
+ * every other configured field, so saving an untouched edit keeps the rule's
+ * configured path instead of resetting it to direct.
+ * @param rule - the submitted draft.
+ * @param previous - the stored rule, used to clear a removed script.
+ * @returns the patch sent to the Host.
+ */
+export function rulePatch(rule: EventRuleDraft, previous: EventRule): EventRulePatch {
+  return {
+    name: rule.name,
+    trigger: rule.trigger,
+    where: rule.where ?? [],
+    contentTemplate: rule.contentTemplate,
+    ...(rule.script === undefined
+      ? (previous.script === undefined ? {} : { script: null })
+      : { script: rule.script }),
+    ...(rule.wake === undefined ? {} : { wake: rule.wake }),
+    ...(rule.delivery === undefined ? {} : { delivery: rule.delivery }),
+    ...(rule.maxFires === undefined ? {} : { maxFires: rule.maxFires }),
+    ...(rule.autoDelete === undefined ? {} : { autoDelete: rule.autoDelete }),
+    ...(rule.autoSubscribe === undefined ? {} : { autoSubscribe: rule.autoSubscribe }),
+    ...(rule.tag === undefined ? {} : { tag: rule.tag }),
+    ...(rule.webhookSecret === undefined ? {} : { webhookSecret: rule.webhookSecret }),
+  }
+}
+
+/**
+ * Build the partial absence change for an edit. Like rules, the delivery path
+ * is part of the patch so an untouched save preserves it.
+ * @param draftAbsence - the submitted draft.
+ * @returns the patch sent to the Host.
+ */
+export function absencePatch(draftAbsence: AbsenceDraft): AbsencePatch {
+  return {
+    ...(draftAbsence.name === undefined ? {} : { name: draftAbsence.name }),
+    kinds: draftAbsence.kinds,
+    quietMs: draftAbsence.quietMs,
+    ...(draftAbsence.tag === undefined ? {} : { tag: draftAbsence.tag }),
+    ...(draftAbsence.maxFires === undefined ? {} : { maxFires: draftAbsence.maxFires }),
+    ...(draftAbsence.autoDelete === undefined ? {} : { autoDelete: draftAbsence.autoDelete }),
+    ...(draftAbsence.delivery === undefined ? {} : { delivery: draftAbsence.delivery }),
+  }
+}
 
 /** Render one context view for the current session. */
 export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps): ReactNode {
@@ -189,21 +234,7 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
   }
 
   const updateRule = (id: string, rule: EventRuleDraft, previous: EventRule): void => {
-    void run(() => api.updateRule(id, {
-      name: rule.name,
-      trigger: rule.trigger,
-      where: rule.where ?? [],
-      contentTemplate: rule.contentTemplate,
-      ...(rule.script === undefined
-        ? (previous.script === undefined ? {} : { script: null })
-        : { script: rule.script }),
-      ...(rule.wake === undefined ? {} : { wake: rule.wake }),
-      ...(rule.maxFires === undefined ? {} : { maxFires: rule.maxFires }),
-      ...(rule.autoDelete === undefined ? {} : { autoDelete: rule.autoDelete }),
-      ...(rule.autoSubscribe === undefined ? {} : { autoSubscribe: rule.autoSubscribe }),
-      ...(rule.tag === undefined ? {} : { tag: rule.tag }),
-      ...(rule.webhookSecret === undefined ? {} : { webhookSecret: rule.webhookSecret }),
-    }, new AbortController().signal))
+    void run(() => api.updateRule(id, rulePatch(rule, previous), new AbortController().signal))
   }
 
   const testRule = (id: string): void => {
@@ -266,14 +297,7 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
   }
 
   const updateAbsence = (id: string, draftAbsence: AbsenceDraft): void => {
-    void run(() => api.updateAbsence(id, {
-      ...(draftAbsence.name === undefined ? {} : { name: draftAbsence.name }),
-      kinds: draftAbsence.kinds,
-      quietMs: draftAbsence.quietMs,
-      ...(draftAbsence.tag === undefined ? {} : { tag: draftAbsence.tag }),
-      ...(draftAbsence.maxFires === undefined ? {} : { maxFires: draftAbsence.maxFires }),
-      ...(draftAbsence.autoDelete === undefined ? {} : { autoDelete: draftAbsence.autoDelete }),
-    }, new AbortController().signal))
+    void run(() => api.updateAbsence(id, absencePatch(draftAbsence), new AbortController().signal))
   }
 
   const cancelAbsence = (id: string): void => {

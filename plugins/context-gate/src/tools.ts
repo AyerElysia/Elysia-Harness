@@ -256,7 +256,7 @@ const DELIVERY_PARAMETER = {
   delivery: {
     type: 'string' as const,
     enum: ['direct', 'queue'],
-    description: '投递方式：direct（默认）直接插入并唤醒；queue 进入排队缓冲，等目标下次运行时注入。',
+    description: '投递方式：direct（默认）直接插入目标会话的下一个步骤，active 事件在目标空闲时立即唤醒、passive 事件不唤醒；queue 进入目标的排队缓冲，短窗口内合并后在其下一次执行步骤前注入。',
   },
 }
 
@@ -747,7 +747,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_send',
-      '向当前会话群组内一个或多个会话直接发送跨会话消息并唤醒目标；不再排队等待“下次运行”。失败会立即按目标返回原因。不会改写目标会话标题。targets 可包含 "@group"，表示当前群组内除自己外的全部成员，会直接群发并唤醒所有目标。允许把自己作为 target。可用 replyTo 引用上一条消息的 messageId；首条消息的 messageId 会成为 conversationId 根。',
+      '向当前会话群组内一个或多个会话发送跨会话消息；delivery=direct（默认）直接插入目标的下一个步骤并在其空闲时唤醒，delivery=queue 先进入排队缓冲、在目标下一次执行步骤前注入。失败会立即按目标返回原因。不会改写目标会话标题。targets 可包含 "@group"，表示当前群组内除自己外的全部成员，会按同一 delivery 发送给所有目标。允许把自己作为 target。可用 replyTo 引用上一条消息的 messageId；首条消息的 messageId 会成为 conversationId 根。',
       {
         targets: {
           type: 'array',
@@ -781,7 +781,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const lines = results.map((result) => {
             const title = result.title === undefined ? '' : `「${result.title}」`
             if (result.accepted) {
-              return `- 成功 ${result.sessionId}${title} · 已直接送达${result.messageId === undefined ? '' : ` · messageId=${result.messageId}`}`
+              return `- 成功 ${result.sessionId}${title} · ${result.delivery === 'queue' ? '已加入排队缓冲' : '已直接插入'}${result.messageId === undefined ? '' : ` · messageId=${result.messageId}`}`
             }
             return `- 失败 ${result.sessionId}${title}：${result.error ?? '未知原因'}`
           })
@@ -800,7 +800,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_create',
-      '创建一个带初始消息的新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。initialMessage 必填并直接唤醒新会话，不再创建空白会话。无群组时创建无群组会话。结果会记录创建者会话。',
+      '创建一个带初始消息的新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。initialMessage 必填：创建后作为首条消息送入新会话，delivery 决定它是直接插入还是进入排队缓冲。无群组时创建无群组会话。结果会记录创建者会话。',
       {
         group: { type: 'string', description: '会话群组 id；只能选择当前群组。' },
         preset: { type: 'string', description: 'agent preset id；省略使用宿主默认。' },
@@ -836,7 +836,9 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
               + `${result.workspace === undefined ? '' : ` · 工作区 ${result.workspace}`}`
               + `${result.groupId === undefined ? ' · 无群组' : ` · 群组 ${result.groupId}`}`
               + `${result.createdBySessionId === undefined ? '' : ` · 创建者 ${result.createdBySessionId}`}`
-              + `${result.initialMessageDelivered === true ? ' · 初始消息已直接送达' : ''}`
+              + `${result.initialMessageDelivered === true
+                ? args['delivery'] === 'queue' ? ' · 初始消息已加入排队缓冲' : ' · 初始消息已直接插入'
+                : ''}`
               + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
             data: json(result),
           }
@@ -1085,7 +1087,7 @@ function formatContextDefinitions(rows: readonly ContextDefinitionSummary[]): st
     const remaining = row.remainingFires === undefined ? '' : ` · 剩余 ${String(row.remainingFires)}`
     const tag = row.tag === undefined ? '' : ` · tag=${row.tag}`
     const creator = row.createdBySessionId === undefined ? '' : ` · 创建者 ${row.createdBySessionId}`
-    lines.push(`- ${row.kind} ${row.id}「${row.name}」 ${row.status} · ${row.summary}${due}${fired}${remaining}${tag} · owner ${row.ownerSessionId}${creator}`)
+    lines.push(`- ${row.kind} ${row.id}「${row.name}」 ${row.status}${deliverySuffix(row.delivery)} · ${row.summary}${due}${fired}${remaining}${tag} · owner ${row.ownerSessionId}${creator}`)
   }
   return lines.join('\n')
 }
@@ -1246,6 +1248,15 @@ function tagSuffix(tag: string | undefined): string {
   return tag === undefined ? '' : ` · tag=${tag}`
 }
 
+/** Model-facing name of one delivery path; omitted means direct insertion. */
+function deliveryLabel(delivery: DeliveryMode | undefined): string {
+  return delivery === 'queue' ? '排队缓冲' : '直接插入'
+}
+
+function deliverySuffix(delivery: DeliveryMode | undefined): string {
+  return ` · 投递 ${deliveryLabel(delivery)}`
+}
+
 function creatorSuffix(createdBySessionId: string | undefined): string {
   return createdBySessionId === undefined ? '' : ` · 创建者 ${createdBySessionId}`
 }
@@ -1258,7 +1269,7 @@ function fireProgress(maxFires: number | undefined, firedCount: number): string 
 function timerListLine(timer: TimerInstance): string {
   const state = timer.enabled ? '启用' : '暂停'
   const pending = timer.pendingRetire === undefined ? '' : ' · 待回收（等最终事件消费）'
-  return `- ${timer.id}「${timer.name}」 ${state} · 下次 ${formatInstant(timer.nextDueAt)} · `
+  return `- ${timer.id}「${timer.name}」 ${state}${deliverySuffix(timer.delivery)} · 下次 ${formatInstant(timer.nextDueAt)} · `
     + `${fireProgress(timer.maxFires, timer.firedCount)}${tagSuffix(timer.tag)}${creatorSuffix(timer.createdBySessionId)}${pending}`
 }
 
@@ -1269,14 +1280,14 @@ function presetListLine(preset: TimerPreset): string {
 function absenceListLine(absence: AbsenceTimer): string {
   const state = !absence.enabled ? '暂停' : absence.fired ? '已触发，待重新武装' : '启用'
   const firedCount = absence.firedCount ?? 0
-  return `- ${absence.id}「${absence.name ?? '(未命名)'}」 ${state} · 安静 ${String(Math.round(absence.quietMs / 1000))} 秒 · `
+  return `- ${absence.id}「${absence.name ?? '(未命名)'}」 ${state}${deliverySuffix(absence.delivery)} · 安静 ${String(Math.round(absence.quietMs / 1000))} 秒 · `
     + `${fireProgress(absence.maxFires, firedCount)}${tagSuffix(absence.tag)}${creatorSuffix(absence.createdBySessionId)}`
 }
 
 function ruleListLine(rule: EventRule): string {
   const state = !rule.enabled ? '暂停' : rule.pendingRetire === undefined ? '启用' : '待回收（等最终事件消费）'
   const next = rule.trigger.kind === 'time' ? formatInstant(rule.nextDueAt ?? null) : '非时间触发'
-  return `- ${rule.id}「${rule.name}」 ${state} · 下次 ${next} · `
+  return `- ${rule.id}「${rule.name}」 ${state}${deliverySuffix(rule.delivery)} · 下次 ${next} · `
     + `${fireProgress(rule.maxFires, rule.fireCount)}${tagSuffix(rule.tag)}${creatorSuffix(rule.createdBySessionId)}`
 }
 

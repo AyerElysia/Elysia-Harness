@@ -122,8 +122,13 @@ Every delivery chooses one of two paths, and `direct` is the default:
 
 | Path | Behaviour |
 |---|---|
-| `direct` | Resolve or load the target Agent and write the event into its inbox immediately. |
+| `direct` | Resolve or load the target Agent and insert the event at that Agent's next step. An active event also wakes an idle Agent; a passive event waits for the next step without waking it. |
 | `queue` | Keep the event in the target's durable per-session queue and inject it at that session's next pre-step. |
+
+A direct insert never lands in the next-turn list. When several queued events
+merge into one snapshot, an event whose body is already in its content block
+does not repeat structured params in the visible section; the source sections
+keep the full render.
 
 The choice is per definition or per message, not global:
 

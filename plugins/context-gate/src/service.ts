@@ -979,7 +979,7 @@ export class ContextGate extends TypertRemoteService {
           await bus.deliver(request.targetSessionId, {
             kind: SESSION_MESSAGE_KIND,
             source: SESSION_MESSAGE_SOURCE,
-            summary: `跨会话消息 ${request.envelope.messageId}：${summarizeSessionText(request.text)}`,
+            summary: `跨会话消息 ${request.envelope.messageId}`,
             params: { envelope: request.envelope, text: request.text },
             content: [{ type: 'text', text: request.text }],
             active: true,
@@ -1078,7 +1078,6 @@ export class ContextGate extends TypertRemoteService {
       }),
       'context-gate.sessions',
     )
-    this.scheduleTimer = setInterval(() => { this.pump() }, this.config.tickMs)
     this.ctx.effect(() => () => {
       this.closed = true
       if (this.scheduleTimer !== undefined) clearInterval(this.scheduleTimer)
@@ -1103,7 +1102,12 @@ export class ContextGate extends TypertRemoteService {
         this.turns = undefined
       })
     }, 'context-gate.lifecycle')
+    // Recovery decides which persisted timers are still due; the scheduler must
+    // not tick against that pre-recovery state. Starting it afterwards keeps one
+    // firing per timer even when recovery has to deliver a catch-up event.
     await engine.recover()
+    if (this.closed) return
+    this.scheduleTimer = setInterval(() => { this.pump() }, this.config.tickMs)
   }
 
   /** Queue one scheduler tick after the previous one, containing every failure. */
@@ -1590,11 +1594,6 @@ export class ContextGate extends TypertRemoteService {
   }
 }
 
-/**
- * Bound a cross-session message for the queue summary shown to the target.
- * @param text - message body.
- * @returns one line no longer than 120 characters.
- */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -1630,6 +1629,7 @@ function timerSummary(timer: TimerInstance): ContextDefinitionSummary {
     firedCount: timer.firedCount,
     ...(remaining === undefined ? {} : { remainingFires: remaining }),
     ...(timer.tag === undefined ? {} : { tag: timer.tag }),
+    ...(timer.delivery === undefined ? {} : { delivery: timer.delivery }),
     ownerSessionId: timer.ownerSessionId,
     ...(timer.createdBySessionId === undefined ? {} : { createdBySessionId: timer.createdBySessionId }),
   }
@@ -1647,6 +1647,7 @@ function absenceSummary(absence: AbsenceTimer): ContextDefinitionSummary {
     firedCount: absence.firedCount ?? 0,
     ...(remaining === undefined ? {} : { remainingFires: remaining }),
     ...(absence.tag === undefined ? {} : { tag: absence.tag }),
+    ...(absence.delivery === undefined ? {} : { delivery: absence.delivery }),
     ownerSessionId: absence.ownerSessionId,
     ...(absence.createdBySessionId === undefined ? {} : { createdBySessionId: absence.createdBySessionId }),
   }
@@ -1669,14 +1670,10 @@ function ruleSummary(rule: EventRule): ContextDefinitionSummary {
     firedCount: rule.fireCount,
     ...(remaining === undefined ? {} : { remainingFires: remaining }),
     ...(rule.tag === undefined ? {} : { tag: rule.tag }),
+    ...(rule.delivery === undefined ? {} : { delivery: rule.delivery }),
     ownerSessionId: rule.ownerSessionId,
     ...(rule.createdBySessionId === undefined ? {} : { createdBySessionId: rule.createdBySessionId }),
   }
-}
-
-function summarizeSessionText(text: string): string {
-  const single = text.replaceAll('\n', ' ').trim()
-  return single.length <= 120 ? single : `${single.slice(0, 120)}…`
 }
 
 /**

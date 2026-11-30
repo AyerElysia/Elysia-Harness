@@ -519,6 +519,43 @@ interface TimerFormInitial {
   readonly delivery?: DeliveryMode
 }
 
+/**
+ * Initial values for editing one timer. The delivery path is carried into the
+ * form so saving an untouched edit keeps the timer's configured path instead of
+ * silently resetting it to direct.
+ * @param timer - the timer being edited.
+ * @returns form state that preserves every configured field.
+ */
+export function timerFormInitial(timer: TimerInstance): TimerFormInitial {
+  return {
+    name: timer.name,
+    content: timer.content,
+    wake: timer.wake,
+    schedule: timer.schedule,
+    ...(timer.tag === undefined ? {} : { tag: timer.tag }),
+    ...(timer.maxFires === undefined ? {} : { maxFires: timer.maxFires }),
+    ...(timer.autoDelete === undefined ? {} : { autoDelete: timer.autoDelete }),
+    ...(timer.delivery === undefined ? {} : { delivery: timer.delivery }),
+  }
+}
+
+/**
+ * Initial values for editing one timer preset. As with timers, the delivery
+ * path is part of the edit state so saving does not reset it to direct.
+ * @param preset - the preset being edited.
+ * @returns form state that preserves every configured field.
+ */
+export function presetFormInitial(preset: TimerPreset): TimerFormInitial {
+  return {
+    name: preset.name,
+    content: preset.content,
+    wake: preset.wake,
+    schedule: preset.schedule,
+    ...(preset.tag === undefined ? {} : { tag: preset.tag }),
+    ...(preset.delivery === undefined ? {} : { delivery: preset.delivery }),
+  }
+}
+
 /** Delivery-path selector shared by every definition form. */
 function DeliveryField({ t, value, onChange }: {
   readonly t: T
@@ -1019,6 +1056,9 @@ export function EventsView({
                         {subscription.enabled ? t('turnEnabled') : t('turnPaused')}
                       </span>
                       <span className={css.badgeMuted}>{t('turnSourceCount', { count: String(subscription.sources.length) })}</span>
+                      <span className={css.badgeMuted} data-turn-delivery={subscription.delivery ?? 'direct'}>
+                        {subscription.delivery === 'queue' ? t('deliveryQueue') : t('deliveryDirect')}
+                      </span>
                     </span>
                     <p className={css.contextDescription}>
                       {subscription.sources.map(source => `${source.sessionId} @ turn ${String(source.cursor.turn)}`).join(' · ')}
@@ -1210,7 +1250,7 @@ export function TimersView({
                     t={t}
                     submitLabel={t('save')}
                     withName
-                    initial={{ name: timer.name, content: timer.content, wake: timer.wake, schedule: timer.schedule, ...(timer.tag === undefined ? {} : { tag: timer.tag }), ...(timer.maxFires === undefined ? {} : { maxFires: timer.maxFires }), ...(timer.autoDelete === undefined ? {} : { autoDelete: timer.autoDelete }) }}
+                    initial={timerFormInitial(timer)}
                     onCancel={() => { setEditingTimer(undefined) }}
                     onSubmit={(draft) => { setEditingTimer(undefined); onUpdateTimer(timer.id, draft) }}
                   />
@@ -1254,7 +1294,7 @@ export function TimersView({
                     t={t}
                     submitLabel={t('save')}
                     withName
-                    initial={{ name: preset.name, content: preset.content, wake: preset.wake, schedule: preset.schedule, ...(preset.tag === undefined ? {} : { tag: preset.tag }) }}
+                    initial={presetFormInitial(preset)}
                     onCancel={() => { setEditingPreset(undefined) }}
                     onSubmit={(draft) => { setEditingPreset(undefined); onUpdatePreset(preset.id, draft) }}
                   />
