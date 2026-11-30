@@ -15,14 +15,15 @@ import { TOOL_NAME_ZH } from '../src/tools.ts'
 import { sleep } from './helpers.ts'
 
 const TOOL_IDS = [
-  'timer_create', 'timer_list', 'timer_update', 'timer_pause', 'timer_cancel',
-  'timer_preset_create', 'timer_preset_list', 'timer_preset_update', 'timer_preset_delete', 'timer_preset_adopt',
-  'absence_create', 'absence_list', 'absence_update', 'absence_cancel',
-  'event_rule_create', 'event_rule_list', 'event_rule_update', 'event_rule_test',
-  'event_rule_pause', 'event_rule_resume', 'event_rule_cancel', 'event_rule_subscribe', 'event_rule_unsubscribe',
-  'session_list', 'session_read', 'session_send', 'session_create',
-  'turn_subscribe', 'turn_unsubscribe', 'turn_list', 'turn_pause',
-  'context_cleanup', 'context_events',
+  'timer_create',
+  'absence_create',
+  'event_rule_create',
+  'event_rule_test',
+  'session_create',
+  'session_list',
+  'session_send',
+  'context_list',
+  'context_cancel',
 ]
 
 describe('context gate tools', () => {

@@ -37,11 +37,9 @@ const MAX_TRIGGER_BYTES = 32_768
 /** Largest content a generated event may carry, in UTF-8 bytes. */
 const MAX_GENERATED_BYTES = 32_768
 
-/** TTL a generated kind observes; a pending retire waits this long for consumption. */
-const RULE_RETIRE_TTL_MS = 15 * 60_000
 
-/** Extra time after the TTL before the TTL fallback retires the rule. */
-const RETIRE_GRACE_MS = 5_000
+
+
 
 /** Rule engine limits and external-trigger policy. */
 export interface RuleEngineOptions {
@@ -508,7 +506,7 @@ export class RuleEngine {
     this.firing.add(rule.id)
     try {
       this.registerKind(rule)
-      const receipt = await this.options.bus.publish({
+      const receipt = await this.options.bus.publishNow({
         kind: ruleKind(rule.id),
         source: RULE_SOURCE,
         origin: {
@@ -528,22 +526,12 @@ export class RuleEngine {
       })
       const fireCount = rule.fireCount + 1
       const limitReached = rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires
-      const pendingRetire = limitReached && receipt.delivered > 0
-        ? { eventId: receipt.eventId, deadlineAt: now + RULE_RETIRE_TTL_MS + RETIRE_GRACE_MS }
-        : undefined
       await this.options.store.patchRule(rule.id, {
         fireCount,
         lastFiredAt: now,
         ...(limitReached ? { enabled: false } : {}),
-        ...(pendingRetire === undefined ? {} : { pendingRetire }),
       }, rule.updatedAt, ['lastError'])
-      if (limitReached) {
-        if (pendingRetire === undefined) {
-          await this.finalizeRetiredRule(rule.id, fireCount)
-        } else {
-          this.disarmTriggers(rule.id)
-        }
-      }
+      if (limitReached) await this.finalizeRetiredRule(rule.id, fireCount)
       return {
         matched: true,
         fired: true,

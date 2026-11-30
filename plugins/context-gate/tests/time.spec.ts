@@ -13,7 +13,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import * as gate from '../src/index.ts'
 import { firstDue, resolveSchedule, TimeEngine } from '../src/time-engine.ts'
 import { ContextGateStore, DOCUMENT_FILE_NAME } from '../src/state.ts'
-import { firePreStep, sleep, textOf } from './helpers.ts'
+import { takeDirect, sleep, textOf } from './helpers.ts'
 
 interface Env {
   readonly ctx: Context
@@ -73,7 +73,7 @@ describe('timer schedules', () => {
     })
     expect(timer.ownerSessionId).toBe('s1')
     await sleep(200)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('该喝水了。')
     const snapshot = await env.ctx.contextGate.timers('s1')
@@ -300,7 +300,7 @@ describe('restart recovery', () => {
     await sleep(250)
     const fiber = await env.ctx.plugin(gate, { stateDir: env.stateDir, batchMs: 20, maxWaitMs: 100, tickMs: 20 })
     onTestFinished(async () => { await fiber.dispose() })
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('恢复后补一次')
     expect((await env.ctx.contextGate.timers('s1')).timers.find(entry => entry.id === timer.id)?.firedCount).toBe(1)

@@ -323,28 +323,25 @@ ContextGate 不注册工具页、预设页或健康页。
 
 - 一个会话最多属于一个会话群组；
 - 无群组会话不显示 `事件 | 定时 | 日志`；
-- `session_list` / `session_read` / `session_send` / `session_create` 都只在当前群组内；
-- `session_send` 通过 ContextGate 队列投递，不调用 `sessionController.prompt`，也不需要逐会话订阅配置；
-- 跨会话消息带 envelope：`senderSessionId`、`senderTitle?`、`targetSessionId`、`messageId`、`conversationId`、`replyTo?`；`replyTo` 可保留回复轨迹；
-- 已知但离线的群组成员也接受 `session_send`：消息持久化排队，等它下次运行时注入；发送不改写目标标题，空白标题保持空白；
-- `session_read` 渲染请求范围内全部消息，并区分人类输入、助手回复、上下文注入与跨会话消息，跨会话消息显示 envelope 来源；
-- `session_create` 支持 `initialMessage`（创建后立即入队，使新会话可见）并记录 `createdBySessionId`；`session_list` / 结果都返回创建者；
-- turn 来源只能选择当前群组内的会话；订阅者与来源都必须已入组；
-- `事件` 视图提供 Turn 消息订阅区：选择同群组来源、启停和取消，订阅列表显示来源 cursor；
-- `turn_subscribe` 为一个订阅者维护多个来源；每个来源有独立 `{turn, seq}` cursor；多个订阅者可观察同一来源；
-- turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
-- turn 消息通过 ContextGate 队列投递，带 `TurnEnvelope`（订阅 id、发送者/接收者、messageId、群组 conversationId、turn、结束 seq 与原因）；持久化 cursor 防止重启重复；
-- 暂停订阅保留 cursor；群组变化会自动停用过期订阅；
-- 创建 timer/absence/rule 可传 `targetSession`，目标只要求在**当前群组内且会话已知**，不要求 live Agent；触发时进入目标持久队列；
+- `session_list` / `session_send` / `session_create` 只在当前群组内；群组内所有会话一视同仁，没有“离线会话”分类；
+- `session_send` 直接解析或加载目标 Agent 后投递并唤醒，不经过 ContextGate 短队列，不重试；失败立即按目标返回原因；
+- 跨会话消息带 envelope：`senderSessionId`、`senderTitle?`、`targetSessionId`、`messageId`、`conversationId`、`replyTo?`；
+- `conversationId` 是根消息的 `messageId`：首条消息以自己的 messageId 为根，回复继承被回复消息的根；
+- `targets: ["@group"]` 直接群发给群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式把自己作为 target；
+- 发送不改写目标标题，空白标题保持空白；
+- `session_create` 必须带非空 `initialMessage`，创建后直接唤醒新会话，不再生成空白会话；记录 `createdBySessionId`；
+- `session_list` 返回群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
+- Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；turn 消息直接唤醒订阅者；
+- Turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
+- Turn 订阅每个来源有独立 `{turn, seq}` cursor；持久化 cursor 防止重启重复；暂停保留 cursor；
+- 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；触发时直接加载目标并投递；
 - `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；
 - 群组管理页在 ElyH 侧栏，顶部复用同一个群组选择器，可新建或直接切换群组；
 - 新会话创建区提供群组选择器，默认无群组，可内联新建；
 - 会话只能移动自己；已入组会话可直接切到另一个群组，不需要先选 `无群组`；
 - 群组所有者离开自己的群组时，所有权移交给最早加入的剩余成员；没有其他成员时群组随离开删除；
-- 会话群组状态与 Host 持久化设置共同驱动视图显隐和群组页刷新。
-
-群组数据状态：
+- 会话群组状态与 Host 持久化设置共同驱动视图显隐和群组页刷新。群组数据状态：
 
 ```text
 groups:
@@ -354,73 +351,33 @@ groups:
 
 ## 10. 模型工具
 
-时间：
+Context Gate 最终只向模型暴露 9 个工具：
 
 ```text
 timer_create
-timer_list
-timer_update
-timer_pause
-timer_cancel
-timer_preset_create
-timer_preset_list
-timer_preset_update
-timer_preset_delete
-timer_preset_adopt
 absence_create
-absence_list
-absence_update
-absence_cancel
-```
-
-自定义事件：
-
-```text
 event_rule_create
-event_rule_list
-event_rule_update
 event_rule_test
-event_rule_pause
-event_rule_resume
-event_rule_cancel
-event_rule_subscribe
-event_rule_unsubscribe
-```
-
-Session：
-
-```text
-session_list
-session_read
-session_send
 session_create
-turn_subscribe
-turn_unsubscribe
-turn_list
-turn_pause
-context_cleanup
-context_events
+session_list
+session_send
+context_list
+context_cancel
 ```
 
-群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供，不作为独立模型工具暴露。
+`context_list`：
 
-列表工具返回 `id` / `name` / `type` / `enabled` / `nextDue` / `firedCount` / `remainingFires` 等操作字段，并支持 `limit` / `offset` 翻页，避免一次输出过多。
+- 参数 `kind?`：`timer` / `absence` / `rule`，省略列出全部；
+- 返回 id、kind、name、enabled/status、schedule/摘要、nextDue、已触发/剩余次数、tag、ownerSessionId、createdBySessionId；
+- 范围是当前会话自己的定义，以及自己替同群组其他会话创建的定义。
 
-创建类工具的 message 必须带新定义 id。`session_list` 的 message 列出每个成员的 `sessionId`、title、运行状态和创建者；`session_read` 的 message 渲染请求范围内全部消息，区分人类输入与跨会话消息并显示 envelope 来源、messageId、conversationId 与 `replyTo`；`session_send` 的 message 列出每个目标的 id、title、成功/失败结果与失败原因，`targets` 可写 `@group` 但必须同时传 `confirmGroup=true` 才会群发，并支持 `replyTo`；`session_create` 返回实际 title / preset / workspace / 创建者，以及 `initialMessage` 是否已入队。
+`context_cancel`：
 
-`context_cleanup` 支持 `dryRun=true`：只返回匹配到的 id、名称、所属会话及其 title，不修改任何定义；确认后再调用一次执行。`context_events` 是只读日志查询，按 session / kind / rule / outcome / 时间过滤，返回 limit 内记录、扫描数与截断标记，失败行带原因。
+- 参数 `kind`、`id`；
+- 授权：定义所有者、创建者（且仍同群组）或群组 owner；
+- 只取消单个定义，不按 name/tag 批量删除。
 
-创建 timer / absence / rule 时可选 `targetSession`；不传默认当前会话，传入必须同群组。
-
-工具说明必须写清：
-
-```text
-纯时间 → timer_*
-复杂条件/脚本 → event_rule_*
-```
-
-可以合并成更少的工具，但必须保留这个语义分流。
-
+其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供。
 ## 11. 状态
 
 ```text

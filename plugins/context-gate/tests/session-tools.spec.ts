@@ -100,14 +100,22 @@ async function makeTools(options: HarnessOptions = {}, titles: Readonly<Record<s
     deliver: async (request) => {
       if (harness.fail.has(request.targetSessionId)) throw new Error('目标队列不可用')
       harness.delivered.push(request)
-      return { queued: true, offline: request.targetSessionId !== 's1' }
+      return { delivered: true }
     },
   })
   return { tools, store, group, ...harness }
 }
 
 describe('session tools', () => {
-  it('lists, reads, queues sends, and creates inside one group only', async () => {
+  it('allows a direct self target inside the caller group', async () => {
+    const env = await makeTools({}, { s1: 'T' })
+    const signal = new AbortController().signal
+    const sent = await env.tools.send('s1', ['s1'], 'self note', signal)
+    expect(sent[0]).toMatchObject({ sessionId: 's1', accepted: true })
+    expect(env.delivered.at(-1)?.envelope.targetSessionId).toBe('s1')
+  })
+
+  it('lists, reads, sends directly, and creates inside one group only', async () => {
     const env = await makeTools({}, { s1: 'T' })
     const signal = new AbortController().signal
     const listed = await env.tools.list('s1', signal)
@@ -120,7 +128,7 @@ describe('session tools', () => {
     const sent = await env.tools.send('s1', ['s2'], 'hello', signal)
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({
-      sessionId: 's2', accepted: true, queued: true, offline: true,
+      sessionId: 's2', accepted: true,
     })
     expect(sent[0]?.messageId).toBeTypeOf('string')
     expect(env.prompts).toEqual([])
@@ -130,10 +138,16 @@ describe('session tools', () => {
       senderSessionId: 's1',
       senderTitle: 'T',
       targetSessionId: 's2',
-      conversationId: env.group.id,
+      conversationId: env.delivered[0]?.envelope.messageId,
     })
     expect(envelope?.messageId).toBe(sent[0]?.messageId)
     expect(envelope?.replyTo).toBeUndefined()
+
+    const replied = await env.tools.send('s1', ['s2'], 'reply', signal, sent[0]?.messageId as string)
+    expect(replied[0]?.accepted).toBe(true)
+    const replyEnvelope = env.delivered[1]?.envelope
+    expect(replyEnvelope?.conversationId).toBe(sent[0]?.messageId)
+    expect(replyEnvelope?.replyTo).toBe(sent[0]?.messageId)
 
     await expect(env.tools.send('s1', ['s4'], 'x', signal)).rejects.toMatchObject({ code: 'SESSION_OUT_OF_GROUP' })
 
@@ -149,11 +163,11 @@ describe('session tools', () => {
     expect(initial?.envelope.senderSessionId).toBe('s1')
   })
 
-  it('preserves a blank target title and accepts an offline known target', async () => {
+  it('preserves a blank target title on a same-group target', async () => {
     const env = await makeTools({ blankTargets: ['s2'] }, { s1: '发送者' })
     const signal = new AbortController().signal
     const results = await env.tools.send('s1', ['s2'], '一段很长很长的正文'.repeat(20), signal)
-    expect(results[0]).toMatchObject({ accepted: true, offline: true })
+    expect(results[0]).toMatchObject({ accepted: true })
     expect(results[0]?.title).toBeUndefined()
     expect(env.renames).toEqual([])
     expect(env.prompts).toEqual([])

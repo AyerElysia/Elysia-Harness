@@ -60,6 +60,7 @@ function emptyDocument(): GateDocument {
     groups: { groups: [], sessionGroup: {} },
     settings: { httpPollAllowedHosts: [], updatedAt: 0 },
     turnSubscriptions: [],
+    messageRoots: {},
     updatedAt: new Date(0).toISOString(),
   }
 }
@@ -677,6 +678,17 @@ function parseDocument(value: unknown, file: string): GateDocument {
       turnSubscriptions.push(parseTurnSubscription(entry, `turnSubscriptions[${String(index)}]`, file))
     }
   }
+  const messageRoots: Record<string, string> = {}
+  const rootSection = value['messageRoots']
+  if (rootSection !== undefined) {
+    if (!isRecord(rootSection)) throw invalid(file, '"messageRoots" must be an object')
+    for (const [messageId, root] of Object.entries(rootSection)) {
+      if (typeof root !== 'string' || root === '') {
+        throw invalid(file, `messageRoots.${messageId} must be a non-empty string`)
+      }
+      messageRoots[messageId] = root
+    }
+  }
   const definitions: EventRule[] = []
   const rulesSection = value['rules']
   if (rulesSection !== undefined) {
@@ -699,6 +711,7 @@ function parseDocument(value: unknown, file: string): GateDocument {
     groups: parseGroups(value['groups'], file),
     settings: parseSettings(value['settings'], file),
     turnSubscriptions,
+    messageRoots,
     updatedAt: typeof value['updatedAt'] === 'string' ? value['updatedAt'] : new Date(0).toISOString(),
   }
 }
@@ -954,6 +967,19 @@ export class ContextGateStore {
     await this.change(document => ({
       ...document,
       turnSubscriptions: (document.turnSubscriptions ?? []).filter(entry => entry.id !== id),
+    }))
+  }
+
+  /** Resolve the root message id of one previously delivered envelope. */
+  messageRoot(messageId: string): string | undefined {
+    return this.document.messageRoots?.[messageId]
+  }
+
+  /** Remember the root message id of every new envelope. */
+  async rememberMessageRoot(messageId: string, rootId: string): Promise<void> {
+    await this.change(document => ({
+      ...document,
+      messageRoots: { ...(document.messageRoots ?? {}), [messageId]: rootId },
     }))
   }
 

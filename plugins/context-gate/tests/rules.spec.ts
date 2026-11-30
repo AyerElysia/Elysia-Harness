@@ -12,7 +12,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import * as gate from '../src/index.ts'
 import { ruleKind } from '../src/rules.ts'
-import { firePreStep, sleep, textOf } from './helpers.ts'
+import { takeDirect, sleep, textOf } from './helpers.ts'
 
 interface Env {
   readonly ctx: Context
@@ -46,7 +46,7 @@ describe('custom event rules', () => {
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     env.agent.session.append('turn/start', { turn: 7 })
     await sleep(120)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('第 7 回合开始了')
     const snapshot = await env.ctx.contextGate.list('s1')
@@ -66,7 +66,7 @@ describe('custom event rules', () => {
     await env.ctx.contextGate.setContext('s2', ruleKind(rule.id), true)
     env.agent.session.append('turn/start', { turn: 1 })
     await sleep(120)
-    const { injected } = await firePreStep(env.ctx, second)
+    const injected = takeDirect(second)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('跨会话内容')
     // The generated event never carries the raw internal payload.
@@ -89,7 +89,7 @@ describe('custom event rules', () => {
     expect((await env.ctx.contextGate.list('s1')).rules?.[0]?.fireCount).toBe(0)
     env.agent.session.append('turn/start', { turn: 9 })
     await sleep(100)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('大回合 9')
   })
 
@@ -143,7 +143,7 @@ describe('custom event rules', () => {
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     env.agent.session.append('turn/start', { turn: 2 })
     await sleep(350)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('时间与回合都满足')
     expect((await env.ctx.contextGate.list('s1')).rules?.[0]?.fireCount).toBe(1)
@@ -166,7 +166,7 @@ describe('custom event rules', () => {
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     env.agent.session.append('turn/start', { turn: 2 })
     await sleep(300)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('安静与回合都满足')
     expect((await env.ctx.contextGate.list('s1')).rules?.[0]?.fireCount).toBe(1)
@@ -190,7 +190,7 @@ describe('custom event rules', () => {
     await sleep(150)
     env.agent.session.append('turn/start', { turn: 2 })
     await sleep(180)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('顺序满足')
   })
@@ -234,7 +234,7 @@ describe('custom event rules', () => {
     const result = await env.ctx.contextGate.webhook(rule.id, 'composite-secret', { value: 1 })
     expect(result.matched).toBe(true)
     await sleep(120)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('组合 webhook 触发')
   })
@@ -249,7 +249,7 @@ describe('custom event rules', () => {
     })
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     await sleep(300)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('时间规则触发')
     expect((await env.ctx.contextGate.list('s1')).rules?.[0]?.fireCount).toBe(1)
@@ -265,7 +265,7 @@ describe('custom event rules', () => {
     })
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     await sleep(250)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('安静规则触发')
     await sleep(150)
@@ -305,7 +305,7 @@ it('authenticates a webhook rule and fires it', async () => {
     const result = await env.ctx.contextGate.webhook(rule.id, 'top-secret', { value: 'ok' })
     expect(result.fired).toBe(true)
     await sleep(60)
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('收到外部载荷 ok')
   })
 

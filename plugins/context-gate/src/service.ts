@@ -20,7 +20,7 @@ import type {
   EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
   GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
-  TurnListSnapshot,
+  TurnListSnapshot, ContextCancelResult, ContextDefinitionKind, ContextDefinitionSummary,
 } from './types.ts'
 import { ContextBus, type ContextDefaults } from './context-bus.ts'
 import { ContextGateStore } from './state.ts'
@@ -806,9 +806,6 @@ export class ContextGate extends TypertRemoteService {
   ): Promise<readonly SessionSendResult[]> {
     await this.ready
     this.requireAgent(sessionId)
-    for (const target of new Set(targets)) {
-      if (this.requireGroups().sameGroup(sessionId, target)) await this.requireKnownSession(target)
-    }
     return await this.requireSessionTools().send(sessionId, targets, text, signal, replyTo)
   }
 
@@ -881,6 +878,69 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
+  /** Unified list of timer, absence, and rule definitions visible to one caller. */
+  async contextList(sessionId: string, kind?: ContextDefinitionKind): Promise<readonly ContextDefinitionSummary[]> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    const store = this.requireStore()
+    const requested = kind === undefined ? undefined : normalizeDefinitionKind(kind)
+    const rows: ContextDefinitionSummary[] = []
+    const visible = (ownerSessionId: string, createdBySessionId: string | undefined): boolean =>
+      ownerSessionId === sessionId
+      || (createdBySessionId === sessionId && this.requireGroups().sameGroup(sessionId, ownerSessionId))
+    if (requested === undefined || requested === 'timer') {
+      for (const timer of store.timers()) {
+        if (!visible(timer.ownerSessionId, timer.createdBySessionId)) continue
+        rows.push(timerSummary(timer))
+      }
+    }
+    if (requested === undefined || requested === 'absence') {
+      for (const absence of store.absences()) {
+        if (!visible(absence.ownerSessionId, absence.createdBySessionId)) continue
+        rows.push(absenceSummary(absence))
+      }
+    }
+    if (requested === undefined || requested === 'rule') {
+      for (const rule of store.rules()) {
+        if (!visible(rule.ownerSessionId, rule.createdBySessionId)) continue
+        rows.push(ruleSummary(rule))
+      }
+    }
+    rows.sort((left, right) => (left.name.localeCompare(right.name)) || left.id.localeCompare(right.id))
+    return rows
+  }
+
+  /** Cancel exactly one definition authorized by ownership, creation, or group ownership. */
+  async contextCancel(sessionId: string, kind: ContextDefinitionKind, id: string): Promise<ContextCancelResult> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    const normalized = normalizeDefinitionKind(kind)
+    if (typeof id !== 'string' || id.trim() === '') throw new ContextGateError('CONTEXT_UNKNOWN', 'definition id must be a non-empty string')
+    const store = this.requireStore()
+    const record = normalized === 'timer' ? store.timer(id)
+      : normalized === 'absence' ? store.absence(id)
+        : store.rule(id)
+    if (record === undefined) {
+      throw new ContextGateError('CONTEXT_UNKNOWN', `${normalized} ${JSON.stringify(id)} does not exist`, { id, kind: normalized })
+    }
+    const owner = record.ownerSessionId
+    const createdBy = record.createdBySessionId
+    const groupId = store.groupOf(owner)
+    const groupOwner = groupId === undefined ? undefined : store.group(groupId)?.ownerSessionId
+    const allowed = owner === sessionId
+      || (createdBy === sessionId && this.requireGroups().sameGroup(sessionId, owner))
+      || groupOwner === sessionId
+    if (!allowed) {
+      throw new ContextGateError('TARGET_OUT_OF_GROUP', `session ${JSON.stringify(sessionId)} may not cancel ${normalized} ${JSON.stringify(id)}`, {
+        sessionId, ownerSessionId: owner, kind: normalized, id,
+      })
+    }
+    if (normalized === 'timer') await this.requireEngine().cancelTimer(owner, id)
+    else if (normalized === 'absence') await this.requireEngine().cancelAbsence(owner, id)
+    else await this.requireRules().cancel(owner, id)
+    return { kind: normalized, id, ownerSessionId: owner }
+  }
+
   /** Read-only event-log query used by the context_events tool. */
   async events(sessionId: string, filter: EventQueryFilter): Promise<EventQueryResult> {
     await this.ready
@@ -911,19 +971,15 @@ export class ContextGate extends TypertRemoteService {
     this.ctx.inject(['sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'llm'], (scoped) => {
       this.sessionTools = new SessionTools(scoped, store, groups, {
         deliver: async (request: SessionDeliveryRequest) => {
-          const eventId = await bus.deliverDirect(request.targetSessionId, {
+          await bus.deliverNow(request.targetSessionId, {
             kind: SESSION_MESSAGE_KIND,
             source: SESSION_MESSAGE_SOURCE,
             summary: `跨会话消息 ${request.envelope.messageId}：${summarizeSessionText(request.text)}`,
             params: { envelope: request.envelope, text: request.text },
             content: [{ type: 'text', text: request.text }],
             active: true,
-            dedupeKey: request.envelope.messageId,
           })
-          return {
-            queued: eventId !== undefined,
-            offline: this.agentOf(request.targetSessionId) === undefined,
-          }
+          return { delivered: true }
         },
       })
       scoped.effect(() => () => { this.sessionTools = undefined }, 'context-gate.session-tools')
@@ -932,6 +988,7 @@ export class ContextGate extends TypertRemoteService {
       ctx: this.ctx,
       store,
       agentOf: (sessionId) => this.agentOf(sessionId),
+      ensureAgent: async sessionId => await this.ensureAgent(sessionId),
       candidates: () => this.candidates(),
       defaults: this.config.context,
       maxEventsPerSnapshot: this.config.maxEventsPerSnapshot,
@@ -942,7 +999,7 @@ export class ContextGate extends TypertRemoteService {
     })
     const engine = new TimeEngine({
       store,
-      deliver: async (sessionId, input) => await bus.deliverDirect(sessionId, input),
+      deliver: async (sessionId, input) => await bus.deliverNow(sessionId, input),
       onError: (message) => { this.ctx.logger.warn(`context-gate: ${message}`) },
       maxTimersPerSession: this.config.maxTimersPerSession,
       maxPresets: this.config.maxPresets,
@@ -1152,11 +1209,9 @@ export class ContextGate extends TypertRemoteService {
   /** Queue one completed-turn assistant message for its subscriber. */
   private async deliverTurn(delivery: TurnDelivery): Promise<{
     readonly accepted: boolean
-    readonly eventId?: string
-    readonly queued?: boolean
     readonly duplicate?: boolean
   }> {
-    const eventId = await this.requireBus().deliverDirect(delivery.subscriberSessionId, {
+    await this.requireBus().deliverNow(delivery.subscriberSessionId, {
       kind: TURN_MESSAGE_KIND,
       source: TURN_MESSAGE_SOURCE,
       summary: `来自会话 ${delivery.sourceSessionId} 的 turn ${String(delivery.turn)} 消息`,
@@ -1168,11 +1223,8 @@ export class ContextGate extends TypertRemoteService {
       },
       content: [{ type: 'text', text: delivery.message.text }],
       active: delivery.active,
-      dedupeKey: delivery.dedupeKey,
     })
-    return eventId === undefined
-      ? { accepted: true, duplicate: true }
-      : { accepted: true, eventId, queued: this.agentOf(delivery.subscriberSessionId) === undefined }
+    return { accepted: true }
   }
 
   /** Convert a turn-engine refusal into the ContextGate wire vocabulary. */
@@ -1388,6 +1440,40 @@ export class ContextGate extends TypertRemoteService {
   }
 
   /**
+   * Resolve a live Agent, loading the persisted Session through the Host
+   * Session controller when it is not currently open. Direct delivery uses
+   * this: a group member is never classified as an offline queue target.
+   */
+  private async ensureAgent(sessionId: string): Promise<Agent> {
+    const live = this.agentOf(sessionId)
+    if (live !== undefined) return live
+    const controller = this.ctx.get('sessionController') as {
+      resolveAgent?(id: SessionId): Promise<
+        | { readonly agent: Agent; readonly error?: undefined }
+        | { readonly agent?: undefined; readonly error: { readonly message?: string; readonly code?: string } }
+      >
+    } | undefined
+    if (controller?.resolveAgent === undefined) {
+      throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} cannot be loaded; session-controller has no resolveAgent`, { sessionId })
+    }
+    let resolved: Awaited<ReturnType<NonNullable<typeof controller.resolveAgent>>>
+    try {
+      resolved = await controller.resolveAgent(SessionId(sessionId))
+    } catch (error: unknown) {
+      throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} could not be loaded: ${describeError(error)}`, {
+        sessionId,
+      })
+    }
+    if (resolved.agent === undefined) {
+      throw new ContextGateError('SESSION_NOT_FOUND', resolved.error.message
+        ?? `session ${JSON.stringify(sessionId)} could not be loaded`, {
+        sessionId, ...(resolved.error.code === undefined ? {} : { reason: resolved.error.code }),
+      })
+    }
+    return resolved.agent
+  }
+
+  /**
    * Validate a Session identity for group management. A blank or cold Session
    * has no live Agent, so this accepts any Session the Host catalog still
    * knows; group state is not message history and must work before the first turn.
@@ -1503,6 +1589,81 @@ export class ContextGate extends TypertRemoteService {
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizeDefinitionKind(kind: string): ContextDefinitionKind {
+  if (kind === 'timer' || kind === 'absence' || kind === 'rule') return kind
+  throw new ContextGateError('PARAM_INVALID', `definition kind ${JSON.stringify(kind)} must be timer, absence, or rule`, { kind })
+}
+
+function scheduleSummary(schedule: TimerInstance['schedule']): string {
+  switch (schedule.kind) {
+    case 'once': return `一次性 ${new Date(schedule.at).toISOString()}`
+    case 'after': return `延时 ${String(Math.round(schedule.afterMs / 1000))} 秒`
+    case 'seconds': return `每 ${String(schedule.everySeconds)} 秒`
+    case 'rrule': return `RRULE ${schedule.rrule.replaceAll('\n', ' ')}`
+  }
+}
+
+function remainingFires(maxFires: number | undefined, firedCount: number | undefined): number | undefined {
+  return maxFires === undefined || maxFires <= 0 ? undefined : Math.max(0, maxFires - (firedCount ?? 0))
+}
+
+function timerSummary(timer: TimerInstance): ContextDefinitionSummary {
+  const remaining = remainingFires(timer.maxFires, timer.firedCount)
+  return {
+    id: timer.id,
+    kind: 'timer',
+    name: timer.name,
+    enabled: timer.enabled,
+    status: timer.pendingRetire !== undefined ? '等待最终事件回收' : timer.enabled ? '启用' : '暂停',
+    summary: scheduleSummary(timer.schedule),
+    ...(timer.nextDueAt === null ? {} : { nextDueAt: timer.nextDueAt }),
+    firedCount: timer.firedCount,
+    ...(remaining === undefined ? {} : { remainingFires: remaining }),
+    ...(timer.tag === undefined ? {} : { tag: timer.tag }),
+    ownerSessionId: timer.ownerSessionId,
+    ...(timer.createdBySessionId === undefined ? {} : { createdBySessionId: timer.createdBySessionId }),
+  }
+}
+
+function absenceSummary(absence: AbsenceTimer): ContextDefinitionSummary {
+  const remaining = remainingFires(absence.maxFires, absence.firedCount)
+  return {
+    id: absence.id,
+    kind: 'absence',
+    name: absence.name ?? '(未命名)',
+    enabled: absence.enabled,
+    status: !absence.enabled ? '暂停' : absence.fired ? '已触发，待重新武装' : '启用',
+    summary: `安静 ${String(Math.round(absence.quietMs / 1000))} 秒 · ${absence.kinds.join(', ') || '全部事件'}`,
+    firedCount: absence.firedCount ?? 0,
+    ...(remaining === undefined ? {} : { remainingFires: remaining }),
+    ...(absence.tag === undefined ? {} : { tag: absence.tag }),
+    ownerSessionId: absence.ownerSessionId,
+    ...(absence.createdBySessionId === undefined ? {} : { createdBySessionId: absence.createdBySessionId }),
+  }
+}
+
+function ruleSummary(rule: EventRule): ContextDefinitionSummary {
+  const remaining = remainingFires(rule.maxFires, rule.fireCount)
+  const trigger = rule.trigger.kind === 'time' ? 'time'
+    : rule.trigger.kind === 'absence' ? 'absence'
+      : rule.trigger.kind === 'internal' ? `internal ${rule.trigger.event}`
+        : rule.trigger.kind
+  return {
+    id: rule.id,
+    kind: 'rule',
+    name: rule.name,
+    enabled: rule.enabled,
+    status: rule.pendingRetire !== undefined ? '等待最终事件回收' : rule.enabled ? '启用' : '暂停',
+    summary: trigger,
+    ...(rule.nextDueAt === undefined ? {} : { nextDueAt: rule.nextDueAt }),
+    firedCount: rule.fireCount,
+    ...(remaining === undefined ? {} : { remainingFires: remaining }),
+    ...(rule.tag === undefined ? {} : { tag: rule.tag }),
+    ownerSessionId: rule.ownerSessionId,
+    ...(rule.createdBySessionId === undefined ? {} : { createdBySessionId: rule.createdBySessionId }),
+  }
 }
 
 function summarizeSessionText(text: string): string {

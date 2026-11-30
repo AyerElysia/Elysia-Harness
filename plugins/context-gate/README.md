@@ -91,66 +91,53 @@ that final event settles (consumed, dropped, or TTL fallback).
 
 ## Model tools
 
+The final model-facing surface is nine tools:
+
 ```text
-timer_create  timer_list  timer_update  timer_pause  timer_cancel
-timer_preset_create  timer_preset_list  timer_preset_update  timer_preset_delete  timer_preset_adopt
-absence_create  absence_list  absence_update  absence_cancel
-event_rule_create  event_rule_list  event_rule_update  event_rule_test
-event_rule_pause  event_rule_resume  event_rule_cancel
-event_rule_subscribe  event_rule_unsubscribe
-session_list  session_read  session_send  session_create
-turn_subscribe  turn_unsubscribe  turn_list  turn_pause
-context_cleanup  context_events
+timer_create
+absence_create
+event_rule_create
+event_rule_test
+session_create
+session_list
+session_send
+context_list
+context_cancel
 ```
 
-Create tools return the created id in their message. List tools return
-operation fields (`id`, `name`, `state`, `nextDue`, `firedCount`,
-`remainingFires`, `tag`, `autoDelete`, `createdBySessionId`) and accept
-`limit`/`offset` paging. `session_*` is limited to the caller's session group;
-`session_list` names each member's id, title, running state, and creator;
-`session_read` renders every requested message and labels human input versus a
-cross-session message with its envelope; `session_send` names every target and
-failed reason, accepts `replyTo`, and accepts the `@group` alias only after
-`confirmGroup=true`; `session_create` returns the actual title, preset,
-workspace, creator, and whether its `initialMessage` was queued.
-`context_cleanup` removes definitions by kinds/name/tag or `testData`, keeping
-history, and `dryRun=true` previews matched ids, names, and owning session with
-its title without mutating. `context_events` is a read-only log query by
-session/kind/rule/outcome/time with a bounded limit and failure reasons.
+`context_list` accepts an optional `kind` (`timer`, `absence`, `rule`) and
+returns id, kind, name, enabled/status, schedule/summary, next due, fired and
+remaining counts, tag, owner, and creator. It covers definitions owned by the
+caller plus definitions the caller created for same-group sessions.
+`context_cancel` cancels exactly one definition by `kind` and `id`; the owner,
+the creator while still in the group, and the group owner are authorized.
 
-## Cross-session messages
+Preset management, turn subscriptions, the event log, bulk cleanup, session
+history, and session archive/delete remain available through the UI and Remote
+APIs even though they are no longer model tools.
 
-`session_send` and `session_create.initialMessage` never call
-`sessionController.prompt`. They create a `SessionMessageEnvelope`
-(`senderSessionId`, `senderTitle?`, `targetSessionId`, `messageId`,
-`conversationId`, `replyTo?`) and queue an `agent.session.message` event through
-ContextGate. A live target receives it at its next pre-step; a known but
-offline group member keeps it in the durable queue until it next runs. Sending
-never renames a target, so a blank title stays blank.
+## Direct delivery
 
-The Events view exposes a Turn subscription panel for selecting same-group
-sources, pausing, resuming, and removing subscriptions. `turn_subscribe` watches
-same-group source sessions. A subscription has one
-durable `{turn, seq}` cursor per source; on `turn/end` the engine extracts only
-assistant text inside that turn and queues it for the subscriber with a
-`TurnEnvelope` and ContextGate `delivered`/`consumed` logging. A restart resumes
-from the persisted cursors, a paused subscription keeps them, and a group change
-auto-disables the stale subscription.
+Every delivered message and definition is sent directly to a resolved or
+on-demand-loaded Agent. There is no offline target class, no retry queue, and
+no "next run" delivery. `session_send` reports success or a concrete failure per
+target. `@group` expands to every same-group member except the sender and sends
+without a confirmation parameter; an explicit self target is allowed.
 
-`session_read` recovers
-the envelope from the injected message source and distinguishes human input
-from a cross-session message; a reply can carry `replyTo` to preserve the
-thread. A known offline group member is also a valid target for timer, absence,
-and rule creation; those definitions fire into the same durable queue.
+A `SessionMessageEnvelope` carries `senderSessionId`, `senderTitle?`,
+`targetSessionId`, `messageId`, `conversationId`, and `replyTo?`.
+`conversationId` is the root message id: the first message is its own root, and
+a reply inherits the root it answers. `session_create` requires a non-empty
+`initialMessage` and hands it directly to the new session.
+
+The Events view exposes Turn subscriptions. The UI stores one durable
+`{turn, seq}` cursor per source; on `turn/end` it delivers only assistant text
+inside that turn with a `TurnEnvelope`. A restart resumes from persisted
+cursors, pause keeps them, and a group change disables the stale subscription.
+Turn delivery is direct as well.
 
 Session archive and delete are not exposed: the Host `SessionController` has no
-archive/delete operation (it exposes create, rename, fork, cancel, prompt, and
-queue mutation only), so ContextGate does not fake one.
-
-Every description states the semantic split: a pure time event uses `timer_*`;
-a condition or script over events uses `event_rule_*`. Chinese display names are
-supplied as tool metadata and registered with VillV-Helix when it is mounted.
-
+archive/delete operation, so ContextGate does not fake one.
 ## Modes
 
 Context Gate is a manager, not a standalone source. It has no manage switch.

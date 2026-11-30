@@ -56,6 +56,20 @@ export function testAgent(
  * @param step - step number inside the synthetic turn.
  * @returns the messages the gate injected after the proposed message.
  */
+/** Read and clear direct follow-up messages queued by the no-queue delivery path. */
+export function takeDirect(agent: Agent): readonly UserMessage[] {
+  const queued = [...agent.inbox.nextTurn, ...agent.inbox.nextStep]
+  agent.inbox.clear()
+  if (queued.length > 0) return queued
+  // A real loop may claim a waking follow-up immediately and commit it to the
+  // Session before the test reads the inbox. Read those relay messages back.
+  return agent.session.snapshotEvents()
+    .filter(event => event.type === 'user/message')
+    .map(event => event.data)
+    .filter((message): message is UserMessage => typeof message === 'object' && message !== null
+      && (message as { readonly source?: { readonly kind?: unknown } }).source?.kind === 'context-gate-context-relay')
+}
+
 export async function firePreStep(ctx: Context, agent: Agent, step = 1): Promise<StepResult> {
   const proposed = createUserMessage({ content: [{ type: 'text', text: `step ${String(step)}` }], source: { kind: 'user' } })
   const decision = await agentEvents(ctx, agent).waterfall(

@@ -259,7 +259,7 @@ SessionGroup
 
 群组边界：
 
-- `session_list` / `session_read` / `session_send` / `session_create` 只在当前群组内；
+- `session_list` / `session_send` / `session_create` 只在当前群组内；
 - `session_send` 发给同群组的一个或多个会话，不再逐会话配置订阅；
 - `session_create` 支持群组、预设、工作区、标题和宿主支持的模型配置；
 - turn 订阅来源只能选择同群组会话；
@@ -361,10 +361,10 @@ updatedAt
 - timer/absence/rule 工具和面板编辑；
 - manager 类型、限流和状态 v2 迁移；
 - 会话群组数据与群组管理页；
-- `session_list` / `session_read` / `session_send` / `session_create`；
+- `session_list` / `session_send` / `session_create`；
 - 跨会话 `targetSession` 和群组越权校验；
-- turn 订阅引擎（每来源独立 cursor、`turn/end` 完成边界、重启/离线安全）；
-- `turn_subscribe` / `turn_unsubscribe` / `turn_list` / `turn_pause` 工具；
+- turn 订阅引擎（每来源独立 cursor、`turn/end` 完成边界、重启安全）；
+- Turn 订阅的 UI/Remote 入口（模型面不再暴露 turn 工具）；
 - 无群组会话隐藏 ContextGate 三视图；
 - 新建会话的紧凑群组选择器（默认无群组，选择后归属真实新会话）。
 

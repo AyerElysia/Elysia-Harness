@@ -17,7 +17,7 @@ import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, EventQueryFilter, EventQueryResult, EventRule, EventRuleDraft, EventRulePatch, EventParameterValues,
   RuleCondition, RuleScript, RuleTestResult, RuleTrigger, TimerDraft, TimerInstance, TimerPatch, TimerPreset,
   TimerSchedule, TimerSnapshot, CleanupFilter, CleanupKind, CleanupResult, SessionCreateResult, SessionInfo,
-  SessionMessage, SessionSendResult,
+  SessionMessage, SessionSendResult, ContextCancelResult, ContextDefinitionKind, ContextDefinitionSummary,
 } from './types.ts'
 import type {
   TurnSubscriptionRecord, TurnUnsubscribeResult, TurnWatcherView,
@@ -102,43 +102,36 @@ export interface ContextGateToolManager {
   cleanup(sessionId: string, filter: CleanupFilter): Promise<CleanupResult>
   /** Read-only recent event log query. */
   events(sessionId: string, filter: EventQueryFilter): Promise<EventQueryResult>
+  /** Unified timer/absence/rule definitions visible to the caller. */
+  contextList(sessionId: string, kind?: ContextDefinitionKind): Promise<readonly ContextDefinitionSummary[]>
+  /** Cancel exactly one timer/absence/rule. */
+  contextCancel(sessionId: string, kind: ContextDefinitionKind, id: string): Promise<ContextCancelResult>
 }
+
+/** The final model-facing ContextGate surface. */
+const MODEL_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'timer_create',
+  'absence_create',
+  'event_rule_create',
+  'event_rule_test',
+  'session_create',
+  'session_list',
+  'session_send',
+  'context_list',
+  'context_cancel',
+])
 
 /** Chinese display name of every tool, registered with the orchestrator when present. */
 export const TOOL_NAME_ZH: Readonly<Record<string, string>> = {
   timer_create: '创建定时器',
-  timer_list: '列出定时器',
-  timer_update: '修改定时器',
-  timer_pause: '暂停或恢复定时器',
-  timer_cancel: '取消定时器',
-  timer_preset_create: '创建定时预设',
-  timer_preset_list: '列出定时预设',
-  timer_preset_update: '修改定时预设',
-  timer_preset_delete: '删除定时预设',
-  timer_preset_adopt: '采用定时预设',
   absence_create: '创建安静提醒',
-  absence_list: '列出安静提醒',
-  absence_update: '修改安静提醒',
-  absence_cancel: '取消安静提醒',
   event_rule_create: '创建事件规则',
-  event_rule_list: '列出事件规则',
-  event_rule_update: '修改事件规则',
   event_rule_test: '测试事件规则',
-  event_rule_pause: '暂停事件规则',
-  event_rule_resume: '恢复事件规则',
-  event_rule_cancel: '取消事件规则',
-  event_rule_subscribe: '订阅规则生成事件',
-  event_rule_unsubscribe: '取消订阅规则生成事件',
-  session_list: '列出会话群组成员',
-  session_read: '读取会话历史',
-  session_send: '发送会话消息',
   session_create: '创建会话',
-  turn_subscribe: '订阅会话 turn 消息',
-  turn_unsubscribe: '取消 turn 消息订阅',
-  turn_list: '查看 turn 消息订阅',
-  turn_pause: '暂停或恢复 turn 消息订阅',
-  context_cleanup: '批量清理定义',
-  context_events: '查询事件日志',
+  session_list: '列出会话群组成员',
+  session_send: '发送会话消息',
+  context_list: '查看定义列表',
+  context_cancel: '取消一个定义',
 }
 
 /** Standard tool output declaration. */
@@ -727,17 +720,16 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_send',
-      '向当前会话群组内一个或多个会话发送跨会话消息。消息先进入 ContextGate 队列再投递：离线但在群组内的会话也会接受并保留，等它下次运行时注入；不会改写目标会话标题。targets 可包含 "@group" 表示群组内除自己外的全部成员，必须再传 confirmGroup=true 确认。跨群组目标会被拒绝。可用 replyTo 引用上一条消息的 messageId。',
+      '向当前会话群组内一个或多个会话直接发送跨会话消息并唤醒目标；不再排队等待“下次运行”。失败会立即按目标返回原因。不会改写目标会话标题。targets 可包含 "@group"，表示当前群组内除自己外的全部成员，会直接群发并唤醒所有目标。允许把自己作为 target。可用 replyTo 引用上一条消息的 messageId；首条消息的 messageId 会成为 conversationId 根。',
       {
         targets: {
           type: 'array',
           required: true,
           items: { type: 'string' },
-          description: '目标会话 id 列表；可包含 "@group" 表示群组内除自己外的所有成员（需 confirmGroup=true）。',
+          description: '目标会话 id 列表；可包含 "@group" 表示群组内除自己外的所有成员，直接群发，不再需要确认参数。',
         },
         text: { type: 'string', required: true, description: '发送的正文。' },
-        replyTo: { type: 'string', description: '可选：要回复的上一条消息 messageId，用于保留会话轨迹。' },
-        confirmGroup: { type: 'boolean', description: 'targets 含 "@group" 时必须为 true 才会真正群发；否则只返回将发送的成员列表。' },
+        replyTo: { type: 'string', description: '可选：要回复的上一条消息 messageId；回复继承该线程的根 conversationId。' },
       },
       async (args, exec) => {
         try {
@@ -749,18 +741,8 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           if (wantsGroup) {
             const members = await manager.sessionList(caller, exec.signal)
             const groupTargets = members.map(member => member.sessionId).filter(id => id !== caller)
-            const preview = members
-              .filter(member => member.sessionId !== caller)
-              .map(member => `${member.sessionId}${member.title === undefined ? '' : `「${member.title}」`}`)
-            if (args['confirmGroup'] !== true) {
-              return {
-                message: `@group 将向当前会话群组的 ${String(groupTargets.length)} 个其他成员群发：${preview.join('、') || '（无）'}。`
-                  + '这是群发操作，本次未发送；请带上 confirmGroup=true 再调用。',
-                data: json({ requiresConfirmation: true, groupMembers: members }),
-              }
-            }
             targets = [...new Set([...targets, ...groupTargets])]
-            groupNote = `（@group 群发已确认，成员 ${String(groupTargets.length)} 个）`
+            groupNote = `（@group 直接群发 ${String(groupTargets.length)} 个其他成员）`
             if (targets.length === 0) return { message: '当前群组没有其他成员，未发送。' }
           }
           const replyTo = optionalString(args, 'replyTo')
@@ -770,8 +752,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
           const lines = results.map((result) => {
             const title = result.title === undefined ? '' : `「${result.title}」`
             if (result.accepted) {
-              const delivery = result.offline === true ? '已入队（目标离线，等待下次运行）' : '已入队'
-              return `- 成功 ${result.sessionId}${title} · ${delivery}${result.messageId === undefined ? '' : ` · messageId=${result.messageId}`}`
+              return `- 成功 ${result.sessionId}${title} · 已直接送达${result.messageId === undefined ? '' : ` · messageId=${result.messageId}`}`
             }
             return `- 失败 ${result.sessionId}${title}：${result.error ?? '未知原因'}`
           })
@@ -790,7 +771,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_create',
-      '创建一个新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题、宿主支持的模型设置，以及一条会立即入队的初始消息（让新会话成为可见对话）。无群组时创建无群组会话。结果会记录创建者会话。',
+      '创建一个带初始消息的新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。initialMessage 必填并直接唤醒新会话，不再创建空白会话。无群组时创建无群组会话。结果会记录创建者会话。',
       {
         group: { type: 'string', description: '会话群组 id；只能选择当前群组。' },
         preset: { type: 'string', description: 'agent preset id；省略使用宿主默认。' },
@@ -800,10 +781,12 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         provider: { type: 'string', description: '可选的模型 provider；与 model 同时提供。' },
         model: { type: 'string', description: '可选的模型 id；与 provider 同时提供。' },
         reasoningEffort: { type: 'string', description: '可选的推理强度；宿主支持时生效。' },
-        initialMessage: { type: 'string', description: '可选：创建后立即入队的一条消息，使新会话可见并开始对话。' },
+        initialMessage: { type: 'string', required: true, description: '必填：创建后立即直接唤醒新会话的首条消息；不能为空。' },
       },
       async (args, exec) => {
         try {
+          const initialMessage = optionalString(args, 'initialMessage')
+          if (initialMessage === undefined) throw new ContextGateError('PARAM_INVALID', 'initialMessage 必填且不能为空')
           const result = await manager.sessionCreate(sessionOf(exec), {
             ...(args['group'] === undefined ? {} : { group: String(args['group']) }),
             ...(args['preset'] === undefined ? {} : { preset: String(args['preset']) }),
@@ -813,7 +796,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['provider'] === undefined ? {} : { provider: String(args['provider']) }),
             ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
             ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
-            ...(args['initialMessage'] === undefined ? {} : { initialMessage: String(args['initialMessage']) }),
+            initialMessage,
           }, exec.signal)
           return {
             message: `已创建会话 ${result.sessionId}`
@@ -822,7 +805,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
               + `${result.workspace === undefined ? '' : ` · 工作区 ${result.workspace}`}`
               + `${result.groupId === undefined ? ' · 无群组' : ` · 群组 ${result.groupId}`}`
               + `${result.createdBySessionId === undefined ? '' : ` · 创建者 ${result.createdBySessionId}`}`
-              + `${result.initialMessageQueued === true ? ' · 初始消息已入队' : ''}`
+              + `${result.initialMessageQueued === true ? ' · 初始消息已直接送达' : ''}`
               + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
             data: json(result),
           }
@@ -996,6 +979,48 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         }
       },
     ),
+    tool(
+      'context_list',
+      '列出当前会话的定义，以及自己替同群组其他会话创建的定时器、安静提醒和事件规则。可按 kind 过滤；返回 id、状态、计划/摘要、下次触发、已触发/剩余次数、tag、owner 和创建者。',
+      {
+        kind: {
+          type: 'string',
+          description: '可选：timer / absence / rule；省略列出全部。',
+        },
+      },
+      async (args, exec) => {
+        try {
+          const kind = args['kind'] === undefined ? undefined : definitionKind(args['kind'])
+          const rows = await manager.contextList(sessionOf(exec), kind)
+          return {
+            message: formatContextDefinitions(rows),
+            data: json({ definitions: rows }),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
+    tool(
+      'context_cancel',
+      '按 kind 和 id 取消单个定时器、安静提醒或事件规则。授权者为定义所有者、创建者（且仍同群组）或群组所有者；不按 name/tag 批量删除。',
+      {
+        kind: { type: 'string', required: true, description: 'timer / absence / rule。' },
+        id: { type: 'string', required: true, description: '要取消的定义 id。' },
+      },
+      async (args, exec) => {
+        try {
+          const kind = definitionKind(args['kind'])
+          const result = await manager.contextCancel(sessionOf(exec), kind, String(args['id']))
+          return {
+            message: `已取消 ${result.kind} 「${result.id}」（owner ${result.ownerSessionId}）。`,
+            data: json(result),
+          }
+        } catch (error: unknown) {
+          refusal(error)
+        }
+      },
+    ),
   ]
 }
 
@@ -1005,12 +1030,33 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
  * @param manager - the manager the tools use.
  */
 export function registerContextGateTools(ctx: Context, manager: ContextGateToolManager): void {
-  const definitions = buildContextGateTools(manager)
+  const definitions = buildContextGateTools(manager).filter(definition => MODEL_TOOL_NAMES.has(definition.name))
   ctx.inject(['tools'], (scoped) => {
     for (const definition of definitions) {
       scoped.effect(() => scoped.tools.register(definition), `context-gate.tool.${definition.name}`)
     }
   })
+}
+
+function definitionKind(value: unknown): ContextDefinitionKind {
+  if (typeof value !== 'string') throw new ContextGateError('PARAM_INVALID', 'kind must be timer, absence, or rule')
+  const kind = value.trim()
+  if (kind === 'timer' || kind === 'absence' || kind === 'rule') return kind
+  throw new ContextGateError('PARAM_INVALID', `kind ${JSON.stringify(value)} must be timer, absence, or rule`)
+}
+
+function formatContextDefinitions(rows: readonly ContextDefinitionSummary[]): string {
+  if (rows.length === 0) return '当前会话没有可见的定时器、安静提醒或事件规则。'
+  const lines = [`共有 ${String(rows.length)} 个定义：`]
+  for (const row of rows) {
+    const due = row.nextDueAt === undefined ? '' : ` · 下次 ${new Date(row.nextDueAt).toISOString()}`
+    const fired = row.firedCount === undefined ? '' : ` · 已触发 ${String(row.firedCount)}`
+    const remaining = row.remainingFires === undefined ? '' : ` · 剩余 ${String(row.remainingFires)}`
+    const tag = row.tag === undefined ? '' : ` · tag=${row.tag}`
+    const creator = row.createdBySessionId === undefined ? '' : ` · 创建者 ${row.createdBySessionId}`
+    lines.push(`- ${row.kind} ${row.id}「${row.name}」 ${row.status} · ${row.summary}${due}${fired}${remaining}${tag} · owner ${row.ownerSessionId}${creator}`)
+  }
+  return lines.join('\n')
 }
 
 function formatTurnList(result: {

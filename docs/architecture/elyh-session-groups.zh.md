@@ -128,11 +128,10 @@ targetSession?: sessionId
 
 ### 6.2 Session 工具
 
-Session-Communication 已并入 ContextGate。工具包括：
+Session-Communication 已并入 ContextGate。模型工具只保留：
 
 ```text
 session_list
-session_read
 session_send
 session_create
 ```
@@ -140,10 +139,12 @@ session_create
 语义：
 
 - `session_list` 只列出当前会话所在群组的成员，不返回其他群组的会话；
-- `session_read` 只读当前群组内会话的可见历史；
-- `session_send` 可以发送给群组内一个或多个会话，不再需要逐会话配置订阅；
-- `session_create` 创建的新会话默认加入当前群组；也可以显式选择当前群组内的群组参数；
-- 跨群组目标一律拒绝，并返回 `SESSION_OUT_OF_GROUP` 或等价的明确错误。
+- `session_send` 直接解析或加载目标 Agent 后投递并唤醒，不排队等待“下次运行”；失败立即按目标返回原因；
+- `targets: ["@group"]` 直接发给群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式自发送；
+- `conversationId` 使用根消息的 `messageId`，回复继承根；
+- `session_create` 必须带非空 `initialMessage`，创建后直接唤醒新会话；默认加入当前群组；
+- 跨群组目标一律拒绝，并返回 `SESSION_OUT_OF_GROUP` 或等价的明确错误；
+- `session_read` 不再是模型工具，由对话页承接历史查看。
 
 `session_create` 的会话基本配置：
 

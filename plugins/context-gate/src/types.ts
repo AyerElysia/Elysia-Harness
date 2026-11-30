@@ -793,9 +793,9 @@ export interface SessionInfo {
  * Traceability envelope of one cross-session message.
  *
  * Every direct `session_send` and every `session_create.initialMessage`
- * carries one. `conversationId` is the session group id when the two sessions
- * share one, otherwise the target session id, so a reply can reference the
- * exchange without a separate thread table.
+ * carries one. `conversationId` is the root message id: a first message uses
+ * its own `messageId`, and a reply inherits the root it answers. This makes a
+ * thread independent of the session group and gives the model a stable key.
  */
 export interface SessionMessageEnvelope {
   /** `turn` marks a completed-turn delivery; omitted for a direct send. */
@@ -829,18 +829,14 @@ export interface SessionMessage {
   readonly envelope?: SessionMessageEnvelope
 }
 
-/** Result of one cross-session send. */
+/** Result of one direct cross-session send. */
 export interface SessionSendResult {
   readonly sessionId: string
   readonly title?: string
   readonly accepted: boolean
   readonly error?: string
-  /** Envelope identity of the queued message, when it was accepted. */
+  /** Envelope identity of the delivered message, when accepted. */
   readonly messageId?: string
-  /** True when the message waits in a durable queue for delivery. */
-  readonly queued?: boolean
-  /** True when the target session had no live Agent at send time. */
-  readonly offline?: boolean
 }
 
 /** Result of one session creation. */
@@ -855,12 +851,39 @@ export interface SessionCreateResult {
   readonly title?: string
   /** Session that requested the creation. */
   readonly createdBySessionId?: string
-  /** True when `initialMessage` was queued for the new session. */
+  /** True when the required initial message was handed to the new session. */
   readonly initialMessageQueued?: boolean
   readonly warnings?: readonly string[]
 }
 
 /** Definition kinds bulk cleanup may remove. */
+export type ContextDefinitionKind = 'timer' | 'absence' | 'rule'
+
+/** One timer/absence/rule visible through the unified context tools. */
+export interface ContextDefinitionSummary {
+  readonly id: string
+  readonly kind: ContextDefinitionKind
+  readonly name: string
+  readonly enabled: boolean
+  /** Human-readable state, including pending retirement when present. */
+  readonly status: string
+  /** One-line scheduling/trigger summary. */
+  readonly summary: string
+  readonly nextDueAt?: number
+  readonly firedCount?: number
+  readonly remainingFires?: number
+  readonly tag?: string
+  readonly ownerSessionId: string
+  readonly createdBySessionId?: string
+}
+
+/** Result of cancelling exactly one context definition. */
+export interface ContextCancelResult {
+  readonly kind: ContextDefinitionKind
+  readonly id: string
+  readonly ownerSessionId: string
+}
+
 export type CleanupKind = 'timer' | 'preset' | 'absence' | 'rule'
 
 /** Cleanup selector. Empty filters remove nothing unless `testData` is true. */
@@ -948,6 +971,8 @@ export interface GateDocument {
   readonly settings?: GateSettings
   /** Group-scoped turn subscriptions and their per-source cursors. */
   readonly turnSubscriptions?: readonly TurnSubscriptionRecord[]
+  /** Message-id to root-message-id map for cross-session reply threads. */
+  readonly messageRoots?: Readonly<Record<string, string>>
   /** ISO timestamp of the last committed write. */
   readonly updatedAt: string
 }

@@ -16,7 +16,7 @@ import * as gate from '../src/index.ts'
 import { ruleKind } from '../src/rules.ts'
 import { ContextGateStore } from '../src/state.ts'
 import { TimeEngine } from '../src/time-engine.ts'
-import { firePreStep, sleep, textOf } from './helpers.ts'
+import { takeDirect, sleep, textOf } from './helpers.ts'
 
 interface Env {
   readonly ctx: Context
@@ -51,18 +51,11 @@ describe('deferred auto-delete', () => {
       name: '一次性定时', content: '只此一次', afterSeconds: 0.1, maxFires: 1, autoDelete: true, wake: false,
     })
     await sleep(250)
-    const before = await env.ctx.contextGate.timers('s1')
-    const pending = before.timers.find(entry => entry.id === timer.id)
-    expect(pending).toBeTruthy()
-    expect(pending?.pendingRetire?.eventId).toBeTruthy()
-    const logBefore = await env.ctx.contextGate.list('s1')
-    expect(hasOutcome(logBefore.events, 'agent.timer', 'delivered')).toBe(true)
-    expect(hasOutcome(logBefore.events, 'agent.timer', 'consumed')).toBe(false)
-
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('只此一次')
     expect((await env.ctx.contextGate.timers('s1')).timers.find(entry => entry.id === timer.id)).toBeUndefined()
     const logAfter = await env.ctx.contextGate.list('s1')
+    expect(hasOutcome(logAfter.events, 'agent.timer', 'delivered')).toBe(true)
     expect(hasOutcome(logAfter.events, 'agent.timer', 'consumed')).toBe(true)
   })
 
@@ -99,16 +92,11 @@ describe('deferred auto-delete', () => {
     })
     const kind = ruleKind(rule.id)
     await sleep(350)
-    const rulesBefore = await env.ctx.contextGate.rulesFor('s1')
-    expect(rulesBefore.find(entry => entry.id === rule.id)?.pendingRetire?.eventId).toBeTruthy()
-    const logBefore = await env.ctx.contextGate.list('s1')
-    expect(hasOutcome(logBefore.events, kind, 'delivered')).toBe(true)
-    expect(hasOutcome(logBefore.events, kind, 'consumed')).toBe(false)
-
-    const { injected } = await firePreStep(env.ctx, env.agent)
+    const injected = takeDirect(env.agent)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('一次性规则正文')
     expect((await env.ctx.contextGate.rulesFor('s1')).find(entry => entry.id === rule.id)).toBeUndefined()
     const logAfter = await env.ctx.contextGate.list('s1')
+    expect(hasOutcome(logAfter.events, kind, 'delivered')).toBe(true)
     expect(hasOutcome(logAfter.events, kind, 'consumed')).toBe(true)
     expect(logAfter.contexts.some(entry => entry.kind === kind)).toBe(false)
   })
@@ -123,8 +111,7 @@ describe('deferred auto-delete', () => {
       name: '发给二会话', content: '跨会话终局正文', afterSeconds: 0.1, maxFires: 1, autoDelete: true, wake: false,
     }, 's2')
     await sleep(250)
-    expect((await env.ctx.contextGate.timers('s2')).timers.find(entry => entry.id === timer.id)?.pendingRetire).toBeTruthy()
-    const { injected } = await firePreStep(env.ctx, second)
+    const injected = takeDirect(second)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('跨会话终局正文')
     expect((await env.ctx.contextGate.timers('s2')).timers.find(entry => entry.id === timer.id)).toBeUndefined()
     expect(hasOutcome((await env.ctx.contextGate.list('s2')).events, 'agent.timer', 'consumed')).toBe(true)

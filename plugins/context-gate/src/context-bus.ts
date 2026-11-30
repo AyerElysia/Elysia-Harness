@@ -75,6 +75,11 @@ export interface ContextBusOptions {
   readonly store: ContextGateStore
   /** Live-agent lookup; a persisted session has no Agent. */
   readonly agentOf: (sessionId: string) => ContextAgent | undefined
+  /**
+   * Resolve or load one Agent by session id. Direct delivery uses this so a
+   * cold group member is opened on demand instead of being classified offline.
+   */
+  readonly ensureAgent?: (sessionId: string) => Promise<ContextAgent>
   /** Every session a publication may target. */
   readonly candidates: () => readonly string[]
   /** Traffic defaults. */
@@ -215,6 +220,81 @@ export class ContextBus {
   /** Whether one kind is registered. */
   hasKind(kind: string): boolean {
     return this.kinds.has(kind)
+  }
+
+  /**
+   * Deliver one owner-only event directly into a resolved Agent's inbox. No
+   * queue, no retry, and no offline state: a cold Session is loaded first and
+   * a failure is raised to the caller.
+   * @param sessionId - receiving session.
+   * @param input - event to inject.
+   * @returns the event id after the follow-up was accepted.
+   */
+  async deliverNow(sessionId: string, input: DirectEventInput): Promise<undefined> {
+    const event = this.normalizeDirect(input)
+    await this.deliverEventNow(sessionId, event)
+    return undefined
+  }
+
+  /**
+   * Publish one event directly to every currently subscribed and visible
+   * Session. This is the rule-path counterpart to {@link deliverNow}: no queue,
+   * no TTL, no retry, and a failure is counted per recipient.
+   */
+  async publishNow(input: ContextEventInput): Promise<PublishReceipt> {
+    const kind = this.kinds.get(input.kind)
+    if (kind === undefined) {
+      throw new ContextGateError('CONTEXT_UNKNOWN', `context kind ${JSON.stringify(input.kind)} is not registered in this Host`, {
+        eventKind: input.kind,
+      })
+    }
+    const event = this.normalize(input, kind)
+    await this.options.store.noteKindsSeen([event.kind], Date.now())
+    const receipt: { eventId: string; delivered: number; suppressed: number; failed: number } = {
+      eventId: event.id, delivered: 0, suppressed: 0, failed: 0,
+    }
+    for (const candidate of this.options.candidates()) {
+      if (!this.subscribed(candidate, event.kind) || !visibleTo(event.visibility, candidate)) {
+        receipt.suppressed += 1
+        continue
+      }
+      try {
+        await this.deliverEventNow(candidate, event)
+        receipt.delivered += 1
+        await this.log(candidate, 'published', `from ${event.source}: ${event.summary}`, event)
+      } catch (error: unknown) {
+        receipt.failed += 1
+        await this.log(candidate, 'failed', `direct publish failed: ${describeError(error)}`, event)
+      }
+    }
+    return receipt
+  }
+
+  /** Deliver one already-normalized event directly to one Agent. */
+  private async deliverEventNow(sessionId: string, event: ContextEvent): Promise<void> {
+    const agent = this.options.ensureAgent === undefined
+      ? this.options.agentOf(sessionId)
+      : await this.options.ensureAgent(sessionId)
+    if (agent === undefined) {
+      throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} cannot be loaded`, { sessionId })
+    }
+    const envelope = sessionEnvelopeSection(event)
+    const source = {
+      kind: RELAY_SOURCE,
+      form: 'snapshot' as const,
+      sections: [
+        { name: `${RELAY_SECTION}:${event.kind}`, text: renderEvent(event) },
+        ...(envelope === undefined ? [] : [envelope]),
+      ],
+    } as const
+    const content: ContentBlock[] = [{
+      type: 'text',
+      text: `[context] ${event.summary}`,
+    }, ...(event.content ?? [])]
+    agent.followup(createUserMessage({ content, source }))
+    await this.log(sessionId, 'delivered', `direct ${event.kind} ${event.id}`, event)
+    await this.log(sessionId, 'consumed', `direct ${event.id}`, event)
+    await this.settle('consumed', event)
   }
 
   /**
@@ -383,6 +463,24 @@ export class ContextBus {
     await this.log(sessionId, 'delivered', `queue accepted ${event.kind} ${event.id}`, event)
     if (event.active) this.schedule(sessionId)
     return id
+  }
+
+  /** Normalize one direct event without touching a queue. */
+  private normalizeDirect(input: DirectEventInput): ContextEvent {
+    const now = Date.now()
+    return {
+      id: crypto.randomUUID(),
+      kind: input.kind,
+      source: input.source,
+      summary: input.summary,
+      ...(input.params === undefined ? {} : { params: cloneJson(input.params, input.kind) }),
+      ...(input.content === undefined ? {} : { content: input.content }),
+      visibility: {},
+      active: input.active,
+      dedupeKey: input.dedupeKey ?? '',
+      ttlMs: input.ttlMs ?? this.options.defaults.ttlMs,
+      createdAt: now,
+    }
   }
 
   /**

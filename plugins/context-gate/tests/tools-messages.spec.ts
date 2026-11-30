@@ -130,6 +130,12 @@ function fakeManager(sent: SentCall[]): ContextGateToolManager {
         truncated: false,
       }
     },
+    async contextList() {
+      return [{ id: 'timer-1', kind: 'timer' as const, name: '喝水', enabled: true, status: '启用', summary: '每 60 秒', ownerSessionId: 's1' }]
+    },
+    async contextCancel(_sessionId: string, kind: 'timer' | 'absence' | 'rule', id: string) {
+      return { kind, id, ownerSessionId: 's1' }
+    },
   }
 }
 
@@ -241,18 +247,14 @@ describe('tool message usability', () => {
     expect(message).toContain('失败 s3')
   })
 
-  it('requires explicit confirmation before an @group send', async () => {
+  it('sends @group directly without a confirmation flag', async () => {
     const sent: SentCall[] = []
     const manager = fakeManager(sent)
-    const preview = await run(manager, 'session_send', { targets: ['@group'], text: 'hi' })
-    expect(preview.message).toContain('@group')
-    expect(preview.message).toContain('confirmGroup=true')
-    expect(sent).toHaveLength(0)
-
-    const confirmed = await run(manager, 'session_send', { targets: ['@group'], text: 'hi', confirmGroup: true })
+    const result = await run(manager, 'session_send', { targets: ['@group'], text: 'hi' })
+    expect(result.message).toContain('@group')
     expect(sent).toHaveLength(1)
     expect(sent[0]?.targets).toEqual(['s2'])
-    expect(confirmed.message).toContain('@group 群发已确认')
+    expect(result.message).toContain('直接群发')
   })
 
   it('previews cleanup matches without claiming a removal', async () => {
@@ -313,6 +315,15 @@ describe('tool message usability', () => {
     expect(message).toContain('人类第四条')
   })
 
+  it('lists and cancels one context definition through the unified tools', async () => {
+    const manager = fakeManager([])
+    const listed = await run(manager, 'context_list', { kind: 'timer' })
+    expect(listed.message).toContain('timer-1')
+    expect(listed.message).toContain('喝水')
+    const cancelled = await run(manager, 'context_cancel', { kind: 'timer', id: 'timer-1' })
+    expect(cancelled.message).toContain('已取消 timer')
+  })
+
   it('names the created rule id in the create reply', async () => {
     const message = (await run(fakeManager([]), 'event_rule_create', {
       name: '规则', trigger: { kind: 'internal', event: 'turn/start' }, contentTemplate: 'x',
@@ -322,13 +333,13 @@ describe('tool message usability', () => {
   })
 
   it('reports actual title, preset, and workspace after session creation', async () => {
-    const message = (await run(fakeManager([]), 'session_create', { title: '新会话' })).message
+    const message = (await run(fakeManager([]), 'session_create', { title: '新会话', initialMessage: '你好' })).message
     expect(message).toContain('s9')
     expect(message).toContain('实际标题')
     expect(message).toContain('preset-x')
     expect(message).toContain('/tmp/ws')
     expect(message).toContain('警告')
     expect(message).toContain('创建者 s1')
-    expect(message).toContain('初始消息已入队')
+    expect(message).toContain('初始消息已直接送达')
   })
 })

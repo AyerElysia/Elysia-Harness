@@ -83,28 +83,26 @@ export interface SessionCreateSpec {
   readonly provider?: string
   readonly model?: string
   readonly reasoningEffort?: string
-  /** Message queued into the new Session so it becomes a visible conversation. */
-  readonly initialMessage?: string
+  /** Required first message handed directly to the new Session. */
+  readonly initialMessage: string
 }
 
-/** One cross-session message handed to the queue-backed delivery sink. */
+/** One cross-session message handed to the direct delivery sink. */
 export interface SessionDeliveryRequest {
   readonly targetSessionId: string
   readonly envelope: SessionMessageEnvelope
   readonly text: string
 }
 
-/** Delivery accounting for one queued message. */
+/** Delivery accounting for one direct message. */
 export interface SessionDeliveryReceipt {
-  /** True when a durable queue accepted the message. */
-  readonly queued: boolean
-  /** True when the target had no live Agent at send time. */
-  readonly offline: boolean
+  /** True when the target Agent accepted the follow-up. */
+  readonly delivered: true
 }
 
 /** Optional composition seams; the Host service always supplies `deliver`. */
 export interface SessionToolsOptions {
-  /** Queue-backed delivery of one cross-session message. */
+  /** Direct delivery of one cross-session message; failures propagate immediately. */
   readonly deliver?: (request: SessionDeliveryRequest) => Promise<SessionDeliveryReceipt>
 }
 
@@ -196,12 +194,12 @@ export class SessionTools {
   }
 
   /**
-   * Queue one cross-session message into one or more group members.
+   * Directly deliver one cross-session message into one or more group members.
    *
-   * Delivery never calls `sessionController.prompt`: it enters the ContextGate
-   * queue first, so an offline target keeps the message durably and a live
-   * target receives it at its next pre-step. No send renames a target; a blank
-   * target title stays blank.
+   * Every target is resolved or loaded on demand; failures are returned per
+   * target and never become an offline queue entry. No send renames a target;
+   * a blank target title stays blank. A first message roots its conversation at
+   * its own messageId, while a reply inherits the stored root.
    * @param callerSessionId - sending session.
    * @param targets - target session ids.
    * @param text - message body.
@@ -225,27 +223,28 @@ export class SessionTools {
     }
     for (const target of unique) this.authorize(callerSessionId, target)
     const senderTitle = await this.titleOf(callerSessionId, signal)
-    const senderGroupId = this.store.groupOf(callerSessionId)
+    const replyRoot = replyTo === undefined ? undefined : this.store.messageRoot(replyTo) ?? replyTo
     const results: SessionSendResult[] = []
     for (const target of unique) {
       const title = await this.titleOf(target, signal)
+      const messageId = randomUUID()
+      const conversationId = replyRoot ?? messageId
       const envelope: SessionMessageEnvelope = {
         senderSessionId: callerSessionId,
         ...(senderTitle === undefined ? {} : { senderTitle }),
         targetSessionId: target,
-        messageId: randomUUID(),
-        conversationId: senderGroupId ?? target,
+        messageId,
+        conversationId,
         ...(replyTo === undefined ? {} : { replyTo }),
       }
       try {
-        const receipt = await this.deliver({ targetSessionId: target, envelope, text: content })
+        await this.store.rememberMessageRoot(messageId, conversationId)
+        await this.deliver({ targetSessionId: target, envelope, text: content })
         results.push({
           sessionId: target,
           ...(title === undefined ? {} : { title }),
           accepted: true,
-          messageId: envelope.messageId,
-          queued: receipt.queued,
-          offline: receipt.offline,
+          messageId,
         })
       } catch (error: unknown) {
         results.push({
@@ -259,7 +258,7 @@ export class SessionTools {
     return results
   }
 
-  /** Hand one message to the queue-backed sink, or refuse in a reduced composition. */
+  /** Hand one message to the direct sink, or refuse in a reduced composition. */
   private async deliver(request: SessionDeliveryRequest): Promise<SessionDeliveryReceipt> {
     const deliver = this.options.deliver
     if (deliver === undefined) {
@@ -271,6 +270,8 @@ export class SessionTools {
   /** Create one Session with the caller's group and the requested basics. */
   async create(callerSessionId: string, spec: SessionCreateSpec, signal: AbortSignal): Promise<SessionCreateResult> {
     signal.throwIfAborted()
+    const initialMessage = spec.initialMessage.trim()
+    if (initialMessage === '') throw new ContextGateError('SESSION_OUT_OF_GROUP', 'session_create requires a non-empty initialMessage')
     const callerGroup = this.store.groupOf(callerSessionId)
     let groupId = spec.group ?? callerGroup
     if (spec.group !== undefined && spec.group !== callerGroup) {
@@ -363,21 +364,22 @@ export class SessionTools {
     await this.store.setSessionCreatedBy(created.sessionId, callerSessionId)
     await this.store.noteSession(created.sessionId, Date.now())
     let initialMessageQueued = false
-    const initialMessage = spec.initialMessage?.trim() ?? ''
-    if (initialMessage !== '') {
+    {
       const senderTitle = await this.titleOf(callerSessionId, signal)
+      const messageId = randomUUID()
       const envelope: SessionMessageEnvelope = {
         senderSessionId: callerSessionId,
         ...(senderTitle === undefined ? {} : { senderTitle }),
         targetSessionId: created.sessionId,
-        messageId: randomUUID(),
-        conversationId: assignedGroupId ?? created.sessionId,
+        messageId,
+        conversationId: messageId,
       }
       try {
-        const receipt = await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage })
-        initialMessageQueued = receipt.queued
+        await this.store.rememberMessageRoot(messageId, messageId)
+        await this.deliver({ targetSessionId: created.sessionId, envelope, text: initialMessage })
+        initialMessageQueued = true
       } catch (error: unknown) {
-        warnings.push(`initial message was not queued: ${error instanceof Error ? error.message : String(error)}`)
+        warnings.push(`initial message was not delivered: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
     const selected = spec.model === undefined
