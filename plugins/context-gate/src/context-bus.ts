@@ -373,21 +373,8 @@ export class ContextBus {
           if (seenAt !== undefined && now - seenAt <= this.ttlOf(event)) return 'suppressed' as const
           const copy = structuredClone(event)
           const events = [...queue.events, copy]
-          const dropped: ContextEvent[] = []
-          let queued = events.filter(entry => entry.kind === event.kind).length
-          while (queued > kind.maxQueueDepth) {
-            const index = events.findIndex(entry => entry.kind === event.kind)
-            if (index < 0) break
-            const [removed] = events.splice(index, 1)
-            queued -= 1
-            if (removed !== undefined) dropped.push(removed)
-          }
           const dedupe = remember(queue.dedupe, token, now)
           await this.options.store.mutateQueue(candidate, () => ({ events, consumed: queue.consumed, dedupe }))
-          for (const removed of dropped) {
-            await this.log(candidate, 'dropped', 'oldest event removed from the queue', removed)
-            await this.settle('dropped', removed)
-          }
           return 'delivered' as const
         })
         if (outcome === 'suppressed') {
@@ -420,7 +407,6 @@ export class ContextBus {
   async deliverDirect(sessionId: string, input: DirectEventInput): Promise<string | undefined> {
     const now = Date.now()
     const ttlMs = input.ttlMs ?? this.options.defaults.ttlMs
-    const maxDepth = this.kinds.get(input.kind)?.maxQueueDepth ?? this.options.defaults.maxQueueDepth
     const id = crypto.randomUUID()
     const dedupeKey = input.dedupeKey ?? id
     const token = `${input.kind}\u0000${input.source}\u0000${dedupeKey}`
@@ -442,21 +428,8 @@ export class ContextBus {
       const seenAt = queue.dedupe[token]
       if (seenAt !== undefined && now - seenAt <= ttlMs) return false
       const events = [...queue.events, event]
-      const dropped: ContextEvent[] = []
-      let queued = events.filter(entry => entry.kind === event.kind).length
-      while (queued > maxDepth) {
-        const index = events.findIndex(entry => entry.kind === event.kind)
-        if (index < 0) break
-        const [removed] = events.splice(index, 1)
-        queued -= 1
-        if (removed !== undefined) dropped.push(removed)
-      }
       const dedupe = remember(queue.dedupe, token, now)
       await this.options.store.mutateQueue(sessionId, () => ({ events, consumed: queue.consumed, dedupe }))
-      for (const removed of dropped) {
-        await this.log(sessionId, 'dropped', 'oldest event removed from the queue', removed)
-        await this.settle('dropped', removed)
-      }
       return true
     })
     if (!delivered) return undefined

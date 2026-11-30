@@ -190,7 +190,7 @@ describe('subscriptions and publication', () => {
     expect(snapshot.events.map(entry => entry.outcome)).toContain('dropped')
   })
 
-  it('keeps the newest events when the queue exceeds its depth', async () => {
+  it('keeps every event when the queue exceeds the registered depth', async () => {
     const env = await setup()
     const disposeKind = registerPing(env, { maxQueueDepth: 2 })
     onTestFinished(() => { disposeKind() })
@@ -201,8 +201,8 @@ describe('subscriptions and publication', () => {
       })
     }
     const snapshot = await env.ctx.contextGate.list('s1')
-    expect(snapshot.contexts[0]?.backlog).toBe(2)
-    expect(snapshot.events.map(entry => entry.outcome)).toContain('dropped')
+    expect(snapshot.contexts[0]?.backlog).toBe(3)
+    expect(snapshot.events.map(entry => entry.outcome)).not.toContain('dropped')
   })
 
   it('refuses an unregistered kind and a provider without a Chinese name', async () => {

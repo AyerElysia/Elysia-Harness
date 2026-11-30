@@ -154,7 +154,7 @@ describe('generic event envelope', () => {
     expect(second.delivered).toBe(1)
   })
 
-  it('applies queue depth per kind instead of across the whole queue', async () => {
+  it('keeps every event per kind without a queue depth cap', async () => {
     const env = await setup()
     const disposeOne = register(env, { kind: 'demo.one', maxQueueDepth: 1 })
     const disposeTwo = register(env, { kind: 'demo.two', maxQueueDepth: 1 })
@@ -167,7 +167,7 @@ describe('generic event envelope', () => {
     await env.ctx.contextGate.publish({ kind: 'demo.two', source: 'test', summary: 'two-2' })
     const store = await ContextGateStore.open(env.stateDir)
     const events = store.queue('s1').events
-    expect(events.map(event => event.summary)).toEqual(['one-2', 'two-2'])
+    expect(events.map(event => event.summary)).toEqual(['one-1', 'one-2', 'two-1', 'two-2'])
   })
 
   it('rejects a malformed content array and an oversized body', async () => {
