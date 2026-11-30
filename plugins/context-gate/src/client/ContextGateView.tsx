@@ -6,7 +6,7 @@
  * @module @elysia/context-gate/client/ContextGateView
  */
 
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, DeliveryMode, EventLogEntry, EventOutcome,
@@ -525,11 +525,13 @@ function DeliveryField({ t, value, onChange }: {
   readonly value: DeliveryMode
   readonly onChange: (next: DeliveryMode) => void
 }): ReactNode {
+  // Several forms can be open at once, so the label target must stay unique.
+  const id = useId()
   return (
     <div className={css.field}>
-      <label className={css.fieldLabel} htmlFor="delivery-mode">{t('deliveryLabel')}</label>
+      <label className={css.fieldLabel} htmlFor={id}>{t('deliveryLabel')}</label>
       <select
-        id="delivery-mode"
+        id={id}
         className={css.select}
         value={value}
         onChange={(event) => { onChange(event.currentTarget.value as DeliveryMode) }}
