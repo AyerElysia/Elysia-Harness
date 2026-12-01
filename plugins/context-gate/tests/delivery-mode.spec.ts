@@ -155,6 +155,9 @@ describe('direct event insertion', () => {
     expect(env.followups).toHaveLength(0)
     expect(textOf(env.steers[0] as UserMessage)).toContain('活动事件正文')
     expect(textOf(env.steers[0] as UserMessage)).toContain('活动直接事件')
+    // The summary block ends with a newline so a text renderer that joins
+    // blocks without a separator keeps the body on its own line.
+    expect((env.steers[0] as UserMessage).content[0]).toMatchObject({ type: 'text', text: '[context] 活动直接事件\n' })
   })
 
   it('injects a passive direct event without waking the Agent', async () => {

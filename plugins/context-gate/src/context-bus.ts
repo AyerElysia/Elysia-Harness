@@ -310,9 +310,10 @@ export class ContextBus {
         ...(envelope === undefined ? [] : [envelope]),
       ],
     } as const
+    const hasContent = event.content !== undefined && event.content.length > 0
     const content: ContentBlock[] = [{
       type: 'text',
-      text: `[context] ${event.summary}`,
+      text: hasContent ? `[context] ${event.summary}\n` : `[context] ${event.summary}`,
     }, ...(event.content ?? [])]
     const message = createUserMessage({ content, source })
     // A direct event belongs to the target's next step, never to a later turn:
