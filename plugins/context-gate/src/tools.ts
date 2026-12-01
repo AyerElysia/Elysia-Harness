@@ -256,7 +256,7 @@ const DELIVERY_PARAMETER = {
   delivery: {
     type: 'string' as const,
     enum: ['direct', 'queue'],
-    description: '投递方式：direct（默认）直接插入目标会话的下一个步骤，active 事件在目标空闲时立即唤醒、passive 事件不唤醒；queue 进入目标的排队缓冲，短窗口内合并后在其下一次执行步骤前注入。',
+    description: '投递方式：direct（默认）直接插入目标会话的下一个步骤，active 事件在目标空闲时立即唤醒、passive 事件不唤醒；queue 进入目标的排队缓冲，在目标空闲后合并成一次注入，绝不插入运行中的轮次，active 事件空闲时开一轮、passive 事件不唤醒。',
   },
 }
 
@@ -748,7 +748,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_send',
-      '向当前会话群组内一个或多个会话发送跨会话消息；delivery=direct（默认）直接插入目标的下一个步骤并在其空闲时唤醒，delivery=queue 先进入排队缓冲、在目标下一次执行步骤前注入。失败会立即按目标返回原因。不会改写目标会话标题。targets 可包含 "@group"，表示当前群组内除自己外的全部成员，会按同一 delivery 发送给所有目标。允许把自己作为 target。可用 replyTo 引用上一条消息的 messageId；首条消息的 messageId 会成为 conversationId 根。',
+      '向当前会话群组内一个或多个会话发送跨会话消息；delivery=direct（默认）直接插入目标的下一个步骤并在其空闲时唤醒，delivery=queue 先进入排队缓冲、在目标空闲后合并成一次注入（绝不插入运行中的轮次）。失败会立即按目标返回原因。不会改写目标会话标题。targets 可包含 "@group"，表示当前群组内除自己外的全部成员，会按同一 delivery 发送给所有目标。允许把自己作为 target。可用 replyTo 引用上一条消息的 messageId；首条消息的 messageId 会成为 conversationId 根。',
       {
         targets: {
           type: 'array',
