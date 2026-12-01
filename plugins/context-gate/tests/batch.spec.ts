@@ -1,10 +1,11 @@
 /**
  * Behavior of the wake scheduler: active events are coalesced in a quiet
- * window, capped by `maxWaitMs`, never open a second turn for a busy Agent,
- * and leave no timer behind when the plugin unloads.
+ * window, capped by `maxWaitMs`, never insert into a running turn, and leave no
+ * timer behind when the plugin unloads.
  *
  * The direct bus mount owns the real pre-step waterfall and real state writes;
- * only the Agent is structural, so its follow-up sink is observable.
+ * only the Agent is structural, so its follow-up and inject sinks are
+ * observable.
  */
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -12,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { Context } from '@deepseek-ai/cordis'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { ContextBus } from '../src/context-bus.ts'
 import { ContextGateStore } from '../src/state.ts'
@@ -26,6 +27,7 @@ interface BusEnv {
   readonly session: Session
   readonly status: { value: 'idle' | 'running' }
   readonly followups: UserMessage[]
+  readonly injects: UserMessage[]
 }
 
 async function setupBus(options: { batchMs?: number; maxWaitMs?: number } = {}): Promise<BusEnv> {
@@ -34,7 +36,8 @@ async function setupBus(options: { batchMs?: number; maxWaitMs?: number } = {}):
   const ctx = new Context()
   const session = newSession()
   const followups: UserMessage[] = []
-  const { agent, status } = testAgent(session, (message) => { followups.push(message) })
+  const injects: UserMessage[] = []
+  const { agent, status } = testAgent(session, (message) => { followups.push(message) }, (message) => { injects.push(message) })
   const bus = new ContextBus({
     ctx,
     store,
@@ -58,7 +61,7 @@ async function setupBus(options: { batchMs?: number; maxWaitMs?: number } = {}):
     await ctx.fiber.dispose()
     await rm(stateDir, { recursive: true, force: true })
   })
-  return { ctx, store, bus, agent, session, status, followups }
+  return { ctx, store, bus, agent, session, status, followups, injects }
 }
 
 function active(summary: string): {
@@ -115,17 +118,46 @@ describe('active wake batching', () => {
     expect(await waitForWake(env.followups, 1, 300)).toBe(true)
   })
 
-  it('never opens a second turn for a busy Agent, and drains at the next pre-step', async () => {
+  it('never inserts a buffered event into a running turn and waits for idle', async () => {
     const env = await setupBus()
     env.status.value = 'running'
     await env.bus.publish(active('while busy'))
     await sleep(120)
     expect(env.followups).toHaveLength(0)
 
+    // A step inside the running turn must not splice the queue into it.
+    const busyStep = await firePreStep(env.ctx, env.agent)
+    expect(busyStep.injected).toHaveLength(0)
+
+    env.status.value = 'idle'
+    agentEvents(env.ctx, env.agent).emit('agent/status', { status: 'idle' })
+    await sleep(120)
+    expect(env.followups).toHaveLength(1)
+
     const { injected } = await firePreStep(env.ctx, env.agent)
     expect(injected).toHaveLength(1)
     expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('while busy')
-    expect(env.followups).toHaveLength(0)
+  })
+
+  it('only drains the buffer on the turn that carries the wake-up message', async () => {
+    const env = await setupBus()
+    await env.bus.publish(active('carried'))
+    await sleep(80)
+    expect(env.followups).toHaveLength(1)
+    const wakeMessage = env.followups[0] as UserMessage
+
+    // A user turn starts before the wake-up turn. Its step must not consume the
+    // queued events; the wake-up turn drains them instead.
+    env.status.value = 'running'
+    const otherTurn = await firePreStep(env.ctx, env.agent, 1, [
+      createUserMessage({ content: [{ type: 'text', text: 'human turn' }], source: { kind: 'user' } }),
+    ])
+    expect(otherTurn.injected).toHaveLength(0)
+    expect(env.store.queue(env.session.id).events).toHaveLength(1)
+
+    const wakeTurn = await firePreStep(env.ctx, env.agent, 1, [wakeMessage])
+    expect(wakeTurn.injected).toHaveLength(1)
+    expect(textOf(wakeTurn.injected[0] as UserMessage)).toContain('carried')
   })
 
   it('re-arms the batch when a busy Agent becomes idle', async () => {
@@ -141,15 +173,14 @@ describe('active wake batching', () => {
     expect(env.followups).toHaveLength(1)
   })
 
-  it('never wakes for a passive event but still injects at the next step', async () => {
+  it('never wakes for a passive event but inserts it once the Agent is idle', async () => {
     const env = await setupBus()
     await env.bus.publish({ kind: 'demo.ping', source: 'test', summary: 'quiet', payload: null })
     await sleep(100)
     expect(env.followups).toHaveLength(0)
-
-    const { injected } = await firePreStep(env.ctx, env.agent)
-    expect(injected).toHaveLength(1)
-    expect(textOf(injected[0] as NonNullable<typeof injected[0]>)).toContain('quiet')
+    expect(env.injects).toHaveLength(1)
+    expect(textOf(env.injects[0] as UserMessage)).toContain('quiet')
+    expect(env.store.queue(env.session.id).events).toHaveLength(0)
   })
 
   it('serializes concurrent publications without losing one', async () => {

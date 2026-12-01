@@ -4,7 +4,7 @@
 
 Context Gate is the ElyH context-event platform. It owns provider-registered
 event kinds, generic event envelopes, per-session subscriptions and queues, TTL,
-dedupe, unbounded per-session queues, batched pre-step injection, the injection log,
+dedupe, unbounded per-session queues, batched idle-time injection, the injection log,
 the per-session time engine, and the merged custom-event rule engine.
 
 Per-plugin contract: [`docs/plugins/context-gate.zh.md`](../../docs/plugins/context-gate.zh.md).
@@ -28,7 +28,7 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 | Event registry | required `nameZh` / description, traffic limits, subscription parameter schema |
 | Subscriptions | per-session kind state; source-defined params such as session/source multiselect, all current, future sessions |
 | Queues | durable per-session events, TTL, dedupe, unbounded depth |
-| Injection | one merged snapshot at `agent/pre-step`; active batching and passive next-step |
+| Injection | one merged snapshot when the target is idle, never inside a running turn |
 | Time engine | once / after / RRULE / seconds / timezone / absence; own scheduler, no native DSH Schedule |
 | Timer presets | templates; adoption creates independent per-session instances, never fan-out |
 | Custom events | declarative conditions over internal DSH events, time, absence, HTTP poll, webhook; isolated scripts |
@@ -123,12 +123,14 @@ Every delivery chooses one of two paths, and `direct` is the default:
 | Path | Behaviour |
 |---|---|
 | `direct` | Resolve or load the target Agent and insert the event at that Agent's next step. An active event also wakes an idle Agent; a passive event waits for the next step without waking it. |
-| `queue` | Keep the event in the target's durable per-session queue and inject it at that session's next pre-step. |
+| `queue` | Keep the event in the target's durable per-session queue. A busy Agent is never interrupted: the queue stays outside the turn until the Agent becomes idle, then the quiet window merges everything and inserts one snapshot. Active events open one new turn; passive events are inserted without waking. |
 
-A direct insert never lands in the next-turn list. When several queued events
-merge into one snapshot, an event whose body is already in its content block
-does not repeat structured params in the visible section; the source sections
-keep the full render.
+A direct insert never lands in the next-turn list. A queued event never lands in
+the running turn either: the buffer drains only on idle, so a step inside a
+running turn never receives it. When several queued events merge into one
+snapshot, an event whose body is already in its content block does not repeat
+structured params in the visible section; the source sections keep the full
+render.
 
 The choice is per definition or per message, not global:
 

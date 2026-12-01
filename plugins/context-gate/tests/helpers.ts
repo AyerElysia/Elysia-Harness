@@ -21,13 +21,14 @@ export interface StepResult {
 /**
  * Build a structurally complete Agent around one session.
  * @param session - live session the Agent drives.
- * @param status - lifecycle state used by the wake scheduler.
  * @param followup - wake sink; tests record the follow-up message.
+ * @param inject - passive insert sink; tests record the pending message.
  * @returns the Agent and the mutable status holder.
  */
 export function testAgent(
   session: Session,
   followup: (message: UserMessage) => void = () => {},
+  inject: (message: UserMessage) => void = () => { throw new Error('the test agent does not accept pending context') },
 ): { readonly agent: Agent; status: { value: 'idle' | 'running' } } {
   const status: { value: 'idle' | 'running' } = { value: 'idle' }
   const agent: Agent = {
@@ -41,7 +42,7 @@ export function testAgent(
     send: () => {},
     followup,
     steer: () => {},
-    inject: () => { throw new Error('the test agent does not accept pending context') },
+    inject,
     cancel() {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
@@ -54,6 +55,7 @@ export function testAgent(
  * @param ctx - Host context whose global gate listener is attached.
  * @param agent - Agent proposing the step.
  * @param step - step number inside the synthetic turn.
+ * @param messages - messages the turn proposes; default one synthetic user message.
  * @returns the messages the gate injected after the proposed message.
  */
 /** Read and clear direct follow-up messages queued by the no-queue delivery path. */
@@ -70,21 +72,27 @@ export function takeDirect(agent: Agent): readonly UserMessage[] {
       && (message as { readonly source?: { readonly kind?: unknown } }).source?.kind === 'context-gate-context-relay')
 }
 
-export async function firePreStep(ctx: Context, agent: Agent, step = 1): Promise<StepResult> {
+export async function firePreStep(
+  ctx: Context,
+  agent: Agent,
+  step = 1,
+  messages?: readonly UserMessage[],
+): Promise<StepResult> {
   const proposed = createUserMessage({ content: [{ type: 'text', text: `step ${String(step)}` }], source: { kind: 'user' } })
+  const turnMessages = messages === undefined ? [proposed] : [...messages]
   const decision = await agentEvents(ctx, agent).waterfall(
     'agent/pre-step',
     {
       modelSelection: { provider: 'mock', model: 'mock' },
-      messages: [proposed],
+      messages: turnMessages,
       turn: 1,
       step,
       signal: SIGNAL,
     },
-    () => Promise.resolve({ kind: 'enter' as const, messages: [proposed] }),
+    () => Promise.resolve({ kind: 'enter' as const, messages: turnMessages }),
   )
   if (decision.kind !== 'enter') throw new Error('the gate rejected the synthetic step')
-  const injected = decision.messages.filter(message => message !== proposed)
+  const injected = decision.messages.filter(message => !turnMessages.includes(message))
   for (const message of injected) {
     agent.session.append('user/message', message, { surfaceOp: 'append' })
   }

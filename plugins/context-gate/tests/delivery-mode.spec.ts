@@ -5,8 +5,8 @@
  *
  * Direct insertion writes the event body into the target's next step: an active
  * event also wakes an idle Agent, a passive event waits without waking it. The
- * queue buffer keeps the body until the target's next pre-step, merging several
- * events into one snapshot whose body is rendered once.
+ * queue buffer never enters a running turn: it merges several events into one
+ * snapshot once the Agent is idle, whose body is rendered once.
  */
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -102,15 +102,17 @@ interface MergeEnv {
   readonly bus: ContextBus
   readonly session: Session
   readonly agent: Agent
+  readonly injects: UserMessage[]
 }
 
-/** A bus whose real pre-step drains queued publications for one Session. */
+/** A bus that closes its quiet window on an idle Agent without a real turn. */
 async function setupMergeBus(): Promise<MergeEnv> {
   const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-merge-'))
   const store = await ContextGateStore.open(stateDir)
   const ctx = new Context()
   const session = newSession('s-merge')
-  const { agent } = testAgent(session)
+  const injects: UserMessage[] = []
+  const { agent } = testAgent(session, () => {}, message => injects.push(message))
   const bus = new ContextBus({
     ctx,
     store,
@@ -134,7 +136,7 @@ async function setupMergeBus(): Promise<MergeEnv> {
     await ctx.fiber.dispose()
     await rm(stateDir, { recursive: true, force: true })
   })
-  return { ctx, bus, session, agent }
+  return { ctx, bus, session, agent, injects }
 }
 
 describe('direct event insertion', () => {
@@ -187,9 +189,11 @@ describe('queue merge', () => {
       params: { body: '合并正文乙' },
       content: [{ type: 'text', text: '合并正文乙' }],
     })
-    const { injected } = await firePreStep(env.ctx, env.agent)
-    expect(injected).toHaveLength(1)
-    const merged = textOf(injected[0] as UserMessage)
+    // Both events are passive, so the idle Agent receives one merged snapshot
+    // after the quiet window closes instead of a pre-step drain.
+    await sleep(120)
+    expect(env.injects).toHaveLength(1)
+    const merged = textOf(env.injects[0] as UserMessage)
     expect(merged).toContain('第一条')
     expect(merged).toContain('第二条')
     expect(merged.match(/合并正文甲/g)).toHaveLength(1)
@@ -197,12 +201,12 @@ describe('queue merge', () => {
     // The body is carried by the content block, so the visible section omits
     // params; the source sections keep the full render for reconstruction.
     expect(merged).not.toContain('params:')
-    expect(JSON.stringify(injected[0]?.source)).toContain('params:')
+    expect(JSON.stringify(env.injects[0]?.source)).toContain('params:')
   })
 })
 
 describe('definition delivery path', () => {
-  it('inserts a timer directly by default and keeps a queued timer buffered', async () => {
+  it('inserts a timer directly by default and buffers a queued timer until idle', async () => {
     const env = await setup()
     const direct = await env.ctx.contextGate.createTimer('s1', {
       name: '直接', content: '直接插入正文', afterSeconds: 0.1,
@@ -215,13 +219,15 @@ describe('definition delivery path', () => {
       name: '排队', content: '排队缓冲正文', afterSeconds: 0.1, delivery: 'queue', wake: false,
     })
     await sleep(240)
-    expect(insertedText(env.agent)).not.toContain('排队缓冲正文')
+    // The passive buffer closes while the Agent is idle: the merged snapshot is
+    // inserted into the pending surface, and the queue no longer holds it.
+    expect(insertedText(env.agent)).toContain('排队缓冲正文')
     const store = await ContextGateStore.open(env.stateDir)
-    expect(store.queue('s1').events.some(event => event.kind === 'agent.timer')).toBe(true)
+    expect(store.queue('s1').events.some(event => event.kind === 'agent.timer')).toBe(false)
     expect(store.timer(queued.id)?.delivery).toBe('queue')
 
     const { injected } = await firePreStep(env.ctx, env.agent)
-    expect(injected.map(message => textOf(message)).join('\n')).toContain('排队缓冲正文')
+    expect(injected).toHaveLength(0)
   })
 
   it('keeps a queued absence reminder buffered and inserts a direct one', async () => {
@@ -266,7 +272,7 @@ describe('definition delivery path', () => {
     expect((await env.ctx.contextGate.rulesFor('s1')).find(entry => entry.id === rule.id)?.fireCount).toBe(1)
   })
 
-  it('keeps a queued rule event in the buffer until the next pre-step', async () => {
+  it('inserts a queued rule event into the idle Agent without waking a turn', async () => {
     const env = await setup()
     const rule = await env.ctx.contextGate.createRule('s1', {
       name: '排队规则',
@@ -278,9 +284,13 @@ describe('definition delivery path', () => {
     await env.ctx.contextGate.setContext('s1', ruleKind(rule.id), true)
     env.agent.session.append('turn/start', { turn: 4 })
     await sleep(160)
-    expect(insertedText(env.agent)).not.toContain('排队规则正文')
+    // The buffer closes its quiet window while the Agent is idle, so the merged
+    // snapshot is inserted into the pending surface without opening a turn.
+    expect(insertedText(env.agent)).toContain('排队规则正文')
+    const store = await ContextGateStore.open(env.stateDir)
+    expect(store.queue('s1').events.some(event => event.kind === ruleKind(rule.id))).toBe(false)
     const { injected } = await firePreStep(env.ctx, env.agent)
-    expect(injected.map(message => textOf(message)).join('\n')).toContain('排队规则正文')
+    expect(injected).toHaveLength(0)
   })
 })
 

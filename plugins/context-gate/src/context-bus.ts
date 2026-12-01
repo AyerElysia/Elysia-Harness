@@ -1,8 +1,8 @@
 /**
  * The context gate's delivery bus: generic event-envelope normalization,
  * provider publications, per-session queues and cursors, subscription and
- * visibility filtering, dedupe, TTL, and the one merged snapshot injected
- * before a step.
+ * visibility filtering, dedupe, TTL, and the one merged snapshot inserted once
+ * the target is idle.
  *
  * Delivery is subscription AND visibility: a session receives an event only
  * when it subscribed the kind, and only when the publisher's visibility still
@@ -10,14 +10,17 @@
  * event's source and origin are metadata for attribution, logging, dedupe, and
  * causality; they never filter delivery.
  *
- * Active events are coalesced while the Agent is idle. The first active event
- * starts a quiet-window timer; further active events inside that window extend
- * it, and `maxWaitMs` caps the total postponement. The wake-up is one follow-up
- * message, and the merged snapshot drains at the next pre-step. A busy Agent is
- * never given a second turn: its events stay queued for a pre-step or for the
- * idle transition. Direct events bypass the queue: they insert into the
- * Agent's next step, steering an idle Agent only when the event is active and
- * waiting passively otherwise; they never land in the next-turn list.
+ * Active events are coalesced while the Agent is idle. The first buffered event
+ * starts a quiet-window timer; further events inside that window extend it, and
+ * `maxWaitMs` caps the total postponement. A busy Agent is never given a second
+ * turn and never receives the buffer mid-turn: its events stay queued until the
+ * Agent becomes idle, then the next window either opens one follow-up turn for
+ * active events or inserts the merged snapshot without waking for passive ones.
+ * Only the turn carrying the wake-up message drains the buffer: a user turn
+ * that starts first leaves the queued events untouched.
+ * Direct events bypass the queue: they insert into the Agent's next step,
+ * steering an idle Agent only when the event is active and waiting passively
+ * otherwise; they never land in the next-turn list.
  *
  * @module @elysia/context-gate/context-bus
  */
@@ -149,10 +152,11 @@ interface PendingWake {
  */
 export class ContextBus {
   private readonly kinds = new Map<string, ResolvedContextKind>()
-  private readonly pendingWake = new Set<string>()
+  private readonly pendingWake = new Map<string, UserMessage>()
   private readonly wakeTimers = new Map<string, PendingWake>()
   private readonly queueChains = new Map<string, Promise<unknown>>()
   private attached = false
+  private disposed = false
 
   /** @param options - context, store, session lookup, limits, and batching. */
   constructor(private readonly options: ContextBusOptions) {}
@@ -327,9 +331,16 @@ export class ContextBus {
     if (this.attached) return
     this.attached = true
     this.options.ctx.effect(
-      () => this.options.ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
+      () => this.options.ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
         const decision = await next()
         if (decision.kind === 'reject' || signal.aborted) return decision
+        // The buffer drains only on the turn this gate woke for the queued
+        // events, or outside a running turn. A user turn that starts before the
+        // wake-up turn must not consume the buffer: only a turn carrying this
+        // wake-up message may insert it, so a busy turn keeps the events queued.
+        const wakeMessage = this.pendingWake.get(agent.session.id)
+        const wokenTurn = wakeMessage !== undefined && messages.some(message => message.id === wakeMessage.id)
+        if (agent.status !== 'idle' && !wokenTurn) return decision
         let injected: UserMessage | undefined
         try {
           injected = (await this.drain(agent)).message
@@ -354,6 +365,7 @@ export class ContextBus {
 
   /** Cancel every quiet-window timer owned by this bus. */
   dispose(): void {
+    this.disposed = true
     for (const pending of this.wakeTimers.values()) clearTimeout(pending.timer)
     this.wakeTimers.clear()
     this.pendingWake.clear()
@@ -407,7 +419,7 @@ export class ContextBus {
         }
         receipt.delivered += 1
         await this.log(candidate, 'delivered', `queue accepted event ${event.id}`, event)
-        if (event.active) this.schedule(candidate)
+        this.schedule(candidate)
       } catch (error: unknown) {
         receipt.failed += 1
         await this.log(candidate, 'failed', `publish failed: ${describeError(error)}`, event)
@@ -458,7 +470,7 @@ export class ContextBus {
     })
     if (!delivered) return undefined
     await this.log(sessionId, 'delivered', `queue accepted ${event.kind} ${event.id}`, event)
-    if (event.active) this.schedule(sessionId)
+    this.schedule(sessionId)
     return id
   }
 
@@ -578,8 +590,8 @@ export class ContextBus {
   }
 
   /**
-   * Arm or extend one session's quiet-window timer after an active event.
-   * @param sessionId - session that accepted an active event.
+   * Arm or extend one session's quiet-window timer after a buffered event.
+   * @param sessionId - session that accepted a buffered event.
    */
   private schedule(sessionId: string): void {
     const existing = this.wakeTimers.get(sessionId)
@@ -590,11 +602,11 @@ export class ContextBus {
     if (this.pendingWake.has(sessionId)) return
     const agent = this.options.agentOf(sessionId)
     if (agent === undefined || agent.status !== 'idle') {
-      // Busy or offline: the queue is the wake-up. A pre-step drains it while a
-      // turn is open; the idle transition retries the batch while it is not.
+      // A busy Agent keeps everything queued; the idle transition re-arms the
+      // batch, so buffered events are never spliced into a running turn.
       return
     }
-    if (!this.hasLiveActiveEvent(sessionId)) return
+    if (!this.hasLiveEvent(sessionId)) return
     this.arm(sessionId, Date.now())
   }
 
@@ -614,23 +626,40 @@ export class ContextBus {
   }
 
   /**
-   * Close one batching window and open at most one follow-up turn.
+   * Close one batching window: wake a new turn for active events, or insert the
+   * merged snapshot into an idle Agent for passive events only.
    * @param sessionId - session whose quiet window closed.
    */
   private flush(sessionId: string): void {
     this.wakeTimers.delete(sessionId)
     if (this.pendingWake.has(sessionId)) return
     const agent = this.options.agentOf(sessionId)
-    // A running Agent is mid-turn: do not open another turn. The queue drains at
-    // its next pre-step, or the idle transition re-arms this batch.
+    // A running Agent is mid-turn: opening another turn would splice the buffer
+    // into it. Leave the queue for the next idle transition.
     if (agent === undefined || agent.status !== 'idle') return
-    if (!this.hasLiveActiveEvent(sessionId)) return
-    this.pendingWake.add(sessionId)
+    if (this.hasLiveActiveEvent(sessionId)) {
+      this.wake(agent)
+      return
+    }
+    // Drain even when every queued event has expired: the drain drops them and
+    // settles their definitions instead of leaving them in memory forever.
+    if (!this.hasLiveEvent(sessionId) && this.options.store.queue(sessionId).events.length === 0) return
+    void this.insertBuffered(agent)
+  }
+
+  /**
+   * Open one follow-up turn whose first pre-step inserts the buffered snapshot.
+   * @param agent - idle Agent that accepted active events.
+   */
+  private wake(agent: ContextAgent): void {
+    const sessionId = agent.session.id
+    const wakeMessage = createUserMessage({
+      content: [{ type: 'text', text: '[context] Context events are queued for this session; they are injected when this turn starts.' }],
+      source: { kind: RELAY_SOURCE, form: 'snapshot', sections: [{ name: RELAY_SECTION, text: '[context] active context event' }] },
+    })
+    this.pendingWake.set(sessionId, wakeMessage)
     try {
-      agent.followup(createUserMessage({
-        content: [{ type: 'text', text: '[context] Context events are queued for this session; they are injected when this turn starts.' }],
-        source: { kind: RELAY_SOURCE, form: 'snapshot', sections: [{ name: RELAY_SECTION, text: '[context] active context event' }] },
-      }))
+      agent.followup(wakeMessage)
     } catch (error: unknown) {
       this.pendingWake.delete(sessionId)
       this.fail(sessionId, `cannot wake session: ${describeError(error)}`)
@@ -638,13 +667,31 @@ export class ContextBus {
   }
 
   /**
-   * Re-arm the batch for one Agent that just became idle with active events queued.
+   * Insert a passive-only merged snapshot into an idle Agent without waking it.
+   * @param agent - idle Agent holding queued passive events.
+   */
+  private async insertBuffered(agent: ContextAgent): Promise<void> {
+    const sessionId = agent.session.id
+    if (this.disposed) return
+    try {
+      const { message } = await this.drain(agent)
+      if (message === undefined || this.disposed) return
+      agent.inject(message)
+    } catch (error: unknown) {
+      // A teardown while the window closes is not a delivery failure.
+      if (this.disposed) return
+      this.fail(sessionId, `cannot insert buffered context: ${describeError(error)}`)
+    }
+  }
+
+  /**
+   * Re-arm the batch for one Agent that just became idle with events queued.
    * @param agent - Agent whose status flipped to idle.
    */
   private resume(agent: ContextAgent): void {
     const sessionId = agent.session.id
     if (this.wakeTimers.has(sessionId) || this.pendingWake.has(sessionId)) return
-    if (!this.hasLiveActiveEvent(sessionId)) return
+    if (!this.hasLiveEvent(sessionId)) return
     if (agent.status !== 'idle') return
     this.arm(sessionId, Date.now())
   }
@@ -663,6 +710,12 @@ export class ContextBus {
   private hasLiveActiveEvent(sessionId: string): boolean {
     const now = Date.now()
     return this.options.store.queue(sessionId).events.some(event => event.active && now - event.createdAt <= this.ttlOf(event))
+  }
+
+  /** Whether one session has any unexpired queued event. */
+  private hasLiveEvent(sessionId: string): boolean {
+    const now = Date.now()
+    return this.options.store.queue(sessionId).events.some(event => now - event.createdAt <= this.ttlOf(event))
   }
 
   /** The TTL one queued event observes. */

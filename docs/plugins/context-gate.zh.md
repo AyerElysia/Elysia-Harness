@@ -48,7 +48,7 @@
 - 支持订阅参数 schema，例如多选来源会话、来源客户端、全部、未来新会话；
 - 持久化 per-session 队列；
 - TTL、dedupe、按 kind 背压；
-- `agent/pre-step` 合并注入，保留已准入 content；
+- Agent 空闲后合并注入，保留已准入 content；运行中的轮次不接收缓冲队列；
 - 静默窗口和唤醒策略；
 - 注入日志；
 - 作为 Channel-IM、Ayla-Channel 的 manager；
@@ -134,9 +134,10 @@ publish
   → 按订阅和 visibility 路由
   → per-session 队列
   → TTL / dedupe / 背压
-  → active：静默窗口 batchMs
-  → passive：等下一 step
-  → agent/pre-step 合并快照注入
+  → Agent 忙：继续留在队列，不插入当前轮的任何 step
+  → Agent 空闲：静默窗口 batchMs（maxWaitMs 封顶）合并
+  → active：开一轮 follow-up，下一轮首 step 注入合并快照
+  → passive：直接插入空闲 Agent，不唤醒
 ```
 
 默认：
@@ -146,7 +147,9 @@ batchMs   = 1200
 maxWaitMs = 5000
 ```
 
-Agent 忙时不强行开第二轮；事件等待 pre-step 或 idle。
+Agent 忙时不强行开第二轮，也不把队列插进运行中的轮次；事件一直留在队列里，
+等 Agent 变空闲后再按上面的窗口一次性合并投递。`direct` 才允许在下一步立即插入
+（active 唤醒空闲 Agent，passive 不唤醒）。
 
 ## 6. 时间引擎
 
@@ -356,10 +359,11 @@ groups:
 | 方式 | 行为 |
 |---|---|
 | `direct` | 解析或按需加载目标 Agent，把事件插到它的下一个步骤；active 事件在 Agent 空闲时唤醒，passive 事件不唤醒。 |
-| `queue` | 写进目标会话的持久队列，等它下一次 pre-step 时注入。 |
+| `queue` | 写进目标会话的持久队列。Agent 忙时队列留在轮次之外，绝不插进正在运行的轮次；Agent 空闲后静默窗口合并，再一次性插入：有 active 事件就开一轮 follow-up，全 passive 则直接插入空闲 Agent、不唤醒。 |
 
-direct 不会落到 next-turn 列表。多条队列事件合并成一条 snapshot 时，正文已由
-content 块承载的事件不再在可见文本里重复 params；source sections 仍保留完整渲染。
+direct 不会落到 next-turn 列表。排队事件同样不会落进正在运行的轮次：只有 Agent
+空闲时缓冲窗口才结算。多条队列事件合并成一条 snapshot 时，正文已由 content 块
+承载的事件不再在可见文本里重复 params；source sections 仍保留完整渲染。
 
 选择是**按定义或按消息**的，不是全局开关：
 
