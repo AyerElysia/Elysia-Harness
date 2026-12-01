@@ -238,7 +238,7 @@ export class ContextGate extends TypertRemoteService {
    * @returns after the document write is durable.
    */
   @Remote('subscribeFuture')
-  async subscribeFuture(sessionId: string, kind: string, params: EventParameterValues = {}): Promise<void> {
+  async subscribeFuture(sessionId: string, kind: string, params?: EventParameterValues): Promise<void> {
     try {
       await this.ready
       this.requireAgent(sessionId)
@@ -251,7 +251,7 @@ export class ContextGate extends TypertRemoteService {
       await this.requireStore().setContext(sessionId, kind, true)
       await this.requireStore().addFutureSubscription(
         kind,
-        validateParameterValues(resolved.parameters, params, sessionId),
+        validateParameterValues(resolved.parameters, params ?? {}, sessionId),
         Date.now(),
         this.requireGroups().groupIdOf(sessionId) ?? '@ungrouped',
       )
@@ -780,11 +780,11 @@ export class ContextGate extends TypertRemoteService {
    * @returns matching rows, the number scanned, and whether the limit truncated them.
    */
   @Remote('queryEvents')
-  async queryEvents(sessionId: string, filter: EventQueryFilter = {}): Promise<EventQueryResult> {
+  async queryEvents(sessionId: string, filter?: EventQueryFilter): Promise<EventQueryResult> {
     try {
       await this.ready
       await this.requireKnownSession(sessionId)
-      return this.runEventQuery(sessionId, filter)
+      return this.runEventQuery(sessionId, filter ?? {})
     } catch (error: unknown) {
       fail(error)
     }
@@ -855,12 +855,15 @@ export class ContextGate extends TypertRemoteService {
     sessionId: string,
     sources: readonly string[],
     wake?: boolean,
-    delivery: DeliveryMode = 'direct',
+    delivery?: DeliveryMode,
   ): Promise<TurnSubscriptionRecord> {
     await this.ready
     await this.requireKnownSession(sessionId)
     try {
-      return await this.requireTurns().subscribe(sessionId, sources, { ...(wake === undefined ? {} : { wake }), delivery })
+      return await this.requireTurns().subscribe(sessionId, sources, {
+        ...(wake === undefined ? {} : { wake }),
+        ...(delivery === undefined ? {} : { delivery }),
+      })
     } catch (error: unknown) {
       this.failTurn(error)
     }
