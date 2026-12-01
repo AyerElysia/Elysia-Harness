@@ -39,6 +39,14 @@ import {
 } from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
+/** Minimal Session Controller face for resuming a cold queue target. */
+interface SessionControllerLike {
+  resolveAgent?(sessionId: SessionId): Promise<
+    | { readonly agent: Agent; readonly error?: undefined }
+    | { readonly agent?: undefined; readonly error: { readonly message?: string; readonly code?: string } }
+  >
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     contextGate: ContextGate
@@ -109,6 +117,8 @@ export class ContextGate extends TypertRemoteService {
   private rules: RuleEngine | undefined
   private groups: GroupService | undefined
   private sessionTools: SessionTools | undefined
+  /** Scoped Session Controller captured from the async injection below. */
+  private sessionController: SessionControllerLike | undefined
   private turns: TurnSubscriptions | undefined
   private scheduleTimer: ReturnType<typeof setInterval> | undefined
   private pumpChain: Promise<void> = Promise.resolve()
@@ -974,6 +984,7 @@ export class ContextGate extends TypertRemoteService {
     }
     const groups = new GroupService(store)
     this.ctx.inject(['sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'llm'], (scoped) => {
+      this.sessionController = scoped.get('sessionController') as SessionControllerLike | undefined
       this.sessionTools = new SessionTools(scoped, store, groups, {
         deliver: async (request: SessionDeliveryRequest, delivery: DeliveryMode) => {
           await bus.deliver(request.targetSessionId, {
@@ -1048,6 +1059,14 @@ export class ContextGate extends TypertRemoteService {
     this.turns = turns
     bus.attach()
     rules.start()
+    // Persisted queues outlive the process: re-arm them once the Session
+    // controller is available so a buffered delivery from before the restart
+    // still reaches its (possibly cold) target.
+    this.ctx.inject(['sessionController'], (scoped) => {
+      this.sessionController = scoped.get('sessionController') as SessionControllerLike | undefined
+      if (this.closed) return
+      bus.recover()
+    })
     this.ctx.effect(
       () => this.ctx.on('session/event', (session, event) => {
         if (event.type !== 'turn/end') return
@@ -1091,6 +1110,7 @@ export class ContextGate extends TypertRemoteService {
         this.store = undefined
         this.groups = undefined
         this.turns = undefined
+        this.sessionController = undefined
       }, () => {
         rules.dispose()
         this.rules = undefined
@@ -1100,6 +1120,7 @@ export class ContextGate extends TypertRemoteService {
         this.store = undefined
         this.groups = undefined
         this.turns = undefined
+        this.sessionController = undefined
       })
     }, 'context-gate.lifecycle')
     // Recovery decides which persisted timers are still due; the scheduler must
@@ -1107,9 +1128,6 @@ export class ContextGate extends TypertRemoteService {
     // firing per timer even when recovery has to deliver a catch-up event.
     await engine.recover()
     if (this.closed) return
-    // Persisted queues outlive the process: re-arm them so a buffered delivery
-    // from before the restart still reaches its target.
-    bus.recover()
     this.scheduleTimer = setInterval(() => { this.pump() }, this.config.tickMs)
   }
 
@@ -1462,12 +1480,7 @@ export class ContextGate extends TypertRemoteService {
   private async ensureAgent(sessionId: string): Promise<Agent> {
     const live = this.agentOf(sessionId)
     if (live !== undefined) return live
-    const controller = this.ctx.get('sessionController') as {
-      resolveAgent?(id: SessionId): Promise<
-        | { readonly agent: Agent; readonly error?: undefined }
-        | { readonly agent?: undefined; readonly error: { readonly message?: string; readonly code?: string } }
-      >
-    } | undefined
+    const controller = this.sessionController
     if (controller?.resolveAgent === undefined) {
       throw new ContextGateError('SESSION_NOT_FOUND', `session ${JSON.stringify(sessionId)} cannot be loaded; session-controller has no resolveAgent`, { sessionId })
     }
