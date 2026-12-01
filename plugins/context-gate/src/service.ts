@@ -1107,6 +1107,9 @@ export class ContextGate extends TypertRemoteService {
     // firing per timer even when recovery has to deliver a catch-up event.
     await engine.recover()
     if (this.closed) return
+    // Persisted queues outlive the process: re-arm them so a buffered delivery
+    // from before the restart still reaches its target.
+    bus.recover()
     this.scheduleTimer = setInterval(() => { this.pump() }, this.config.tickMs)
   }
 

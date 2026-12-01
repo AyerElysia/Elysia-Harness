@@ -238,6 +238,119 @@ describe('queue lifetime', () => {
   })
 })
 
+describe('cold queue target', () => {
+  it('loads a cold target so a queued event still wakes it', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-cold-'))
+    const store = await ContextGateStore.open(stateDir)
+    const ctx = new Context()
+    const session = newSession('s-cold')
+    const followups: UserMessage[] = []
+    const agent: ContextAgent = {
+      session,
+      status: 'idle',
+      steer() {},
+      inject() {},
+      followup(message) { followups.push(message) },
+    }
+    let loaded: ContextAgent | undefined
+    const bus = new ContextBus({
+      ctx,
+      store,
+      agentOf: () => loaded,
+      ensureAgent: async () => {
+        loaded = agent
+        return agent
+      },
+      candidates: () => [session.id],
+      defaults: { ttlMs: 15 * 60_000, maxBytes: 65_536, maxQueueDepth: 64 },
+      maxEventsPerSnapshot: 16,
+      maxSnapshotBytes: 8_192,
+      batchMs: 20,
+      maxWaitMs: 100,
+    })
+    onTestFinished(async () => {
+      bus.dispose()
+      await ctx.fiber.dispose()
+      await rm(stateDir, { recursive: true, force: true })
+    })
+    await bus.deliver(session.id, {
+      kind: 'agent.session.message',
+      source: 'test',
+      summary: '冷会话消息',
+      active: true,
+    }, 'queue')
+    await sleep(80)
+    expect(loaded).toBe(agent)
+    expect(followups).toHaveLength(1)
+    expect(textOf(followups[0] as UserMessage)).toContain('are queued for this session')
+    expect(store.queue(session.id).events).toHaveLength(1)
+  })
+})
+
+describe('startup queue recovery', () => {
+  it('re-arms a persisted queue whose target is cold', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-restart-'))
+    const ctx = new Context()
+    const session = newSession('s-restart')
+    const defaults = { ttlMs: 15 * 60_000, maxBytes: 65_536, maxQueueDepth: 64 }
+    const firstStore = await ContextGateStore.open(stateDir)
+    const first = new ContextBus({
+      ctx,
+      store: firstStore,
+      agentOf: () => undefined,
+      candidates: () => [session.id],
+      defaults,
+      maxEventsPerSnapshot: 16,
+      maxSnapshotBytes: 8_192,
+      batchMs: 20,
+      maxWaitMs: 100,
+    })
+    await first.deliver(session.id, {
+      kind: 'agent.session.message',
+      source: 'test',
+      summary: '重启前排队',
+      active: true,
+    }, 'queue')
+    first.dispose()
+
+    const store = await ContextGateStore.open(stateDir)
+    const followups: UserMessage[] = []
+    let loaded: ContextAgent | undefined
+    const agent: ContextAgent = {
+      session,
+      status: 'idle',
+      steer() {},
+      inject() {},
+      followup(message) { followups.push(message) },
+    }
+    const bus = new ContextBus({
+      ctx,
+      store,
+      agentOf: () => loaded,
+      ensureAgent: async () => {
+        loaded = agent
+        return agent
+      },
+      candidates: () => [session.id],
+      defaults,
+      maxEventsPerSnapshot: 16,
+      maxSnapshotBytes: 8_192,
+      batchMs: 20,
+      maxWaitMs: 100,
+    })
+    onTestFinished(async () => {
+      bus.dispose()
+      await ctx.fiber.dispose()
+      await rm(stateDir, { recursive: true, force: true })
+    })
+    expect(followups).toHaveLength(0)
+    bus.recover()
+    await sleep(80)
+    expect(followups).toHaveLength(1)
+    expect(textOf(followups[0] as UserMessage)).toContain('are queued for this session')
+  })
+})
+
 describe('definition delivery path', () => {
   it('inserts a timer directly by default and buffers a queued timer until idle', async () => {
     const env = await setup()

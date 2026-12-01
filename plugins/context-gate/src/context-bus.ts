@@ -155,6 +155,7 @@ export class ContextBus {
   private readonly pendingWake = new Map<string, UserMessage>()
   private readonly wakeTimers = new Map<string, PendingWake>()
   private readonly queueChains = new Map<string, Promise<unknown>>()
+  private readonly coldLoads = new Set<string>()
   private attached = false
   private disposed = false
 
@@ -605,7 +606,13 @@ export class ContextBus {
     }
     if (this.pendingWake.has(sessionId)) return
     const agent = this.options.agentOf(sessionId)
-    if (agent === undefined || agent.status !== 'idle') {
+    if (agent === undefined) {
+      // A cold Session is simply idle; load it so its buffered events are not
+      // stranded until someone opens the Conversation.
+      void this.loadCold(sessionId)
+      return
+    }
+    if (agent.status !== 'idle') {
       // A busy Agent keeps everything queued; the idle transition re-arms the
       // batch, so buffered events are never spliced into a running turn.
       return
@@ -640,7 +647,11 @@ export class ContextBus {
     const agent = this.options.agentOf(sessionId)
     // A running Agent is mid-turn: opening another turn would splice the buffer
     // into it. Leave the queue for the next idle transition.
-    if (agent === undefined || agent.status !== 'idle') return
+    if (agent === undefined) {
+      void this.loadCold(sessionId)
+      return
+    }
+    if (agent.status !== 'idle') return
     if (this.hasLiveActiveEvent(sessionId)) {
       this.wake(agent)
       return
@@ -649,6 +660,44 @@ export class ContextBus {
     // settles their definitions instead of leaving them in memory forever.
     if (!this.hasLiveEvent(sessionId) && this.options.store.queue(sessionId).events.length === 0) return
     void this.insertBuffered(agent)
+  }
+
+  /**
+   * Re-arm every persisted queue that still holds a live event. Startup calls
+   * this so a buffered delivery survives a Host restart instead of waiting for
+   * the Conversation to be opened again.
+   */
+  recover(): void {
+    for (const sessionId of this.options.candidates()) {
+      if (!this.hasLiveEvent(sessionId)) continue
+      const agent = this.options.agentOf(sessionId)
+      if (agent === undefined) {
+        void this.loadCold(sessionId)
+        continue
+      }
+      if (agent.status === 'idle') this.resume(agent)
+    }
+  }
+
+  /**
+   * Load one cold target so its buffered events are not stranded until the
+   * Conversation is opened. A cold Session is idle by definition.
+   * @param sessionId - buffered target without a live Agent.
+   */
+  private async loadCold(sessionId: string): Promise<void> {
+    const ensure = this.options.ensureAgent
+    if (ensure === undefined || this.disposed || this.coldLoads.has(sessionId)) return
+    this.coldLoads.add(sessionId)
+    try {
+      const agent = await ensure(sessionId)
+      if (this.disposed || !this.hasLiveEvent(sessionId)) return
+      this.resume(agent)
+    } catch (error: unknown) {
+      // A Session that cannot load now keeps its queue for the next attempt.
+      if (!this.disposed) this.fail(sessionId, `cannot load buffered target: ${describeError(error)}`)
+    } finally {
+      this.coldLoads.delete(sessionId)
+    }
   }
 
   /**
