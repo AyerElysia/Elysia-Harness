@@ -93,7 +93,12 @@ function renderEvents(overrides: Partial<EventsViewProps> = {}): string {
     onRuleTest: () => {},
     onRulePause: () => {},
     onRuleCancel: () => {},
-    onRuleSubscribed: () => {},
+    onRuleSubscriptionCreate: () => undefined,
+    onRuleSubscriptionUpdate: () => undefined,
+    onRuleSubscriptionDelete: () => false,
+    onRuleSubscriptionPause: () => false,
+    onTurnCreate: () => undefined,
+    onTurnUpdate: () => undefined,
     ...overrides,
   }
   return renderToStaticMarkup(createElement(EventsView, props))
@@ -134,34 +139,30 @@ describe('context gate views', () => {
     expect(CONTEXT_VIEWS.map(view => view.label)).toEqual(['tabEvents', 'tabTimers', 'tabLog'])
   })
 
-  it('renders no in-page tab strip in any view', () => {
-    expect(renderEvents()).not.toContain('role="tablist"')
+  it('renders two equal event columns for subscriptions and creation', () => {
+    const markup = renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })
+    expect(markup).toContain('已订阅事件')
+    expect(markup).toContain('订阅新事件')
+    expect(markup).toContain('还没有订阅')
+    expect(markup).toContain('创建新事件规则')
+    expect(markup).toContain('turn消息订阅')
+    expect(markup).not.toContain('role="tablist"')
     expect(renderTimers()).not.toContain('role="tablist"')
     expect(renderLog()).not.toContain('role="tablist"')
   })
 
-  it('renders each subscription with its state and delivery limits', () => {
+  it('lists subscribed events on the left and available events on the right', () => {
     const markup = renderEvents()
     expect(markup).toContain('data-context-kind="app.message"')
     expect(markup).toContain('应用消息')
     expect(markup).toContain('外部渠道进入的消息')
     expect(markup).toContain('TTL 1 分钟')
-    expect(markup).toContain('积压 2')
-    expect(markup).toContain('aria-label="订阅 应用消息"')
     expect(markup).toContain('已订阅')
+    expect(markup).toContain('data-rule-id="rule-1"')
+    expect(markup).toContain('回合规则')
   })
 
-  it('renders subscription parameters and the future-session gesture', () => {
-    const markup = renderEvents()
-    expect(markup).toContain('订阅参数')
-    expect(markup).toContain('来源会话')
-    expect(markup).toContain('全部当前会话')
-    expect(markup).toContain('包含未来新会话')
-    expect(markup).toContain('未来会话自动订阅')
-    expect(markup).toContain('保存参数')
-  })
-
-  it('renders the turn subscription section even when no context kind is registered', () => {
+  it('renders the turn message entry even when no context kind is registered', () => {
     const markup = renderEvents({
       snapshot: { contexts: [], events: [], rules: [] },
       turnList: {
@@ -174,33 +175,18 @@ describe('context gate views', () => {
         members: [{ sessionId: 's2', title: '目标会话', running: false, blank: false, updatedAt: 1 }],
       },
     })
-    expect(markup).toContain('data-context-gate-turn-subscriptions')
-    expect(markup).toContain('Turn 消息订阅')
-    expect(markup).toContain('turn-1')
-    expect(markup).toContain('目标会话')
+    expect(markup).toContain('data-event-type="turn"')
+    expect(markup).toContain('turn消息订阅')
+    expect(markup).toContain('1 个来源')
+    expect(markup).toContain('已订阅')
   })
 
-  it('renders custom-event rules with their actions and generated kind', () => {
+  it('renders custom-event rules with their trigger and fire count', () => {
     const markup = renderEvents()
-    expect(markup).toContain('自定义事件规则')
+    expect(markup).toContain('data-rule-id="rule-1"')
     expect(markup).toContain('回合规则')
-    expect(markup).toContain('turn/start')
+    expect(markup).toContain('一轮开始')
     expect(markup).toContain('已触发 2 次')
-    expect(markup).toContain('agent.script.rule1')
-    expect(markup).toContain('测试')
-    expect(markup).toContain('编辑')
-  })
-
-  it('explains that composite rules need the tool for editing', () => {
-    const rule = snapshot().rules?.[0]
-    if (rule === undefined) throw new Error('missing rule fixture')
-    const composite = {
-      ...rule,
-      id: 'rule-composite',
-      trigger: { kind: 'composite' as const, op: 'any' as const, triggers: [{ kind: 'internal' as const, event: 'turn/start' as const }] },
-    }
-    const markup = renderEvents({ snapshot: { ...snapshot(), rules: [composite] } })
-    expect(markup).toContain('组合规则暂不支持在面板内编辑')
   })
 
   it('renders timers, presets, and absence reminders separately', () => {
@@ -229,15 +215,15 @@ describe('context gate views', () => {
   })
 
   it('explains empty event, timer, and log surfaces', () => {
-    expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('没有可订阅的其他上下文事件。')
+    expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('还没有订阅')
     expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [], settings: { httpPollAllowedHosts: [], updatedAt: 0 } } })).toContain('当前会话还没有定时器。')
     expect(renderLog({ snapshot: { contexts: [], events: [] } })).toContain('还没有事件记录。')
   })
 
-  it('shows a write in flight and disables further subscription toggles', () => {
+  it('shows a write in flight', () => {
     const markup = renderEvents({ pendingKind: 'app.message' })
     expect(markup).toContain('正在写入…')
-    expect(markup).toContain('disabled=""')
+    expect(markup).toContain('aria-busy="true"')
   })
 
   it('carries no orchestration or health copy', () => {
@@ -291,8 +277,8 @@ describe('delivery path in edit forms', () => {
         members: [{ sessionId: 's2', title: '目标会话', running: false, blank: false, updatedAt: 1 }],
       },
     })
-    expect(markup).toContain('data-turn-delivery="queue"')
-    expect(markup).toContain('排队缓冲')
+    expect(markup).toContain('1 个来源 · 排队等待（Queue）')
+    expect(markup).toContain('排队等待（Queue）')
   })
 
   it('keeps the rule delivery path in the update patch', () => {

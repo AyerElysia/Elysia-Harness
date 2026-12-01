@@ -54,6 +54,36 @@ describe('custom event rules', () => {
     expect(snapshot.contexts.some(context => context.kind === ruleKind(rule.id))).toBe(true)
   })
 
+  it('delivers one generated event per named rule subscription', async () => {
+    const env = await setup()
+    const rule = await env.ctx.contextGate.createRule('s1', {
+      name: '多订阅规则',
+      trigger: { kind: 'internal', event: 'turn/start' },
+      contentTemplate: '共享事件内容',
+      autoSubscribe: false,
+    })
+    await env.ctx.contextGate.ruleSubscriptionCreate('s1', rule.id, {
+      name: '规则订阅A',
+      delivery: 'direct',
+      wake: false,
+    })
+    await env.ctx.contextGate.ruleSubscriptionCreate('s1', rule.id, {
+      name: '规则订阅B',
+      delivery: 'direct',
+      wake: false,
+    })
+
+    env.agent.session.append('turn/start', { turn: 1 })
+    await sleep(120)
+
+    const injected = takeDirect(env.agent)
+    expect(injected).toHaveLength(2)
+    expect(injected.every(message => textOf(message).includes('共享事件内容'))).toBe(true)
+    const snapshot = await env.ctx.contextGate.list('s1')
+    expect(snapshot.ruleSubscriptions?.map(subscription => subscription.name)).toEqual(['规则订阅A', '规则订阅B'])
+    expect(snapshot.rules?.[0]?.autoSubscribe).toBe(false)
+  })
+
   it('makes a generated event subscribable by another session', async () => {
     const env = await setup()
     const second = await env.harness.create(SessionId('s2'), { provider: 'mock', model: 'mock' })

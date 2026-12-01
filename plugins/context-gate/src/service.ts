@@ -18,7 +18,8 @@ import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupPreviewEntry, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
   ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
   DeliveryMode, EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
-  GroupSnapshot, PublishReceipt, RuleTestResult, SessionCreateResult,
+  GroupSnapshot, PublishReceipt, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
+  RuleTestResult, SessionCreateResult,
   SessionInfo, SessionMessage, SessionSendResult, TimerDraft, TimerInstance, TimerPatch, TimerPreset, TimerSnapshot,
   TurnListSnapshot, ContextCancelResult, ContextDefinitionKind, ContextDefinitionSummary,
 } from './types.ts'
@@ -31,7 +32,8 @@ import { GroupService, normalizeGroupName } from './groups.ts'
 import { SessionTools, type SessionDeliveryRequest } from './session-tools.ts'
 import { TurnSubscriptions, TurnSubscriptionError, extractCompletedTurn } from './turn-subscriptions.ts'
 import type {
-  TurnCursor, TurnDelivery, TurnEndReason, TurnLogEvent, TurnSubscriptionRecord, TurnUnsubscribeResult,
+  TurnCursor, TurnDelivery, TurnEndReason, TurnLogEvent, TurnSubscriptionDraft, TurnSubscriptionPatch,
+  TurnSubscriptionRecord, TurnUnsubscribeResult,
 } from './turn-subscriptions.ts'
 import {
   ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, SESSION_MESSAGE_KIND, SESSION_MESSAGE_SOURCE, TIMER_EVENT_KIND,
@@ -632,6 +634,50 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
+  /** Create one named subscription to a rule-generated event. */
+  @Remote('ruleSubscriptionCreate')
+  async ruleSubscriptionCreate(
+    sessionId: string,
+    ruleId: string,
+    draft: RuleSubscriptionDraft,
+  ): Promise<RuleSubscriptionRecord> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      return await this.requireRules().createSubscription(sessionId, ruleId, draft)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Change one named subscription to a rule-generated event. */
+  @Remote('ruleSubscriptionUpdate')
+  async ruleSubscriptionUpdate(
+    sessionId: string,
+    subscriptionId: string,
+    patch: RuleSubscriptionPatch,
+  ): Promise<RuleSubscriptionRecord> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      return await this.requireRules().updateSubscription(sessionId, subscriptionId, patch)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Remove one named subscription to a rule-generated event. */
+  @Remote('ruleSubscriptionDelete')
+  async ruleSubscriptionDelete(sessionId: string, subscriptionId: string): Promise<void> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      await this.requireRules().removeSubscription(sessionId, subscriptionId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
   /** List session groups visible to the caller. */
   @Remote('groups')
   async groupSnapshot(sessionId: string): Promise<GroupSnapshot> {
@@ -864,6 +910,34 @@ export class ContextGate extends TypertRemoteService {
         ...(wake === undefined ? {} : { wake }),
         ...(delivery === undefined ? {} : { delivery }),
       })
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
+  }
+
+  /** Create one additional named subscription to the fixed turn-message event. */
+  @Remote('turnSubscriptionCreate')
+  async turnSubscriptionCreate(sessionId: string, draft: TurnSubscriptionDraft): Promise<TurnSubscriptionRecord> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      return await this.requireTurns().createSubscription(sessionId, draft)
+    } catch (error: unknown) {
+      this.failTurn(error)
+    }
+  }
+
+  /** Change one named turn-message subscription. */
+  @Remote('turnSubscriptionUpdate')
+  async turnSubscriptionUpdate(
+    sessionId: string,
+    subscriptionId: string,
+    patch: TurnSubscriptionPatch,
+  ): Promise<TurnSubscriptionRecord> {
+    await this.ready
+    await this.requireKnownSession(sessionId)
+    try {
+      return await this.requireTurns().updateSubscription(sessionId, subscriptionId, patch)
     } catch (error: unknown) {
       this.failTurn(error)
     }
@@ -1175,7 +1249,12 @@ export class ContextGate extends TypertRemoteService {
         subscribed: subscription.enabled,
       }
     })
-    return { contexts, events: store.events(sessionId), rules: this.requireRules().list(sessionId) }
+    return {
+      contexts,
+      events: store.events(sessionId),
+      rules: this.requireRules().list(sessionId),
+      ruleSubscriptions: this.requireRules().listSubscriptions(sessionId),
+    }
   }
 
   /**

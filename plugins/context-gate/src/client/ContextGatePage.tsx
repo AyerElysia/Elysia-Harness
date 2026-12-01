@@ -12,8 +12,12 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsencePatch, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule,
-  EventRuleDraft, EventRulePatch, TimerDraft, TimerSnapshot, TurnListSnapshot,
+  EventRuleDraft, EventRulePatch, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
+  TimerDraft, TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
+import type {
+  TurnSubscriptionDraft, TurnSubscriptionPatch, TurnSubscriptionRecord,
+} from '../turn-subscriptions.ts'
 import type { ContextGateApi } from './api.ts'
 import { notifyContextChanged, subscribeContextChanged } from './context-events.ts'
 import { describeFailure } from './errors.ts'
@@ -163,78 +167,127 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     })
   }, [load, sessionId])
 
-  const run = async (action: () => Promise<unknown>): Promise<void> => {
+  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
     setPending(true)
     setFailure(undefined)
     try {
       await action()
       notifyContextChanged()
       setRequest(current => current + 1)
+      return true
     } catch (error: unknown) {
       setFailure(describeFailure(error, t))
       setRequest(current => current + 1)
+      return false
     } finally {
       setPending(false)
     }
   }
 
-  const toggle = (entry: ContextEntry, enabled: boolean): void => {
-    if (pendingKind !== undefined) return
+  const toggle = async (entry: ContextEntry, enabled: boolean): Promise<boolean> => {
+    if (pendingKind !== undefined) return false
     setDraft(current => ({ ...current, [entry.kind]: enabled }))
     setPendingKind(entry.kind)
     setFailure(undefined)
-    void api.setContext(entry.kind, enabled, new AbortController().signal).then(
-      () => {
-        setPendingKind(undefined)
-        notifyContextChanged()
-        setRequest(value => value + 1)
-      },
-      (error: unknown) => {
-        setPendingKind(undefined)
-        setDraft((current) => {
-          const next = { ...current }
-          delete next[entry.kind]
-          return next
-        })
-        setFailure(describeFailure(error, t))
-        setRequest(value => value + 1)
-      },
-    )
+    try {
+      await api.setContext(entry.kind, enabled, new AbortController().signal)
+      setPendingKind(undefined)
+      notifyContextChanged()
+      setRequest(value => value + 1)
+      return true
+    } catch (error: unknown) {
+      setPendingKind(undefined)
+      setDraft((current) => {
+        const next = { ...current }
+        delete next[entry.kind]
+        return next
+      })
+      setFailure(describeFailure(error, t))
+      setRequest(value => value + 1)
+      return false
+    }
   }
 
-  const saveParams = (kind: string, params: EventParameterValues): void => {
-    void run(() => api.setSubscriptionParams(kind, params, new AbortController().signal))
+  const saveParams = async (kind: string, params: EventParameterValues): Promise<boolean> => {
+    return await run(() => api.setSubscriptionParams(kind, params, new AbortController().signal))
   }
 
-  const subscribeFuture = (kind: string, params: EventParameterValues): void => {
-    void run(() => api.subscribeFuture(kind, params, new AbortController().signal))
+  const subscribeFuture = async (kind: string, params: EventParameterValues): Promise<boolean> => {
+    return await run(() => api.subscribeFuture(kind, params, new AbortController().signal))
   }
 
-  const subscribeTurns = (sources: readonly string[], wake: boolean, delivery: DeliveryMode): void => {
-    void run(() => api.turnSubscribe(sources, wake, delivery, new AbortController().signal))
+  const createTurnSubscription = async (
+    draft: TurnSubscriptionDraft,
+  ): Promise<TurnSubscriptionRecord | undefined> => {
+    let record: TurnSubscriptionRecord | undefined
+    const ok = await run(async () => {
+      record = await api.turnSubscriptionCreate(draft, new AbortController().signal)
+    })
+    return ok ? record : undefined
   }
 
-  const unsubscribeTurns = (subscriptionId: string, sources?: readonly string[]): void => {
-    void run(() => api.turnUnsubscribe({
+  const updateTurnSubscription = async (
+    id: string,
+    patch: TurnSubscriptionPatch,
+  ): Promise<TurnSubscriptionRecord | undefined> => {
+    let record: TurnSubscriptionRecord | undefined
+    const ok = await run(async () => {
+      record = await api.turnSubscriptionUpdate(id, patch, new AbortController().signal)
+    })
+    return ok ? record : undefined
+  }
+
+  const unsubscribeTurns = async (subscriptionId: string, sources?: readonly string[]): Promise<boolean> => {
+    return await run(() => api.turnUnsubscribe({
       subscriptionId,
       ...(sources === undefined ? {} : { sources }),
     }, new AbortController().signal))
   }
 
-  const pauseTurns = (subscriptionId: string, enabled: boolean): void => {
-    void run(() => api.turnPause(subscriptionId, enabled, new AbortController().signal))
+  const pauseTurns = async (subscriptionId: string, enabled: boolean): Promise<boolean> => {
+    return await run(() => api.turnPause(subscriptionId, enabled, new AbortController().signal))
   }
 
-  const createRule = (rule: EventRuleDraft): void => {
-    void run(() => api.createRule(rule, new AbortController().signal))
+  const createRule = async (rule: EventRuleDraft): Promise<EventRule | undefined> => {
+    let created: EventRule | undefined
+    const ok = await run(async () => {
+      created = await api.createRule(rule, new AbortController().signal)
+    })
+    return ok ? created : undefined
   }
 
-  const setRuleSubscribed = (id: string, subscribed: boolean): void => {
-    void run(() => api.setRuleSubscribed(id, subscribed, new AbortController().signal))
+  const createRuleSubscription = async (
+    ruleId: string,
+    draft: RuleSubscriptionDraft,
+  ): Promise<RuleSubscriptionRecord | undefined> => {
+    let record: RuleSubscriptionRecord | undefined
+    const ok = await run(async () => {
+      record = await api.ruleSubscriptionCreate(ruleId, draft, new AbortController().signal)
+    })
+    return ok ? record : undefined
   }
 
-  const updateRule = (id: string, rule: EventRuleDraft, previous: EventRule): void => {
-    void run(() => api.updateRule(id, rulePatch(rule, previous), new AbortController().signal))
+  const updateRuleSubscription = async (
+    id: string,
+    patch: RuleSubscriptionPatch,
+  ): Promise<RuleSubscriptionRecord | undefined> => {
+    let record: RuleSubscriptionRecord | undefined
+    const ok = await run(async () => {
+      record = await api.ruleSubscriptionUpdate(id, patch, new AbortController().signal)
+    })
+    return ok ? record : undefined
+  }
+
+  const deleteRuleSubscription = async (id: string): Promise<boolean> => {
+    return await run(() => api.ruleSubscriptionDelete(id, new AbortController().signal))
+  }
+
+  const pauseRuleSubscription = async (id: string, enabled: boolean): Promise<boolean> => {
+    return await run(async () => { await api.ruleSubscriptionUpdate(id, { enabled }, new AbortController().signal) })
+  }
+
+  const updateRule = async (id: string, rule: EventRuleDraft, previous: EventRule): Promise<boolean> => {
+    return await run(() => api.updateRule(id, rulePatch(rule, previous), new AbortController().signal))
   }
 
   const testRule = (id: string): void => {
@@ -252,12 +305,12 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     )
   }
 
-  const pauseRule = (id: string, paused: boolean): void => {
-    void run(() => api.pauseRule(id, !paused, new AbortController().signal))
+  const pauseRule = async (id: string, paused: boolean): Promise<boolean> => {
+    return await run(() => api.pauseRule(id, !paused, new AbortController().signal))
   }
 
-  const cancelRule = (id: string): void => {
-    void run(() => api.cancelRule(id, new AbortController().signal))
+  const cancelRule = async (id: string): Promise<boolean> => {
+    return await run(() => api.cancelRule(id, new AbortController().signal))
   }
 
   const createTimer = (draftTimer: TimerDraft): void => {
@@ -335,10 +388,14 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onRuleTest={testRule}
           onRulePause={pauseRule}
           onRuleCancel={cancelRule}
-          onRuleSubscribed={setRuleSubscribed}
+          onRuleSubscriptionCreate={createRuleSubscription}
+          onRuleSubscriptionUpdate={updateRuleSubscription}
+          onRuleSubscriptionDelete={deleteRuleSubscription}
+          onRuleSubscriptionPause={pauseRuleSubscription}
           ruleResult={ruleResult}
           turnList={turnList}
-          onTurnSubscribe={subscribeTurns}
+          onTurnCreate={createTurnSubscription}
+          onTurnUpdate={updateTurnSubscription}
           onTurnUnsubscribe={unsubscribeTurns}
           onTurnPause={pauseTurns}
         />

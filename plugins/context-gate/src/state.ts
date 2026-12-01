@@ -24,7 +24,8 @@ import type {
   AbsenceTimer, ContextEvent, ContextOrigin, DeliveryMode, EventLogEntry, EventOutcome, EventRule,
   EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName,
   PendingRetire, QueueRecord,
-  RuleCondition, RuleScript, RuleTrigger, SessionGroup, SessionRecord, TimerInstance, TimerPreset, TimerSchedule,
+  RuleCondition, RuleScript, RuleSubscriptionRecord, RuleTrigger, SessionGroup, SessionRecord, TimerInstance,
+  TimerPreset, TimerSchedule,
 } from './types.ts'
 import type { TurnSubscriptionRecord } from './turn-subscriptions.ts'
 import { INTERNAL_EVENT_NAMES } from './constants.ts'
@@ -60,6 +61,7 @@ function emptyDocument(): GateDocument {
     groups: { groups: [], sessionGroup: {} },
     settings: { httpPollAllowedHosts: [], publishDelivery: 'direct', updatedAt: 0 },
     turnSubscriptions: [],
+    ruleSubscriptions: [],
     messageRoots: {},
     updatedAt: new Date(0).toISOString(),
   }
@@ -564,8 +566,10 @@ function parseTurnSubscription(value: unknown, label: string, file: string): Tur
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const sources = value['sources']
   if (!Array.isArray(sources)) throw invalid(file, `${label}.sources must be an array`)
+  const name = optionalString(value['name'], `${label}.name`, file)
   return {
     id: requiredString(value['id'], `${label}.id`, file),
+    ...(name === undefined ? {} : { name }),
     subscriberSessionId: requiredString(value['subscriberSessionId'], `${label}.subscriberSessionId`, file),
     groupId: requiredString(value['groupId'], `${label}.groupId`, file),
     ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
@@ -586,6 +590,24 @@ function parseTurnSubscription(value: unknown, label: string, file: string): Tur
       }
     }),
     enabled: value['enabled'] === true,
+    wake: value['wake'] === true,
+    createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
+    updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
+  }
+}
+
+/** Parse one persisted named subscription to a rule-generated event. */
+function parseRuleSubscription(value: unknown, label: string, file: string): RuleSubscriptionRecord {
+  if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
+  const delivery = optionalDelivery(value['delivery'], `${label}.delivery`, file)
+  return {
+    id: requiredString(value['id'], `${label}.id`, file),
+    subscriberSessionId: requiredString(value['subscriberSessionId'], `${label}.subscriberSessionId`, file),
+    ruleId: requiredString(value['ruleId'], `${label}.ruleId`, file),
+    kind: requiredString(value['kind'], `${label}.kind`, file),
+    name: requiredString(value['name'], `${label}.name`, file),
+    enabled: value['enabled'] === true,
+    delivery: delivery ?? 'direct',
     wake: value['wake'] === true,
     createdAt: requiredNumber(value['createdAt'], `${label}.createdAt`, file),
     updatedAt: requiredNumber(value['updatedAt'], `${label}.updatedAt`, file),
@@ -702,6 +724,14 @@ function parseDocument(value: unknown, file: string): GateDocument {
       turnSubscriptions.push(parseTurnSubscription(entry, `turnSubscriptions[${String(index)}]`, file))
     }
   }
+  const ruleSubscriptions: RuleSubscriptionRecord[] = []
+  const ruleSubscriptionSection = value['ruleSubscriptions']
+  if (ruleSubscriptionSection !== undefined) {
+    if (!Array.isArray(ruleSubscriptionSection)) throw invalid(file, '"ruleSubscriptions" must be an array')
+    for (const [index, entry] of ruleSubscriptionSection.entries()) {
+      ruleSubscriptions.push(parseRuleSubscription(entry, `ruleSubscriptions[${String(index)}]`, file))
+    }
+  }
   const messageRoots: Record<string, string> = {}
   const rootSection = value['messageRoots']
   if (rootSection !== undefined) {
@@ -735,6 +765,7 @@ function parseDocument(value: unknown, file: string): GateDocument {
     groups: parseGroups(value['groups'], file),
     settings: parseSettings(value['settings'], file),
     turnSubscriptions,
+    ruleSubscriptions,
     messageRoots,
     updatedAt: typeof value['updatedAt'] === 'string' ? value['updatedAt'] : new Date(0).toISOString(),
   }
@@ -991,6 +1022,39 @@ export class ContextGateStore {
     await this.change(document => ({
       ...document,
       turnSubscriptions: (document.turnSubscriptions ?? []).filter(entry => entry.id !== id),
+    }))
+  }
+
+  /** Every named subscription to a rule-generated event. */
+  ruleSubscriptions(): readonly RuleSubscriptionRecord[] {
+    return this.document.ruleSubscriptions ?? []
+  }
+
+  /** Named rule-event subscriptions owned by one subscriber session. */
+  ruleSubscriptionsForSession(sessionId: string): readonly RuleSubscriptionRecord[] {
+    return this.ruleSubscriptions().filter(entry => entry.subscriberSessionId === sessionId)
+  }
+
+  /** Named rule-event subscriptions pointing at one rule definition. */
+  ruleSubscriptionsForRule(ruleId: string): readonly RuleSubscriptionRecord[] {
+    return this.ruleSubscriptions().filter(entry => entry.ruleId === ruleId)
+  }
+
+  /** Insert or replace one named rule-event subscription by identity. */
+  async putRuleSubscription(record: RuleSubscriptionRecord): Promise<void> {
+    await this.change((document) => {
+      const existing = document.ruleSubscriptions ?? []
+      const index = existing.findIndex(entry => entry.id === record.id)
+      const next = index < 0 ? [...existing, record] : existing.map(entry => entry.id === record.id ? record : entry)
+      return { ...document, ruleSubscriptions: next }
+    })
+  }
+
+  /** Remove one named rule-event subscription by identity. */
+  async removeRuleSubscription(id: string): Promise<void> {
+    await this.change(document => ({
+      ...document,
+      ruleSubscriptions: (document.ruleSubscriptions ?? []).filter(entry => entry.id !== id),
     }))
   }
 
@@ -1251,6 +1315,7 @@ export class ContextGateStore {
         sessions,
         queues,
         futureSubscriptions: document.futureSubscriptions.filter(rule => rule.kind !== kind),
+        ruleSubscriptions: (document.ruleSubscriptions ?? []).filter(subscription => subscription.kind !== kind),
       }
     })
   }

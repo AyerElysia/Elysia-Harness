@@ -11,9 +11,12 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, DeliveryMode, EventLogEntry, EventOutcome,
   EventParameterSchema,
-  EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleTrigger, TimerDraft, TimerInstance,
+  EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleSubscriptionDraft,
+  RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTrigger, TimerDraft, TimerInstance,
   TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind, TurnListSnapshot,
 } from '../types.ts'
+import type { TurnSubscriptionDraft, TurnSubscriptionPatch, TurnSubscriptionRecord } from '../turn-subscriptions.ts'
+import { RULE_KIND_PREFIX, TURN_MESSAGE_KIND } from '../constants.ts'
 import { OUTCOME_LABEL_KEYS, type ContextGateLocaleKey } from './locales.ts'
 import css from './ContextGatePage.module.css'
 
@@ -25,6 +28,11 @@ type T = ContextGateTranslate
 
 /** One native top-level context tab. */
 export type PanelTab = 'events' | 'timers' | 'log'
+
+/** Normalize a presentation callback that may be synchronous or asynchronous. */
+async function actionOk(result: Promise<boolean> | boolean | void): Promise<boolean> {
+  return result === undefined ? true : await result
+}
 
 function ttlText(t: T, ttlMs: number): string {
   if (ttlMs >= 60_000 && ttlMs % 60_000 === 0) return t('ttlMinutes', { count: String(ttlMs / 60_000) })
@@ -100,20 +108,24 @@ export interface EventsViewProps extends ViewShellProps {
   readonly sessionId: string
   readonly draft: Readonly<Record<string, boolean>>
   readonly pendingKind?: string | undefined
-  readonly onToggle: (entry: ContextEntry, enabled: boolean) => void
-  readonly onParams: (kind: string, params: EventParameterValues) => void
-  readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => void
-  readonly onRuleCreate: (draft: EventRuleDraft) => void
-  readonly onRuleUpdate: (id: string, draft: EventRuleDraft, previous: EventRule) => void
+  readonly onToggle: (entry: ContextEntry, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onParams: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onRuleCreate: (draft: EventRuleDraft) => Promise<EventRule | undefined> | EventRule | undefined | void
+  readonly onRuleUpdate: (id: string, draft: EventRuleDraft, previous: EventRule) => Promise<boolean> | boolean | void
   readonly onRuleTest: (id: string) => void
-  readonly onRulePause: (id: string, paused: boolean) => void
-  readonly onRuleCancel: (id: string) => void
-  readonly onRuleSubscribed: (id: string, subscribed: boolean) => void
+  readonly onRulePause: (id: string, paused: boolean) => Promise<boolean> | boolean | void
+  readonly onRuleCancel: (id: string) => Promise<boolean> | boolean | void
+  readonly onRuleSubscriptionCreate: (ruleId: string, draft: RuleSubscriptionDraft) => Promise<RuleSubscriptionRecord | undefined> | RuleSubscriptionRecord | undefined | void
+  readonly onRuleSubscriptionUpdate: (id: string, patch: RuleSubscriptionPatch) => Promise<RuleSubscriptionRecord | undefined> | RuleSubscriptionRecord | undefined | void
+  readonly onRuleSubscriptionDelete: (id: string) => Promise<boolean> | boolean | void
+  readonly onRuleSubscriptionPause: (id: string, enabled: boolean) => Promise<boolean> | boolean | void
   readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
   readonly turnList?: TurnListSnapshot | undefined
-  readonly onTurnSubscribe?: ((sources: readonly string[], wake: boolean, delivery: DeliveryMode) => void) | undefined
-  readonly onTurnUnsubscribe?: ((subscriptionId: string, sources?: readonly string[]) => void) | undefined
-  readonly onTurnPause?: ((subscriptionId: string, enabled: boolean) => void) | undefined
+  readonly onTurnCreate?: ((draft: TurnSubscriptionDraft) => Promise<TurnSubscriptionRecord | undefined> | TurnSubscriptionRecord | undefined | void) | undefined
+  readonly onTurnUpdate?: ((id: string, patch: TurnSubscriptionPatch) => Promise<TurnSubscriptionRecord | undefined> | TurnSubscriptionRecord | undefined | void) | undefined
+  readonly onTurnUnsubscribe?: ((subscriptionId: string, sources?: readonly string[]) => Promise<boolean> | boolean | void) | undefined
+  readonly onTurnPause?: ((subscriptionId: string, enabled: boolean) => Promise<boolean> | boolean | void) | undefined
 }
 
 /** One log row: when the event ended up this way, its kind, and the detail. */
@@ -152,7 +164,7 @@ export function LogView({ t, pending, failure, snapshot }: LogViewProps): ReactN
   const names = new Map(snapshot.contexts.map(entry => [entry.kind, entry.nameZh]))
   return (
     <ViewShell t={t} pending={pending} failure={failure}>
-      <div className={css.page} data-context-gate-panel>
+      <div className={css.page} data-context-gate-panel data-conversation-composer-overlay="">
         <p className={css.hint}>{t('logHint')}</p>
         {snapshot.events.length === 0 ? <p className={css.hint}>{t('emptyEvents')}</p> : null}
         <ul className={css.eventList}>
@@ -310,66 +322,6 @@ function ParameterEditor({
   )
 }
 
-/** One context event kind with its subscription switch, parameters, and future rule. */
-function ContextRow({
-  t, entry, checked, busy, onToggle, onParams, onSubscribeFuture,
-}: {
-  readonly t: T
-  readonly entry: ContextEntry
-  readonly checked: boolean
-  readonly busy: boolean
-  readonly onToggle: (entry: ContextEntry, enabled: boolean) => void
-  readonly onParams: (kind: string, params: EventParameterValues) => void
-  readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => void
-}): ReactNode {
-  const params = entry.params ?? {}
-  return (
-    <li className={css.contextRow} data-context-kind={entry.kind} data-subscribed={checked}>
-      <label className={css.switchRow}>
-        <input
-          type="checkbox"
-          className={css.checkbox}
-          checked={checked}
-          disabled={busy}
-          aria-label={t('contextToggleLabel', { kind: entry.nameZh })}
-          onChange={(event) => { onToggle(entry, event.currentTarget.checked) }}
-        />
-        <span className={css.contextName}>{entry.nameZh}</span>
-        <code className={css.contextId}>{entry.kind}</code>
-      </label>
-      <span className={css.badgeRow}>
-        <span className={checked ? css.badgeOk : css.badgeMuted}>
-          {t(checked ? 'contextSubscribed' : 'contextUnsubscribed')}
-        </span>
-        <span className={css.badgeMuted}>{ttlText(t, entry.ttlMs)}</span>
-        {entry.backlog === 0 ? null : (
-          <span className={css.badgeMuted}>{t('contextBacklog', { count: String(entry.backlog) })}</span>
-        )}
-      </span>
-      <p className={css.contextDescription}>{entry.description}</p>
-      {(entry.parameters?.length ?? 0) === 0 ? null : (
-        <details className={css.details}>
-          <summary className={css.summary}>{t('paramsTitle')}</summary>
-          <ParameterEditor
-            key={`${entry.kind}:${JSON.stringify(params)}`}
-            t={t}
-            entry={entry}
-            initial={params}
-            disabled={busy}
-            onSave={(values) => { onParams(entry.kind, values) }}
-          />
-        </details>
-      )}
-      <span className={css.formActions}>
-        <button type="button" className={css.secondary} disabled={busy} onClick={() => { onSubscribeFuture(entry.kind, params) }}>
-          {t('futureSubscribe')}
-        </button>
-      </span>
-      <p className={css.hint}>{t('futureHint')}</p>
-    </li>
-  )
-}
-
 /** Render one schedule as compact text. */
 export function scheduleText(t: T, schedule: TimerSchedule): string {
   switch (schedule.kind) {
@@ -387,7 +339,7 @@ export function scheduleText(t: T, schedule: TimerSchedule): string {
 /** Render one rule trigger as compact text. */
 export function triggerText(t: T, trigger: RuleTrigger): string {
   switch (trigger.kind) {
-    case 'internal': return `${t('triggerInternal')} · ${trigger.event}`
+    case 'internal': return `${t('triggerInternal')} · ${t(INTERNAL_EVENT_LABEL_KEYS[trigger.event])}`
     case 'time': return `${t('triggerTime')} · ${scheduleText(t, trigger.schedule)}`
     case 'absence': return `${t('triggerAbsence')} · ${trigger.kinds.join(' / ')}`
     case 'webhook': return t('triggerWebhook')
@@ -557,26 +509,30 @@ export function presetFormInitial(preset: TimerPreset): TimerFormInitial {
 }
 
 /** Delivery-path selector shared by every definition form. */
-function DeliveryField({ t, value, onChange }: {
+function DeliveryField({ t, value, onChange, label, directLabel, queueLabel, hint }: {
   readonly t: T
   readonly value: DeliveryMode
   readonly onChange: (next: DeliveryMode) => void
+  readonly label?: string | undefined
+  readonly directLabel?: string | undefined
+  readonly queueLabel?: string | undefined
+  readonly hint?: string | undefined
 }): ReactNode {
   // Several forms can be open at once, so the label target must stay unique.
   const id = useId()
   return (
     <div className={css.field}>
-      <label className={css.fieldLabel} htmlFor={id}>{t('deliveryLabel')}</label>
+      <label className={css.fieldLabel} htmlFor={id}>{label ?? t('deliveryLabel')}</label>
       <select
         id={id}
         className={css.select}
         value={value}
         onChange={(event) => { onChange(event.currentTarget.value as DeliveryMode) }}
       >
-        <option value="direct">{t('deliveryDirect')}</option>
-        <option value="queue">{t('deliveryQueue')}</option>
+        <option value="direct">{directLabel ?? t('deliveryDirect')}</option>
+        <option value="queue">{queueLabel ?? t('deliveryQueue')}</option>
       </select>
-      <p className={css.hint}>{t('deliveryHint')}</p>
+      <p className={css.hint}>{hint ?? t('deliveryHint')}</p>
     </div>
   )
 }
@@ -695,14 +651,47 @@ function TimerForm({
   )
 }
 
+const INTERNAL_EVENT_LABEL_KEYS: Readonly<Record<InternalEventName, ContextGateLocaleKey>> = {
+  'session/event': 'internalEventSession',
+  'tool/call': 'internalEventToolCall',
+  'tool/result': 'internalEventToolResult',
+  'turn/start': 'internalEventTurnStart',
+  'turn/end': 'internalEventTurnEnd',
+  'job/registered': 'internalEventJobRegistered',
+  'job/settled': 'internalEventJobSettled',
+  'subagent/start': 'internalEventSubagentStart',
+  'subagent/end': 'internalEventSubagentEnd',
+}
+
+const TRIGGER_HINT_KEYS = {
+  internal: 'ruleTriggerHintInternal',
+  time: 'ruleTriggerHintTime',
+  absence: 'ruleTriggerHintAbsence',
+  webhook: 'ruleTriggerHintWebhook',
+  'http-poll': 'ruleTriggerHintHttpPoll',
+} as const satisfies Record<'internal' | 'time' | 'absence' | 'webhook' | 'http-poll', ContextGateLocaleKey>
+
+function ruleAdvancedInitially(initial: EventRule | undefined): boolean {
+  if (initial === undefined) return false
+  return initial.where.length > 0
+    || initial.script !== undefined
+    || initial.wake === false
+    || (initial.delivery !== undefined && initial.delivery !== 'direct')
+    || initial.maxFires > 0
+    || initial.autoDelete === true
+    || (initial.tag !== undefined && initial.tag !== '')
+}
+
 /** Rule creation form. */
 function RuleForm({
-  t, initial, onCancel, onSubmit,
+  t, initial, onCancel, onSubmit, formId, hideActions = false,
 }: {
   readonly t: T
   readonly initial?: EventRule | undefined
-  readonly onCancel: () => void
+  readonly onCancel?: (() => void) | undefined
   readonly onSubmit: (draft: EventRuleDraft) => void
+  readonly formId?: string | undefined
+  readonly hideActions?: boolean | undefined
 }): ReactNode {
   const supported = initial?.trigger.kind === 'internal' || initial?.trigger.kind === 'time'
     || initial?.trigger.kind === 'absence' || initial?.trigger.kind === 'webhook'
@@ -742,9 +731,9 @@ function RuleForm({
   const [delivery, setDelivery] = useState<DeliveryMode>(initial?.delivery ?? 'direct')
   const [maxFires, setMaxFires] = useState(initial === undefined ? '' : String(initial.maxFires))
   const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
-  const [autoSubscribe, setAutoSubscribe] = useState(initial?.autoSubscribe !== false)
   const [tag, setTag] = useState(initial?.tag ?? '')
   const [targetSession, setTargetSession] = useState('')
+  const [advanced, setAdvanced] = useState(() => ruleAdvancedInitially(initial))
   const [error, setError] = useState<string | undefined>(undefined)
   const submit = (event: { preventDefault(): void }): void => {
     event.preventDefault()
@@ -775,129 +764,165 @@ function RuleForm({
       delivery,
       ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
       autoDelete,
-      autoSubscribe,
+      ...(initial === undefined ? { autoSubscribe: false } : {}),
       ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
       ...(targetSession.trim() === '' ? {} : { targetSession: targetSession.trim() }),
       ...(triggerKind === 'webhook' && secret !== '' ? { webhookSecret: secret } : {}),
     })
   }
   return (
-    <form className={css.form} onSubmit={submit}>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-name">{t('ruleName')}</label>
-        <input id="rule-name" className={css.input} required value={name} onChange={(event) => { setName(event.currentTarget.value) }} />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-trigger">{t('ruleTrigger')}</label>
-        <select id="rule-trigger" className={css.select} value={triggerKind} onChange={(event) => { setTriggerKind(event.currentTarget.value as typeof triggerKind) }}>
-          <option value="internal">{t('triggerInternal')}</option>
-          <option value="time">{t('triggerTime')}</option>
-          <option value="absence">{t('triggerAbsence')}</option>
-          <option value="webhook">{t('triggerWebhook')}</option>
-          <option value="http-poll">{t('triggerHttpPoll')}</option>
-        </select>
-      </div>
-      {triggerKind === 'internal' ? (
+    <form id={formId} className={css.ruleForm} onSubmit={submit}>
+      <p className={css.formIntro}>{t('ruleSimpleHint')}</p>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('ruleSectionBasic')}</h3>
         <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="rule-event">{t('internalEvent')}</label>
-          <select id="rule-event" className={css.select} value={internalEvent} onChange={(event) => { setInternalEvent(event.currentTarget.value as InternalEventName) }}>
-            <option value="session/event">session/event</option>
-            <option value="tool/call">tool/call</option>
-            <option value="tool/result">tool/result</option>
-            <option value="turn/start">turn/start</option>
-            <option value="turn/end">turn/end</option>
-            <option value="job/registered">job/registered</option>
-            <option value="job/settled">job/settled</option>
-            <option value="subagent/start">subagent/start</option>
-            <option value="subagent/end">subagent/end</option>
-          </select>
-        </div>
-      ) : null}
-      {triggerKind === 'time' ? (
-        <ScheduleFields t={t} kind={kind} onKind={setKind} schedule={schedule} onSchedule={setSchedule} />
-      ) : null}
-      {triggerKind === 'absence' ? (
-        <>
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="rule-kinds">{t('absenceKinds')}</label>
-            <input id="rule-kinds" className={css.input} value={absenceKinds} onChange={(event) => { setAbsenceKinds(event.currentTarget.value) }} />
-          </div>
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="rule-quiet">{t('quietSeconds')}</label>
-            <input id="rule-quiet" className={css.input} type="number" min={1} value={quiet} onChange={(event) => { setQuiet(event.currentTarget.value) }} />
-          </div>
-        </>
-      ) : null}
-      {triggerKind === 'webhook' ? (
-        <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="rule-secret">{t('webhookSecret')}</label>
+          <label className={css.fieldLabel} htmlFor="rule-name">{t('ruleName')}</label>
           <input
-            id="rule-secret"
+            id="rule-name"
             className={css.input}
-            type="password"
-            required={initial?.trigger.kind !== 'webhook'}
-            value={secret}
-            onChange={(event) => { setSecret(event.currentTarget.value) }}
+            required
+            value={name}
+            placeholder={t('ruleNamePlaceholder')}
+            onChange={(event) => { setName(event.currentTarget.value) }}
           />
         </div>
-      ) : null}
-      {triggerKind === 'http-poll' ? (
-        <>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('ruleSectionTrigger')}</h3>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor="rule-trigger">{t('ruleTrigger')}</label>
+          <select id="rule-trigger" className={css.select} value={triggerKind} onChange={(event) => { setTriggerKind(event.currentTarget.value as typeof triggerKind) }}>
+            <option value="internal">{t('triggerInternal')}</option>
+            <option value="time">{t('triggerTime')}</option>
+            <option value="absence">{t('triggerAbsence')}</option>
+            <option value="webhook">{t('triggerWebhook')}</option>
+            <option value="http-poll">{t('triggerHttpPoll')}</option>
+          </select>
+          <p className={css.hint}>{t(TRIGGER_HINT_KEYS[triggerKind])}</p>
+        </div>
+        {triggerKind === 'internal' ? (
           <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="rule-url">{t('pollUrl')}</label>
-            <input id="rule-url" className={css.input} required value={url} onChange={(event) => { setUrl(event.currentTarget.value) }} />
+            <label className={css.fieldLabel} htmlFor="rule-event">{t('internalEvent')}</label>
+            <select id="rule-event" className={css.select} value={internalEvent} onChange={(event) => { setInternalEvent(event.currentTarget.value as InternalEventName) }}>
+              {(Object.keys(INTERNAL_EVENT_LABEL_KEYS) as InternalEventName[]).map(eventName => (
+                <option key={eventName} value={eventName}>{t(INTERNAL_EVENT_LABEL_KEYS[eventName])}</option>
+              ))}
+            </select>
           </div>
+        ) : null}
+        {triggerKind === 'time' ? (
+          <ScheduleFields t={t} kind={kind} onKind={setKind} schedule={schedule} onSchedule={setSchedule} />
+        ) : null}
+        {triggerKind === 'absence' ? (
+          <>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-kinds">{t('absenceKinds')}</label>
+              <input id="rule-kinds" className={css.input} value={absenceKinds} onChange={(event) => { setAbsenceKinds(event.currentTarget.value) }} />
+            </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-quiet">{t('quietSeconds')}</label>
+              <input id="rule-quiet" className={css.input} type="number" min={1} value={quiet} onChange={(event) => { setQuiet(event.currentTarget.value) }} />
+            </div>
+          </>
+        ) : null}
+        {triggerKind === 'webhook' ? (
           <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="rule-interval">{t('pollInterval')}</label>
-            <input id="rule-interval" className={css.input} type="number" min={1} value={interval} onChange={(event) => { setIntervalSeconds(event.currentTarget.value) }} />
+            <label className={css.fieldLabel} htmlFor="rule-secret">{t('webhookSecret')}</label>
+            <input
+              id="rule-secret"
+              className={css.input}
+              type="password"
+              required={initial?.trigger.kind !== 'webhook'}
+              value={secret}
+              onChange={(event) => { setSecret(event.currentTarget.value) }}
+            />
+            <p className={css.hint}>{t('ruleWebhookLimitedSimple')}</p>
           </div>
-        </>
-      ) : null}
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-content">{t('contentTemplate')}</label>
-        <textarea id="rule-content" className={css.textarea} required value={content} onChange={(event) => { setContent(event.currentTarget.value) }} />
-        <p className={css.hint}>{t('contentTemplateHint')}</p>
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-where">{t('whereJson')}</label>
-        <textarea id="rule-where" className={css.textarea} value={where} placeholder={t('whereHint')} onChange={(event) => { setWhere(event.currentTarget.value) }} />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-script">{t('scriptSource')}</label>
-        <textarea id="rule-script" className={css.textarea} value={script} onChange={(event) => { setScript(event.currentTarget.value) }} />
-        <p className={css.hint}>{t('scriptHint')}</p>
-      </div>
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
-        {t('wakeLabel')}
-      </label>
-      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-max">{t('maxFires')}</label>
-        <input id="rule-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
-      </div>
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
-        {t('autoDelete')}
-      </label>
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={autoSubscribe} onChange={(event) => { setAutoSubscribe(event.currentTarget.checked) }} />
-        {t('autoSubscribe')}
-      </label>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-tag">{t('tagLabel')}</label>
-        <input id="rule-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="rule-target">{t('targetSession')}</label>
-        <input id="rule-target" className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
-      </div>
-      <p className={css.hint}>{t('webhookLimited')}</p>
+        ) : null}
+        {triggerKind === 'http-poll' ? (
+          <>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-url">{t('pollUrl')}</label>
+              <input id="rule-url" className={css.input} required value={url} onChange={(event) => { setUrl(event.currentTarget.value) }} />
+            </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-interval">{t('pollInterval')}</label>
+              <input id="rule-interval" className={css.input} type="number" min={1} value={interval} onChange={(event) => { setIntervalSeconds(event.currentTarget.value) }} />
+            </div>
+          </>
+        ) : null}
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('ruleSectionContent')}</h3>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor="rule-content">{t('contentTemplateLabel')}</label>
+          <textarea
+            id="rule-content"
+            className={css.textarea}
+            required
+            value={content}
+            placeholder={t('contentTemplatePlaceholder')}
+            onChange={(event) => { setContent(event.currentTarget.value) }}
+          />
+          <p className={css.hint}>{t('contentTemplateHintSimple')}</p>
+        </div>
+      </section>
+      <section className={css.formSection}>
+        <button
+          type="button"
+          className={css.advancedToggle}
+          aria-expanded={advanced}
+          onClick={() => { setAdvanced(value => !value) }}
+        >
+          <span>{advanced ? t('ruleAdvancedHide') : t('ruleAdvancedShow')}</span>
+          <span className={css.advancedChevron} aria-hidden="true">{advanced ? '−' : '+'}</span>
+        </button>
+        {advanced ? (
+          <div className={css.advancedBody}>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-where">{t('ruleWhereLabel')}</label>
+              <textarea id="rule-where" className={css.textarea} value={where} placeholder={t('whereHint')} onChange={(event) => { setWhere(event.currentTarget.value) }} />
+              <p className={css.hint}>{t('ruleWhereHintSimple')}</p>
+            </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-script">{t('ruleScriptLabel')}</label>
+              <textarea id="rule-script" className={css.textarea} value={script} onChange={(event) => { setScript(event.currentTarget.value) }} />
+              <p className={css.hint}>{t('ruleScriptHintSimple')}</p>
+            </div>
+            <label className={css.inlineLabel}>
+              <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
+              {t('ruleWakeSimple')}
+            </label>
+            <DeliveryField t={t} value={delivery} onChange={setDelivery} />
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-max">{t('ruleMaxFiresLabel')}</label>
+              <input id="rule-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
+            </div>
+            <label className={css.inlineLabel}>
+              <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+              {t('ruleAutoDeleteLabel')}
+            </label>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-tag">{t('ruleTagLabelSimple')}</label>
+              <input id="rule-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+            </div>
+            <div className={css.field}>
+              <label className={css.fieldLabel} htmlFor="rule-target">{t('ruleTargetLabelSimple')}</label>
+              <input id="rule-target" className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
+              <p className={css.hint}>{t('ruleTargetHintSimple')}</p>
+            </div>
+          </div>
+        ) : null}
+      </section>
       {error === undefined ? null : <p className={css.failure} role="alert">{error}</p>}
-      <div className={css.formActions}>
-        <button type="submit" className={css.secondary}>{t('submit')}</button>
-        <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
-      </div>
+      {hideActions ? null : (
+        <div className={css.formActions}>
+          <button type="submit" className={css.secondary}>{t('submit')}</button>
+          {onCancel === undefined ? null : (
+            <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
+          )}
+        </div>
+      )}
     </form>
   )
 }
@@ -986,184 +1011,931 @@ function normalizeRuleSchedule(
   }
 }
 
-/** Render the 事件 view: subscriptions, parameters, and custom rules. */
+/** One selected destination in the two-column event page. */
+/** One subscription opened in the left editing column. */
+type LeftSelection =
+  | { readonly kind: 'turn'; readonly subscriptionId: string }
+  | { readonly kind: 'rule'; readonly subscriptionId: string }
+  | { readonly kind: 'context'; readonly contextKind: string }
+
+/** One destination opened in the right creation column. */
+type RightSelection =
+  | { readonly kind: 'list' }
+  | { readonly kind: 'create-rule' }
+  | { readonly kind: 'edit-rule'; readonly ruleId: string }
+  | { readonly kind: 'turn-new' }
+  | { readonly kind: 'rule-new'; readonly ruleId: string }
+  | { readonly kind: 'context-new'; readonly contextKind: string }
+
+/** One row of the left subscription list. */
+interface SubscriptionRow {
+  readonly key: string
+  readonly selection: LeftSelection
+  readonly title: string
+  readonly meta: string
+}
+
+function leftSelectionValid(
+  selection: LeftSelection | undefined,
+  contexts: readonly ContextEntry[],
+  turnSubscriptions: readonly TurnSubscriptionRecord[],
+  ruleSubscriptions: readonly RuleSubscriptionRecord[],
+  draft: Readonly<Record<string, boolean>>,
+  sessionId: string,
+): boolean {
+  if (selection === undefined) return false
+  switch (selection.kind) {
+    case 'turn': return turnSubscriptions.some(subscription => subscription.id === selection.subscriptionId)
+    case 'rule': return ruleSubscriptions.some(subscription => subscription.id === selection.subscriptionId)
+    case 'context': {
+      const entry = contexts.find(candidate => candidate.kind === selection.contextKind)
+      return entry !== undefined && (draft[entry.kind] ?? entry.enabledBy[sessionId] ?? false)
+    }
+  }
+}
+
+function rightSelectionValid(
+  selection: RightSelection,
+  contexts: readonly ContextEntry[],
+  rules: readonly EventRule[],
+): boolean {
+  switch (selection.kind) {
+    case 'edit-rule':
+    case 'rule-new': return rules.some(rule => rule.id === selection.ruleId)
+    case 'context-new': return contexts.some(entry => entry.kind === selection.contextKind)
+    default: return true
+  }
+}
+
+/** Shared header, scroll body, and fixed action footer of one event configuration. */
+function EventDetailShell({
+  t, title, subtitle, badges, onBack, children, footer,
+}: {
+  readonly t: T
+  readonly title: string
+  readonly subtitle?: string | undefined
+  readonly badges?: ReactNode
+  readonly onBack: () => void
+  readonly children: ReactNode
+  readonly footer: ReactNode
+}): ReactNode {
+  return (
+    <section className={css.eventDetail} role="tabpanel" aria-label={title}>
+      <header className={css.detailHeader}>
+        <button type="button" className={css.backButton} onClick={onBack}>
+          <span aria-hidden="true">←</span> {t('eventBack')}
+        </button>
+        <div className={css.detailTitleRow}>
+          <h2 className={css.detailTitle}>{title}</h2>
+          {badges}
+        </div>
+        {subtitle === undefined ? null : <p className={css.detailSubtitle}>{subtitle}</p>}
+      </header>
+      <div className={css.detailBody}>{children}</div>
+      <footer className={css.detailFooter}>{footer}</footer>
+    </section>
+  )
+}
+
+/** The initial 订阅新事件 surface: create-rule entry plus every existing event definition. */
+function NewEventPanel({
+  t, contexts, rules, onSelect,
+}: {
+  readonly t: T
+  readonly contexts: readonly ContextEntry[]
+  readonly rules: readonly EventRule[]
+  readonly onSelect: (selection: RightSelection) => void
+}): ReactNode {
+  return (
+    <div className={css.eventsListPanel}>
+      <p className={css.panelHint}>{t('newEventPanelHint')}</p>
+      <button type="button" className={css.createEventRow} onClick={() => { onSelect({ kind: 'create-rule' }) }}>
+        <span className={css.createEventIcon} aria-hidden="true">+</span>
+        <span className={css.createEventBody}>
+          <span className={css.createEventTitle}>{t('createEventRule')}</span>
+          <span className={css.createEventHint}>{t('createEventRuleHint')}</span>
+        </span>
+        <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+      </button>
+      <section className={css.existingSection}>
+        <h3 className={css.existingTitle}>{t('existingEventsTitle')}</h3>
+        <ul className={css.eventTypeList}>
+          <li>
+            <button
+              type="button"
+              className={css.eventTypeRow}
+              data-event-type="turn"
+              onClick={() => { onSelect({ kind: 'turn-new' }) }}
+            >
+              <span className={css.eventTypeBody}>
+                <span className={css.eventTypeTitleRow}>
+                  <span className={css.eventTypeTitle}>{t('eventTurnName')}</span>
+                </span>
+                <span className={css.eventTypeDesc}>{t('eventTurnDescription')}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+          {contexts.map((entry) => (
+            <li key={entry.kind}>
+              <button
+                type="button"
+                className={css.eventTypeRow}
+                data-context-kind={entry.kind}
+                onClick={() => { onSelect({ kind: 'context-new', contextKind: entry.kind }) }}
+              >
+                <span className={css.eventTypeBody}>
+                  <span className={css.eventTypeTitleRow}>
+                    <span className={css.eventTypeTitle}>{entry.nameZh}</span>
+                    <span className={css.badgeMuted}>{ttlText(t, entry.ttlMs)}</span>
+                  </span>
+                  <span className={css.eventTypeDesc}>{entry.description}</span>
+                </span>
+                <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+              </button>
+            </li>
+          ))}
+          {rules.map((rule) => (
+            <li key={rule.id} className={css.eventTypeItem} data-rule-id={rule.id}>
+              <button
+                type="button"
+                className={css.eventTypeOpen}
+                onClick={() => { onSelect({ kind: 'rule-new', ruleId: rule.id }) }}
+              >
+                <span className={css.eventTypeBody}>
+                  <span className={css.eventTypeTitleRow}>
+                    <span className={css.eventTypeTitle}>{rule.name}</span>
+                    <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(rule.fireCount) })}</span>
+                  </span>
+                  <span className={css.eventTypeDesc}>
+                    {t('eventRuleDescription')} · {triggerText(t, rule.trigger)}
+                  </span>
+                </span>
+                <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+              </button>
+              <button
+                type="button"
+                className={css.eventTypeEdit}
+                onClick={() => { onSelect({ kind: 'edit-rule', ruleId: rule.id }) }}
+              >
+                {t('editEventDefinition')}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  )
+}
+
+/** Turn message subscription configuration: one named instance per subscription. */
+function TurnEventPanel({
+  t, subscription, defaultName, members, busy, onCreate, onUpdate, onUnsubscribe, onPause, onDone,
+}: {
+  readonly t: T
+  readonly subscription?: TurnSubscriptionRecord | undefined
+  readonly defaultName: string
+  readonly members: readonly { readonly sessionId: string; readonly title?: string; readonly running?: boolean }[]
+  readonly busy: boolean
+  readonly onCreate: (draft: TurnSubscriptionDraft) => Promise<TurnSubscriptionRecord | undefined> | TurnSubscriptionRecord | undefined | void
+  readonly onUpdate: (id: string, patch: TurnSubscriptionPatch) => Promise<TurnSubscriptionRecord | undefined> | TurnSubscriptionRecord | undefined | void
+  readonly onUnsubscribe: (subscriptionId: string, sources?: readonly string[]) => Promise<boolean> | boolean | void
+  readonly onPause: (subscriptionId: string, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onDone: (record: TurnSubscriptionRecord | undefined) => void
+}): ReactNode {
+  const formId = useId()
+  const nameId = `${formId}-name`
+  const sourceId = `${formId}-sources`
+  const current = subscription?.sources.map(source => source.sessionId) ?? []
+  const onlyMember = members.length === 1 ? members[0] : undefined
+  const [name, setName] = useState(subscription?.name ?? defaultName)
+  const [sources, setSources] = useState<string[]>(
+    subscription === undefined && onlyMember !== undefined ? [onlyMember.sessionId] : current,
+  )
+  const [wake, setWake] = useState(subscription?.wake ?? true)
+  const [delivery, setDelivery] = useState<DeliveryMode>(subscription?.delivery ?? 'direct')
+  const known = new Set(members.map(member => member.sessionId))
+  const options = [
+    ...members.map(member => ({
+      id: member.sessionId,
+      title: member.title ?? member.sessionId,
+      running: member.running === true,
+    })),
+    ...(subscription?.sources ?? [])
+      .filter(source => !known.has(source.sessionId))
+      .map(source => ({ id: source.sessionId, title: source.sessionId, running: false })),
+  ]
+  const submit = async (event: { preventDefault(): void }): Promise<void> => {
+    event.preventDefault()
+    if (name.trim() === '' || sources.length === 0) return
+    const record = subscription === undefined
+      ? await onCreate({ name: name.trim(), sources, wake, delivery })
+      : await onUpdate(subscription.id, { name: name.trim(), sources, wake, delivery })
+    if (record !== undefined) onDone(record)
+  }
+  return (
+    <EventDetailShell
+      t={t}
+      title={subscription?.name ?? t('eventTurnName')}
+      subtitle={t('eventTurnDescription')}
+      badges={subscription === undefined ? (
+        <span className={css.badgeMuted}>{t('newSubscriptionBadge')}</span>
+      ) : (
+        <>
+          <span className={subscription.enabled ? css.badgeOk : css.badgeMuted}>
+            {subscription.enabled ? t('turnEnabled') : t('turnPaused')}
+          </span>
+          <span className={css.badgeMuted}>{t('turnSourceCount', { count: String(subscription.sources.length) })}</span>
+          <span className={css.badgeMuted} data-turn-delivery={subscription.delivery ?? 'direct'}>
+            {subscription.delivery === 'queue' ? t('deliveryQueue') : t('deliveryDirect')}
+          </span>
+        </>
+      )}
+      onBack={() => { onDone(undefined) }}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {subscription === undefined ? null : (
+              <>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void onPause(subscription.id, !subscription.enabled) }}
+                >
+                  {subscription.enabled ? t('turnPause') : t('turnResume')}
+                </button>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void actionOk(onUnsubscribe(subscription.id)).then(ok => { if (ok) onDone(undefined) }) }}
+                >
+                  {t('turnUnsubscribe')}
+                </button>
+              </>
+            )}
+          </div>
+          <div className={css.footerPrimary}>
+            <button
+              type="submit"
+              form={formId}
+              className={css.primaryButton}
+              disabled={busy || name.trim() === '' || sources.length === 0}
+            >
+              {subscription === undefined ? t('eventSubscribe') : t('eventSaveConfig')}
+            </button>
+          </div>
+        </>
+      )}
+    >
+      <form id={formId} className={css.configForm} onSubmit={(event) => { void submit(event) }}>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={nameId}>{t('subscriptionName')}</label>
+          <input
+            id={nameId}
+            className={css.input}
+            required
+            value={name}
+            placeholder={t('subscriptionNamePlaceholder')}
+            onChange={(event) => { setName(event.currentTarget.value) }}
+          />
+        </div>
+        <div className={css.field}>
+          <span className={css.fieldLabel} id={sourceId}>{t('turnSourcesLabel')}</span>
+          {options.length === 0 ? <p className={css.hint}>{t('eventTurnConfigEmpty')}</p> : (
+            <div className={css.sourceList} role="group" aria-labelledby={sourceId}>
+              {options.map((option) => {
+                const checked = sources.includes(option.id)
+                return (
+                  <label key={option.id} className={css.sourceOption} data-checked={checked}>
+                    <input
+                      type="checkbox"
+                      className={css.checkbox}
+                      checked={checked}
+                      onChange={(event) => {
+                        const next = event.currentTarget.checked
+                        setSources(currentSources => next
+                          ? [...currentSources, option.id]
+                          : currentSources.filter(id => id !== option.id))
+                      }}
+                    />
+                    <span className={css.sourceOptionBody}>
+                      <span className={css.sourceOptionTitle}>{option.title}</span>
+                      {option.running ? <span className={css.sourceOptionMeta}>{t('runNow')}</span> : null}
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          )}
+          <p className={css.hint}>
+            {subscription === undefined ? t('turnSourcesHint') : t('turnSourcesEditHint')}
+          </p>
+        </div>
+        <label className={css.inlineLabel}>
+          <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
+          {t('turnWakeSimple')}
+        </label>
+        <DeliveryField
+          t={t}
+          value={delivery}
+          onChange={setDelivery}
+          label={t('turnDeliveryLabel')}
+          directLabel={t('turnDeliveryDirect')}
+          queueLabel={t('turnDeliveryQueue')}
+          hint={t('turnDeliveryHintSimple')}
+        />
+      </form>
+    </EventDetailShell>
+  )
+}
+
+/** One context event kind configuration. */
+function ContextEventPanel({
+  t, entry, checked, busy, onToggle, onParams, onSubscribeFuture, onSubscribed, onUnsubscribed,
+}: {
+  readonly t: T
+  readonly entry: ContextEntry
+  readonly checked: boolean
+  readonly busy: boolean
+  readonly onToggle: (entry: ContextEntry, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onParams: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onSubscribed: () => void
+  readonly onUnsubscribed: () => void
+}): ReactNode {
+  return (
+    <EventDetailShell
+      t={t}
+      title={entry.nameZh}
+      subtitle={entry.description}
+      badges={(
+        <>
+          <span className={checked ? css.badgeOk : css.badgeMuted}>
+            {checked ? t('contextSubscribed') : t('contextUnsubscribed')}
+          </span>
+          <span className={css.badgeMuted}>{ttlText(t, entry.ttlMs)}</span>
+          {entry.backlog === 0 ? null : (
+            <span className={css.badgeMuted}>{t('contextBacklog', { count: String(entry.backlog) })}</span>
+          )}
+          <code className={css.contextId}>{entry.kind}</code>
+        </>
+      )}
+      onBack={() => { onUnsubscribed() }}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {checked ? (
+              <button
+                type="button"
+                className={css.footerButton}
+                disabled={busy}
+                onClick={() => { void actionOk(onToggle(entry, false)).then(ok => { if (ok) onUnsubscribed() }) }}
+              >
+                {t('unsubscribe')}
+              </button>
+            ) : null}
+          </div>
+          <div className={css.footerPrimary}>
+            {checked ? null : (
+              <button
+                type="button"
+                className={css.primaryButton}
+                disabled={busy}
+                onClick={() => { void actionOk(onToggle(entry, true)).then(ok => { if (ok) onSubscribed() }) }}
+              >
+                {t('eventSubscribe')}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    >
+      <p className={css.hint}>{t('eventContextConfigHint')}</p>
+      <ParameterEditor
+        key={`${entry.kind}:${JSON.stringify(entry.params ?? {})}`}
+        t={t}
+        entry={entry}
+        initial={entry.params ?? {}}
+        disabled={busy}
+        onSave={(values) => { void onParams(entry.kind, values) }}
+      />
+      <div className={css.futureRow}>
+        <button
+          type="button"
+          className={css.footerButton}
+          disabled={busy}
+          onClick={() => { void onSubscribeFuture(entry.kind, entry.params ?? {}) }}
+        >
+          {t('futureSubscribe')}
+        </button>
+        <span className={css.hint}>{t('futureHint')}</span>
+      </div>
+    </EventDetailShell>
+  )
+}
+
+/** Edit the definition of a custom rule; subscriptions are separate instances. */
+function RuleDefinitionPanel({
+  t, rule, busy, ruleResult, onUpdate, onTest, onPause, onCancel, onDone,
+}: {
+  readonly t: T
+  readonly rule: EventRule
+  readonly busy: boolean
+  readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
+  readonly onUpdate: (id: string, draft: EventRuleDraft, previous: EventRule) => Promise<boolean> | boolean | void
+  readonly onTest: (id: string) => void
+  readonly onPause: (id: string, paused: boolean) => Promise<boolean> | boolean | void
+  readonly onCancel: (id: string) => Promise<boolean> | boolean | void
+  readonly onDone: () => void
+}): ReactNode {
+  const formId = useId()
+  const editable = rule.trigger.kind !== 'composite'
+  return (
+    <EventDetailShell
+      t={t}
+      title={rule.name}
+      subtitle={`${t('eventDefinitionBadge')} · ${triggerText(t, rule.trigger)}`}
+      badges={(
+        <>
+          <span className={rule.enabled ? css.badgeOk : css.badgeMuted}>
+            {rule.enabled ? t('ruleEnabled') : t('rulePaused')}
+          </span>
+          <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(rule.fireCount) })}</span>
+          {rule.nextDueAt === undefined ? null : (
+            <span className={css.badgeMuted}>{t('ruleNextDue', { time: new Date(rule.nextDueAt).toISOString() })}</span>
+          )}
+        </>
+      )}
+      onBack={onDone}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onTest(rule.id) }}>
+              {t('ruleTest')}
+            </button>
+            <button
+              type="button"
+              className={css.footerButton}
+              disabled={busy}
+              onClick={() => { void onPause(rule.id, rule.enabled) }}
+            >
+              {rule.enabled ? t('rulePause') : t('ruleResume')}
+            </button>
+            <button
+              type="button"
+              className={css.footerButton}
+              disabled={busy}
+              onClick={() => { void actionOk(onCancel(rule.id)).then(ok => { if (ok) onDone() }) }}
+            >
+              {t('ruleCancel')}
+            </button>
+          </div>
+          <div className={css.footerPrimary}>
+            {editable ? (
+              <button type="submit" form={formId} className={css.primaryButton} disabled={busy}>
+                {t('eventSaveRule')}
+              </button>
+            ) : null}
+          </div>
+        </>
+      )}
+    >
+      <p className={css.hint}>{t('eventRuleDefinitionHint')}</p>
+      {rule.lastError === undefined ? null : <p className={css.failure}>{rule.lastError}</p>}
+      {ruleResult?.id === rule.id ? <p className={css.notice}>{t('ruleTestResult', { detail: ruleResult.detail })}</p> : null}
+      {editable ? (
+        <RuleForm
+          key={`${rule.id}:${String(rule.updatedAt)}`}
+          t={t}
+          formId={formId}
+          hideActions
+          initial={rule}
+          onSubmit={(draftRule) => { void onUpdate(rule.id, draftRule, rule) }}
+        />
+      ) : (
+        <p className={css.hint}>{t('editCompositeUnavailable')}</p>
+      )}
+      <code className={css.contextId}>
+        {t('ruleGeneratedKind', { kind: `agent.script.${rule.id.replaceAll('-', '').toLowerCase()}` })}
+      </code>
+    </EventDetailShell>
+  )
+}
+
+/** Configure one named subscription to a custom rule's generated event. */
+function RuleSubscriptionPanel({
+  t, rule, subscription, defaultName, busy, onCreate, onUpdate, onDelete, onPause, onDone,
+}: {
+  readonly t: T
+  readonly rule: EventRule
+  readonly subscription?: RuleSubscriptionRecord | undefined
+  readonly defaultName: string
+  readonly busy: boolean
+  readonly onCreate: (ruleId: string, draft: RuleSubscriptionDraft) => Promise<RuleSubscriptionRecord | undefined> | RuleSubscriptionRecord | undefined | void
+  readonly onUpdate: (id: string, patch: RuleSubscriptionPatch) => Promise<RuleSubscriptionRecord | undefined> | RuleSubscriptionRecord | undefined | void
+  readonly onDelete: (id: string) => Promise<boolean> | boolean | void
+  readonly onPause: (id: string, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onDone: (record: RuleSubscriptionRecord | undefined) => void
+}): ReactNode {
+  const formId = useId()
+  const nameId = `${formId}-name`
+  const [name, setName] = useState(subscription?.name ?? defaultName)
+  const [delivery, setDelivery] = useState<DeliveryMode>(subscription?.delivery ?? 'direct')
+  const [wake, setWake] = useState(subscription?.wake ?? true)
+  const submit = async (event: { preventDefault(): void }): Promise<void> => {
+    event.preventDefault()
+    if (name.trim() === '') return
+    const record = subscription === undefined
+      ? await onCreate(rule.id, { name: name.trim(), delivery, wake })
+      : await onUpdate(subscription.id, { name: name.trim(), delivery, wake })
+    if (record !== undefined) onDone(record)
+  }
+  return (
+    <EventDetailShell
+      t={t}
+      title={subscription?.name ?? `${rule.name} · ${t('subscribeNewEvent')}`}
+      subtitle={`${t('eventDefinitionBadge')} · ${rule.name}`}
+      badges={subscription === undefined ? (
+        <span className={css.badgeMuted}>{t('newSubscriptionBadge')}</span>
+      ) : (
+        <>
+          <span className={subscription.enabled ? css.badgeOk : css.badgeMuted}>
+            {subscription.enabled ? t('turnEnabled') : t('turnPaused')}
+          </span>
+          <span className={css.badgeMuted} data-rule-subscription-delivery={subscription.delivery}>
+            {subscription.delivery === 'queue' ? t('deliveryQueue') : t('deliveryDirect')}
+          </span>
+        </>
+      )}
+      onBack={() => { onDone(undefined) }}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {subscription === undefined ? null : (
+              <>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void onPause(subscription.id, !subscription.enabled) }}
+                >
+                  {subscription.enabled ? t('turnPause') : t('turnResume')}
+                </button>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void actionOk(onDelete(subscription.id)).then(ok => { if (ok) onDone(undefined) }) }}
+                >
+                  {t('turnUnsubscribe')}
+                </button>
+              </>
+            )}
+          </div>
+          <div className={css.footerPrimary}>
+            <button
+              type="submit"
+              form={formId}
+              className={css.primaryButton}
+              disabled={busy || name.trim() === ''}
+            >
+              {subscription === undefined ? t('eventSubscribe') : t('eventSaveConfig')}
+            </button>
+          </div>
+        </>
+      )}
+    >
+      <form id={formId} className={css.configForm} onSubmit={(event) => { void submit(event) }}>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={nameId}>{t('subscriptionName')}</label>
+          <input
+            id={nameId}
+            className={css.input}
+            required
+            value={name}
+            placeholder={t('subscriptionNamePlaceholder')}
+            onChange={(event) => { setName(event.currentTarget.value) }}
+          />
+        </div>
+        <p className={css.hint}>{t('eventRuleSubscriptionHint')}</p>
+        <label className={css.inlineLabel}>
+          <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
+          {t('ruleWakeSimple')}
+        </label>
+        <DeliveryField
+          t={t}
+          value={delivery}
+          onChange={setDelivery}
+          label={t('turnDeliveryLabel')}
+          directLabel={t('turnDeliveryDirect')}
+          queueLabel={t('turnDeliveryQueue')}
+          hint={t('turnDeliveryHintSimple')}
+        />
+      </form>
+    </EventDetailShell>
+  )
+}
+
+/** Rule creation, with its submit action anchored at the panel's bottom-right. */
+function CreateRulePanel({
+  t, busy, onCreate, onDone,
+}: {
+  readonly t: T
+  readonly busy: boolean
+  readonly onCreate: (draft: EventRuleDraft) => Promise<EventRule | undefined> | EventRule | undefined | void
+  readonly onDone: () => void
+}): ReactNode {
+  const formId = useId()
+  return (
+    <EventDetailShell
+      t={t}
+      title={t('createEventRule')}
+      subtitle={t('createEventRuleHint')}
+      onBack={onDone}
+      footer={(
+        <div className={css.footerPrimary}>
+          <button type="submit" form={formId} className={css.primaryButton} disabled={busy}>
+            {t('eventCreateRuleSubmit')}
+          </button>
+        </div>
+      )}
+    >
+      <RuleForm
+        t={t}
+        formId={formId}
+        hideActions
+        onSubmit={(draftRule) => {
+          void Promise.resolve(onCreate(draftRule)).then((created) => {
+            if (created !== undefined) onDone()
+          })
+        }}
+      />
+    </EventDetailShell>
+  )
+}
+
+/** Left column list: every named subscription instance, never an event definition. */
+function SubscriptionList({
+  t, rows, onSelect,
+}: {
+  readonly t: T
+  readonly rows: readonly SubscriptionRow[]
+  readonly onSelect: (selection: LeftSelection) => void
+}): ReactNode {
+  if (rows.length === 0) {
+    return (
+      <div className={css.eventsListPanel}>
+        <div className={css.columnEmpty}>
+          <h3 className={css.columnEmptyTitle}>{t('noSubscriptionsTitle')}</h3>
+          <p className={css.columnEmptyHint}>{t('noSubscriptionsHint')}</p>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className={css.eventsListPanel}>
+      <p className={css.panelHint}>{t('subscriptionListHint')}</p>
+      <ul className={css.subscriptionList}>
+        {rows.map(row => (
+          <li key={row.key}>
+            <button type="button" className={css.subscriptionRow} onClick={() => { onSelect(row.selection) }}>
+              <span className={css.eventNavMarker} aria-hidden="true">
+                <span className={css.eventNavDot} />
+              </span>
+              <span className={css.eventNavBody}>
+                <span className={css.eventNavLabel}>{row.title}</span>
+                <span className={css.eventNavMeta}>{row.meta}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Render the 事件 view as two equal columns: left edits subscriptions, right creates them. */
 export function EventsView({
   t, pending, failure, snapshot, sessionId, draft, pendingKind,
   onToggle, onParams, onSubscribeFuture, onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
-  onRuleSubscribed, ruleResult, turnList, onTurnSubscribe, onTurnUnsubscribe, onTurnPause,
+  onRuleSubscriptionCreate, onRuleSubscriptionUpdate, onRuleSubscriptionDelete, onRuleSubscriptionPause,
+  ruleResult, turnList, onTurnCreate, onTurnUpdate, onTurnUnsubscribe, onTurnPause,
 }: EventsViewProps): ReactNode {
-  const [creating, setCreating] = useState(false)
-  const [editingRule, setEditingRule] = useState<EventRule | undefined>(undefined)
-  const [turnSources, setTurnSources] = useState<readonly string[]>([])
-  const [turnWake, setTurnWake] = useState(true)
-  const [turnDelivery, setTurnDelivery] = useState<DeliveryMode>('direct')
+  const [leftSelection, setLeftSelection] = useState<LeftSelection | undefined>(undefined)
+  const [rightSelection, setRightSelection] = useState<RightSelection>({ kind: 'list' })
   const rules = snapshot.rules ?? []
+  const turnSubscriptions = turnList?.subscriptions ?? []
+  const ruleSubscriptions = snapshot.ruleSubscriptions ?? []
   const members = (turnList?.members ?? []).filter(member => member.sessionId !== sessionId)
-  const subscriptions = turnList?.subscriptions ?? []
+  const contexts = snapshot.contexts.filter(entry =>
+    !entry.kind.startsWith(RULE_KIND_PREFIX) && entry.kind !== TURN_MESSAGE_KIND)
+  const rows: SubscriptionRow[] = []
+  turnSubscriptions.forEach((subscription, index) => {
+    rows.push({
+      key: `turn:${subscription.id}`,
+      selection: { kind: 'turn', subscriptionId: subscription.id },
+      title: subscription.name ?? t('turnSubscriptionDefaultName', { count: String(index + 1) }),
+      meta: `${subscription.enabled ? '' : `${t('turnPaused')} · `}${
+        t('turnSourceCount', { count: String(subscription.sources.length) })
+      } · ${subscription.delivery === 'queue' ? t('deliveryQueueShort') : t('deliveryDirectShort')}`,
+    })
+  })
+  for (const entry of contexts) {
+    if (!(draft[entry.kind] ?? entry.enabledBy[sessionId] ?? false)) continue
+    rows.push({
+      key: `context:${entry.kind}`,
+      selection: { kind: 'context', contextKind: entry.kind },
+      title: entry.nameZh,
+      meta: t('contextSubscribed'),
+    })
+  }
+  for (const subscription of ruleSubscriptions) {
+    const definition = rules.find(rule => rule.id === subscription.ruleId)
+    rows.push({
+      key: `rule:${subscription.id}`,
+      selection: { kind: 'rule', subscriptionId: subscription.id },
+      title: subscription.name,
+      meta: `${subscription.enabled ? '' : `${t('turnPaused')} · `}${definition?.name ?? t('eventRuleDescription')} · ${
+        subscription.delivery === 'queue' ? t('deliveryQueueShort') : t('deliveryDirectShort')
+      }`,
+    })
+  }
+  const activeLeft = leftSelection !== undefined
+    && leftSelectionValid(leftSelection, contexts, turnSubscriptions, ruleSubscriptions, draft, sessionId)
+    ? leftSelection
+    : undefined
+  const activeRight = rightSelectionValid(rightSelection, contexts, rules)
+    ? rightSelection
+    : { kind: 'list' as const }
+  const leftTurn = activeLeft?.kind === 'turn'
+    ? turnSubscriptions.find(subscription => subscription.id === activeLeft.subscriptionId)
+    : undefined
+  const leftRuleSubscription = activeLeft?.kind === 'rule'
+    ? ruleSubscriptions.find(subscription => subscription.id === activeLeft.subscriptionId)
+    : undefined
+  const leftContext = activeLeft?.kind === 'context'
+    ? contexts.find(entry => entry.kind === activeLeft.contextKind)
+    : undefined
+  const rightRule = activeRight.kind === 'rule-new' || activeRight.kind === 'edit-rule'
+    ? rules.find(rule => rule.id === activeRight.ruleId)
+    : undefined
+  const rightContext = activeRight.kind === 'context-new'
+    ? contexts.find(entry => entry.kind === activeRight.contextKind)
+    : undefined
+  const busy = pending || pendingKind !== undefined
+  const defaultTurnName = t('turnSubscriptionDefaultName', { count: String(turnSubscriptions.length + 1) })
+  const rightRuleSubscriptionCount = rightRule === undefined
+    ? 0
+    : ruleSubscriptions.filter(subscription => subscription.ruleId === rightRule.id).length
+  const defaultRuleName = rightRule === undefined
+    ? ''
+    : t('ruleSubscriptionDefaultName', { name: rightRule.name, count: String(rightRuleSubscriptionCount + 1) })
   return (
-    <ViewShell t={t} pending={pending || pendingKind !== undefined} failure={failure}>
-      <div className={css.page} data-context-gate-panel>
-        <section className={css.section} data-context-gate-turn-subscriptions>
-          <h2 className={css.sectionTitle}>{t('turnSubscriptionsTitle')}</h2>
-          <p className={css.hint}>{t('turnSubscriptionsHint')}</p>
-          {turnList === undefined ? (
-            <p className={css.hint}>{t('loading')}</p>
-          ) : (
-            <>
-              {members.length === 0 ? <p className={css.hint}>{t('turnNoSources')}</p> : (
-                <div className={css.field}>
-                  <label className={css.fieldLabel} htmlFor="turn-sources">{t('turnSources')}</label>
-                  <select
-                    id="turn-sources"
-                    className={css.select}
-                    multiple
-                    value={[...turnSources]}
-                    onChange={(event) => {
-                      setTurnSources([...event.currentTarget.selectedOptions].map(option => option.value))
+    <ViewShell t={t} pending={busy} failure={failure}>
+      <div className={css.eventsSplit} data-context-gate-panel data-conversation-composer-overlay="">
+        <section className={css.eventColumn}>
+          <header className={css.columnHeader}>
+            <h2 className={css.columnTitle}>{t('subscribedEventsTitle')}</h2>
+            {rows.length === 0 ? null : <span className={css.columnCount}>{rows.length}</span>}
+          </header>
+          <div className={css.columnBody}>
+            {activeLeft === undefined ? (
+              <SubscriptionList t={t} rows={rows} onSelect={setLeftSelection} />
+            ) : null}
+            {activeLeft?.kind === 'turn' && leftTurn !== undefined ? (
+              <TurnEventPanel
+                key={leftTurn.id}
+                t={t}
+                subscription={leftTurn}
+                defaultName={defaultTurnName}
+                members={members}
+                busy={busy}
+                onCreate={onTurnCreate ?? (() => undefined)}
+                onUpdate={onTurnUpdate ?? (() => undefined)}
+                onUnsubscribe={onTurnUnsubscribe ?? (() => false)}
+                onPause={onTurnPause ?? (() => false)}
+                onDone={(record) => { setLeftSelection(record === undefined ? undefined : { kind: 'turn', subscriptionId: record.id }) }}
+              />
+            ) : null}
+            {activeLeft?.kind === 'rule' && leftRuleSubscription !== undefined ? (
+              (() => {
+                const definition = rules.find(rule => rule.id === leftRuleSubscription.ruleId)
+                return definition === undefined ? null : (
+                  <RuleSubscriptionPanel
+                    key={leftRuleSubscription.id}
+                    t={t}
+                    rule={definition}
+                    subscription={leftRuleSubscription}
+                    defaultName={leftRuleSubscription.name}
+                    busy={busy}
+                    onCreate={onRuleSubscriptionCreate}
+                    onUpdate={onRuleSubscriptionUpdate}
+                    onDelete={onRuleSubscriptionDelete}
+                    onPause={onRuleSubscriptionPause}
+                    onDone={(record) => {
+                      setLeftSelection(record === undefined ? undefined : { kind: 'rule', subscriptionId: record.id })
                     }}
-                  >
-                    {members.map(member => (
-                      <option key={member.sessionId} value={member.sessionId}>
-                        {member.title ?? member.sessionId}{member.running ? ' · running' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <label className={css.inlineLabel}>
-                <input type="checkbox" checked={turnWake} onChange={(event) => { setTurnWake(event.currentTarget.checked) }} />
-                {t('turnWake')}
-              </label>
-              <DeliveryField t={t} value={turnDelivery} onChange={setTurnDelivery} />
-              <span className={css.formActions}>
-                <button
-                  type="button"
-                  className={css.secondary}
-                  disabled={pending || turnSources.length === 0 || onTurnSubscribe === undefined}
-                  onClick={() => {
-                    onTurnSubscribe?.(turnSources, turnWake, turnDelivery)
-                    setTurnSources([])
-                  }}
-                >{t('turnSubscribe')}</button>
-              </span>
-              {subscriptions.length === 0 ? <p className={css.hint}>{t('turnEmpty')}</p> : null}
-              <ul className={css.contextList}>
-                {subscriptions.map(subscription => (
-                  <li key={subscription.id} className={css.contextRow} data-turn-subscription={subscription.id}>
-                    <span className={css.badgeRow}>
-                      <span className={css.contextName}>{subscription.id}</span>
-                      <span className={subscription.enabled ? css.badgeOk : css.badgeMuted}>
-                        {subscription.enabled ? t('turnEnabled') : t('turnPaused')}
-                      </span>
-                      <span className={css.badgeMuted}>{t('turnSourceCount', { count: String(subscription.sources.length) })}</span>
-                      <span className={css.badgeMuted} data-turn-delivery={subscription.delivery ?? 'direct'}>
-                        {subscription.delivery === 'queue' ? t('deliveryQueue') : t('deliveryDirect')}
-                      </span>
-                    </span>
-                    <p className={css.contextDescription}>
-                      {subscription.sources.map(source => `${source.sessionId} @ turn ${String(source.cursor.turn)}`).join(' · ')}
-                    </p>
-                    <span className={css.formActions}>
-                      <button type="button" className={css.secondary} disabled={pending} onClick={() => { onTurnPause?.(subscription.id, !subscription.enabled) }}>
-                        {subscription.enabled ? t('turnPause') : t('turnResume')}
-                      </button>
-                      <button type="button" className={css.secondary} disabled={pending} onClick={() => { onTurnUnsubscribe?.(subscription.id) }}>
-                        {t('turnUnsubscribe')}
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {(turnList?.watchers.length ?? 0) === 0 ? null : (
-                <p className={css.hint}>{t('turnWatchers', { count: String(turnList?.watchers.length ?? 0) })}</p>
-              )}
-            </>
-          )}
+                  />
+                )
+              })()
+            ) : null}
+            {activeLeft?.kind === 'context' && leftContext !== undefined ? (
+              <ContextEventPanel
+                key={leftContext.kind}
+                t={t}
+                entry={leftContext}
+                checked={draft[leftContext.kind] ?? leftContext.enabledBy[sessionId] ?? false}
+                busy={busy}
+                onToggle={onToggle}
+                onParams={onParams}
+                onSubscribeFuture={onSubscribeFuture}
+                onSubscribed={() => { /* keep the left editor open after saving parameters */ }}
+                onUnsubscribed={() => { setLeftSelection(undefined) }}
+              />
+            ) : null}
+          </div>
         </section>
-        <p className={css.hint}>{t('subscriptionsHint')}</p>
-        {snapshot.contexts.length === 0 ? <p className={css.hint}>{t('emptyContexts')}</p> : null}
-        <ul className={css.contextList}>
-          {snapshot.contexts.map(entry => (
-            <ContextRow
-              key={entry.kind}
-              t={t}
-              entry={entry}
-              checked={draft[entry.kind] ?? entry.enabledBy[sessionId] ?? false}
-              busy={pendingKind !== undefined}
-              onToggle={onToggle}
-              onParams={onParams}
-              onSubscribeFuture={onSubscribeFuture}
-            />
-          ))}
-        </ul>
-
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('rulesTitle')}</h2>
-          <p className={css.hint}>{t('rulesHint')}</p>
-          {rules.length === 0 ? <p className={css.hint}>{t('emptyRules')}</p> : null}
-          <ul className={css.contextList}>
-            {rules.map(rule => (
-              <li key={rule.id} className={css.contextRow} data-rule-id={rule.id} data-enabled={rule.enabled}>
-                <span className={css.badgeRow}>
-                  <span className={css.contextName}>{rule.name}</span>
-                  <span className={rule.enabled ? css.badgeOk : css.badgeMuted}>
-                    {rule.enabled ? t('ruleEnabled') : t('rulePaused')}
-                  </span>
-                  <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(rule.fireCount) })}</span>
-                </span>
-                <p className={css.contextDescription}>{triggerText(t, rule.trigger)}</p>
-                <span className={css.badgeRow}>
-                  {rule.nextDueAt === undefined ? null : (
-                    <span className={css.badgeMuted}>{t('ruleNextDue', { time: new Date(rule.nextDueAt).toISOString() })}</span>
-                  )}
-                  <code className={css.contextId}>{t('ruleGeneratedKind', { kind: `agent.script.${rule.id.replaceAll('-', '').toLowerCase()}` })}</code>
-                  <span className={rule.autoSubscribe === false ? css.badgeMuted : css.badgeOk}>
-                    {rule.autoSubscribe === false ? t('unsubscribe') : t('subscribed')}
-                  </span>
-                </span>
-                {rule.lastError === undefined ? null : <p className={css.failure}>{rule.lastError}</p>}
-                {ruleResult?.id === rule.id ? <p className={css.notice}>{t('ruleTestResult', { detail: ruleResult.detail })}</p> : null}
-                {rule.trigger.kind === 'composite' ? (
-                  <p className={css.hint}>{t('editCompositeUnavailable')}</p>
-                ) : null}
-                <span className={css.formActions}>
-                  {rule.trigger.kind === 'composite' ? null : (
-                    <button type="button" className={css.secondary} disabled={pending} onClick={() => { setEditingRule(rule) }}>{t('edit')}</button>
-                  )}
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRuleSubscribed(rule.id, rule.autoSubscribe === false) }}>
-                    {rule.autoSubscribe === false ? t('subscribe') : t('unsubscribe')}
-                  </button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRuleTest(rule.id) }}>{t('ruleTest')}</button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRulePause(rule.id, rule.enabled) }}>
-                    {rule.enabled ? t('rulePause') : t('ruleResume')}
-                  </button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onRuleCancel(rule.id) }}>{t('ruleCancel')}</button>
-                </span>
-              </li>
-            ))}
-          </ul>
-          {editingRule === undefined ? null : (
-            <RuleForm
-              key={editingRule.id}
-              t={t}
-              initial={editingRule}
-              onCancel={() => { setEditingRule(undefined) }}
-              onSubmit={(draftRule) => {
-                const previous = editingRule
-                setEditingRule(undefined)
-                onRuleUpdate(previous.id, draftRule, previous)
-              }}
-            />
-          )}
-          {creating ? (
-            <RuleForm
-              t={t}
-              onCancel={() => { setCreating(false) }}
-              onSubmit={(draftRule) => { setCreating(false); onRuleCreate(draftRule) }}
-            />
-          ) : (
-            <button type="button" className={css.secondary} onClick={() => { setCreating(true) }}>{t('ruleCreate')}</button>
-          )}
+        <section className={css.eventColumn}>
+          <header className={css.columnHeader}>
+            <h2 className={css.columnTitle}>{t('newEventPanelTitle')}</h2>
+          </header>
+          <div className={css.columnBody}>
+            {activeRight.kind === 'list' ? (
+              <NewEventPanel
+                t={t}
+                contexts={contexts}
+                rules={rules}
+                onSelect={setRightSelection}
+              />
+            ) : null}
+            {activeRight.kind === 'create-rule' ? (
+              <CreateRulePanel
+                t={t}
+                busy={busy}
+                onCreate={onRuleCreate}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'edit-rule' && rightRule !== undefined ? (
+              <RuleDefinitionPanel
+                key={rightRule.id}
+                t={t}
+                rule={rightRule}
+                busy={busy}
+                ruleResult={ruleResult}
+                onUpdate={onRuleUpdate}
+                onTest={onRuleTest}
+                onPause={onRulePause}
+                onCancel={onRuleCancel}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'turn-new' ? (
+              <TurnEventPanel
+                key="turn-new"
+                t={t}
+                defaultName={defaultTurnName}
+                members={members}
+                busy={busy}
+                onCreate={onTurnCreate ?? (() => undefined)}
+                onUpdate={onTurnUpdate ?? (() => undefined)}
+                onUnsubscribe={onTurnUnsubscribe ?? (() => false)}
+                onPause={onTurnPause ?? (() => false)}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'rule-new' && rightRule !== undefined ? (
+              <RuleSubscriptionPanel
+                key={`rule-new:${rightRule.id}`}
+                t={t}
+                rule={rightRule}
+                defaultName={defaultRuleName}
+                busy={busy}
+                onCreate={onRuleSubscriptionCreate}
+                onUpdate={onRuleSubscriptionUpdate}
+                onDelete={onRuleSubscriptionDelete}
+                onPause={onRuleSubscriptionPause}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'context-new' && rightContext !== undefined ? (
+              <ContextEventPanel
+                key={rightContext.kind}
+                t={t}
+                entry={rightContext}
+                checked={draft[rightContext.kind] ?? rightContext.enabledBy[sessionId] ?? false}
+                busy={busy}
+                onToggle={onToggle}
+                onParams={onParams}
+                onSubscribeFuture={onSubscribeFuture}
+                onSubscribed={() => { setRightSelection({ kind: 'list' }) }}
+                onUnsubscribed={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+          </div>
         </section>
       </div>
     </ViewShell>
@@ -1218,7 +1990,7 @@ export function TimersView({
   const [cleanupConfirm, setCleanupConfirm] = useState(false)
   return (
     <ViewShell t={t} pending={pending} failure={failure}>
-      <div className={css.page} data-context-gate-panel>
+      <div className={css.page} data-context-gate-panel data-conversation-composer-overlay="">
         <section className={css.section}>
           <h2 className={css.sectionTitle}>{t('timersTitle')}</h2>
           <p className={css.hint}>{t('timersHint')}</p>

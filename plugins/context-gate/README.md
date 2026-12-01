@@ -163,10 +163,17 @@ A `SessionMessageEnvelope` carries `senderSessionId`, `senderTitle?`,
 a reply inherits the root it answers. `session_create` requires a non-empty
 `initialMessage`.
 
-The Events view exposes Turn subscriptions. The UI stores one durable
-`{turn, seq}` cursor per source; on `turn/end` it delivers only assistant text
-inside that turn with a `TurnEnvelope`. A restart resumes from persisted
-cursors, pause keeps them, and a group change disables the stale subscription.
+The Events view is two equal columns with independent state: the left column
+lists and edits existing subscription instances, and the right column lists
+event definitions and creates new subscriptions. There is no add-event tab in
+the left column. An event definition may have several named subscriptions; each
+instance keeps its own name, delivery path, wake policy, and (for Turn events)
+its own source cursors. Turn sources are checkbox rows with a selectable set of
+same-group sessions. On `turn/end` each matching subscription delivers its own
+copy with a `TurnEnvelope`; a restart resumes from persisted cursors, pause keeps
+them, and a group change disables the stale subscription. Rule-generated events
+use the same named-subscription model, while the right-side edit button changes
+only the rule definition itself.
 
 Session archive and delete are not exposed: the Host `SessionController` has no
 archive/delete operation, so ContextGate does not fake one.
@@ -193,9 +200,10 @@ With the tool editing mode off:
 The three views exist for grouped sessions at orders 22 / 23 / 24 and are
 absent for ungrouped sessions. `定时` is a separate view, not a section of
 `事件`; it also hosts the persistent HTTP-poll allowlist and bulk cleanup.
-No view renders an in-page tab strip; the native Conversation tab strip owns
-navigation. Timers, timer presets, absence reminders, and non-composite rules
-can be edited inline; editing a preset leaves adopted timers unchanged. The
+The native Conversation tab strip owns top-level navigation; the `事件` view's
+vertical subscription rail is local content navigation inside that view. Timers,
+timer presets, absence reminders, and non-composite rules can be edited inline;
+editing a preset leaves adopted timers unchanged. The
 ElyH sidebar owns the session-group management page. The new-conversation hero
 offers one compact group chip (default `无群组`) that opens a menu; creation is a
 transient one-line form after choosing `新建会话群组`, not a permanent input or

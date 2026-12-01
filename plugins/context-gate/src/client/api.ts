@@ -13,11 +13,14 @@
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextOrigin, ContextSnapshot, EventLogEntry,
-  EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleTestResult, TimerDraft,
+  EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleSubscriptionDraft,
+  RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTestResult, TimerDraft,
   TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings, DeliveryMode,
   GroupPickerSnapshot, GroupSnapshot, SessionGroup, TurnListSnapshot,
 } from '../types.ts'
-import type { TurnSubscriptionRecord, TurnUnsubscribeResult } from '../turn-subscriptions.ts'
+import type {
+  TurnSubscriptionDraft, TurnSubscriptionPatch, TurnSubscriptionRecord, TurnUnsubscribeResult,
+} from '../turn-subscriptions.ts'
 
 /** One refused Remote call, carrying the Host's stable code. */
 export class ContextGateRemoteError extends Error {
@@ -85,6 +88,16 @@ export interface ContextGateApi {
   turnList(signal: AbortSignal): Promise<TurnListSnapshot>
   /** Add same-group sources to the caller's turn subscription. */
   turnSubscribe(sources: readonly string[], wake: boolean, delivery: DeliveryMode, signal: AbortSignal): Promise<TurnSubscriptionRecord>
+  /** Create one additional named turn-message subscription. */
+  turnSubscriptionCreate(draft: TurnSubscriptionDraft, signal: AbortSignal): Promise<TurnSubscriptionRecord>
+  /** Change one named turn-message subscription. */
+  turnSubscriptionUpdate(id: string, patch: TurnSubscriptionPatch, signal: AbortSignal): Promise<TurnSubscriptionRecord>
+  /** Create one named subscription to a rule-generated event. */
+  ruleSubscriptionCreate(ruleId: string, draft: RuleSubscriptionDraft, signal: AbortSignal): Promise<RuleSubscriptionRecord>
+  /** Change one named subscription to a rule-generated event. */
+  ruleSubscriptionUpdate(id: string, patch: RuleSubscriptionPatch, signal: AbortSignal): Promise<RuleSubscriptionRecord>
+  /** Remove one named subscription to a rule-generated event. */
+  ruleSubscriptionDelete(id: string, signal: AbortSignal): Promise<void>
   /** Remove a turn subscription or selected sources. */
   turnUnsubscribe(selector: {
     readonly subscriptionId?: string
@@ -143,8 +156,13 @@ const ENDPOINTS = {
   cleanup: 'contextGate/cleanup',
   turnList: 'contextGate/turnList',
   turnSubscribe: 'contextGate/turnSubscribe',
+  turnSubscriptionCreate: 'contextGate/turnSubscriptionCreate',
+  turnSubscriptionUpdate: 'contextGate/turnSubscriptionUpdate',
   turnUnsubscribe: 'contextGate/turnUnsubscribe',
   turnPause: 'contextGate/turnPause',
+  ruleSubscriptionCreate: 'contextGate/ruleSubscriptionCreate',
+  ruleSubscriptionUpdate: 'contextGate/ruleSubscriptionUpdate',
+  ruleSubscriptionDelete: 'contextGate/ruleSubscriptionDelete',
   groups: 'contextGate/groups',
   groupPicker: 'contextGate/groupPicker',
   createGroup: 'contextGate/createGroup',
@@ -220,11 +238,41 @@ function isRule(value: unknown): value is EventRule {
     && isFiniteNumber(value['fireCount'])
 }
 
+function isTurnSubscription(value: unknown): value is TurnSubscriptionRecord {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && (value['name'] === undefined || typeof value['name'] === 'string')
+    && typeof value['subscriberSessionId'] === 'string'
+    && typeof value['groupId'] === 'string'
+    && Array.isArray(value['sources'])
+    && typeof value['enabled'] === 'boolean'
+    && typeof value['wake'] === 'boolean'
+    && (value['delivery'] === undefined || value['delivery'] === 'direct' || value['delivery'] === 'queue')
+    && isFiniteNumber(value['createdAt'])
+    && isFiniteNumber(value['updatedAt'])
+}
+
+function isRuleSubscription(value: unknown): value is RuleSubscriptionRecord {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['subscriberSessionId'] === 'string'
+    && typeof value['ruleId'] === 'string'
+    && typeof value['kind'] === 'string'
+    && typeof value['name'] === 'string'
+    && typeof value['enabled'] === 'boolean'
+    && (value['delivery'] === 'direct' || value['delivery'] === 'queue')
+    && typeof value['wake'] === 'boolean'
+    && isFiniteNumber(value['createdAt'])
+    && isFiniteNumber(value['updatedAt'])
+}
+
 function isSnapshot(value: unknown): value is ContextSnapshot {
   return isRecord(value)
     && Array.isArray(value['contexts']) && value['contexts'].every(isContextEntry)
     && Array.isArray(value['events']) && value['events'].every(isEventEntry)
     && (value['rules'] === undefined || (Array.isArray(value['rules']) && value['rules'].every(isRule)))
+    && (value['ruleSubscriptions'] === undefined
+      || (Array.isArray(value['ruleSubscriptions']) && value['ruleSubscriptions'].every(isRuleSubscription)))
 }
 
 function isSchedule(value: unknown): value is TimerSchedule {
@@ -479,6 +527,29 @@ export function createContextGateApi(
       const value = await invoke(ENDPOINTS.turnSubscribe, { sessionId, sources, wake, delivery }, signal)
       if (!isRecord(value) || typeof value['id'] !== 'string') throw new Error('context-gate/invalid-turn-response')
       return value as unknown as TurnSubscriptionRecord
+    },
+    async turnSubscriptionCreate(draft, signal) {
+      const value = await invoke(ENDPOINTS.turnSubscriptionCreate, { sessionId, draft }, signal)
+      if (!isTurnSubscription(value)) throw new Error('context-gate/invalid-turn-response')
+      return value
+    },
+    async turnSubscriptionUpdate(id, patch, signal) {
+      const value = await invoke(ENDPOINTS.turnSubscriptionUpdate, { sessionId, subscriptionId: id, patch }, signal)
+      if (!isTurnSubscription(value)) throw new Error('context-gate/invalid-turn-response')
+      return value
+    },
+    async ruleSubscriptionCreate(ruleId, draft, signal) {
+      const value = await invoke(ENDPOINTS.ruleSubscriptionCreate, { sessionId, ruleId, draft }, signal)
+      if (!isRuleSubscription(value)) throw new Error('context-gate/invalid-rule-subscription-response')
+      return value
+    },
+    async ruleSubscriptionUpdate(id, patch, signal) {
+      const value = await invoke(ENDPOINTS.ruleSubscriptionUpdate, { sessionId, subscriptionId: id, patch }, signal)
+      if (!isRuleSubscription(value)) throw new Error('context-gate/invalid-rule-subscription-response')
+      return value
+    },
+    async ruleSubscriptionDelete(id, signal) {
+      await invoke(ENDPOINTS.ruleSubscriptionDelete, { sessionId, subscriptionId: id }, signal)
     },
     async turnUnsubscribe(selector, signal) {
       const value = await invoke(ENDPOINTS.turnUnsubscribe, { sessionId, selector }, signal)

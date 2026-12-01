@@ -58,8 +58,9 @@ describe('context gate Remote adapter', () => {
     expect(Object.keys(api).sort()).toEqual([
       'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'cleanup', 'createAbsence', 'createRule',
       'createTimer', 'createTimerPreset', 'deleteTimerPreset', 'list', 'pauseRule', 'pauseTimer',
+      'ruleSubscriptionCreate', 'ruleSubscriptionDelete', 'ruleSubscriptionUpdate',
       'setContext', 'setRuleSubscribed', 'setSubscriptionParams', 'subscribeFuture', 'testRule', 'timers',
-      'turnList', 'turnPause', 'turnSubscribe', 'turnUnsubscribe',
+      'turnList', 'turnPause', 'turnSubscribe', 'turnSubscriptionCreate', 'turnSubscriptionUpdate', 'turnUnsubscribe',
       'updateAbsence', 'updateRule', 'updateSettings', 'updateTimer', 'updateTimerPreset',
     ])
   })

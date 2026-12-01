@@ -93,6 +93,8 @@ export interface TurnSource {
 export interface TurnSubscriptionRecord {
   /** Stable subscription id, also recorded on every delivery. */
   readonly id: string
+  /** Operator-facing name; several subscriptions may watch the same source. */
+  readonly name?: string
   /** Session that receives the deliveries. */
   readonly subscriberSessionId: string
   /** ElyH session group both ends must still share. */
@@ -109,6 +111,26 @@ export interface TurnSubscriptionRecord {
   readonly createdAt: number
   /** Last definition/cursor change in epoch milliseconds. */
   readonly updatedAt: number
+}
+
+/** Input for one named turn-message subscription. */
+export interface TurnSubscriptionDraft {
+  /** Operator-facing name; several subscriptions may share one event definition. */
+  readonly name: string
+  /** Source sessions whose completed turns are forwarded. */
+  readonly sources: readonly string[]
+  /** True wakes the subscriber when a turn arrives. */
+  readonly wake?: boolean
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
+}
+
+/** Partial change to one named turn-message subscription. */
+export interface TurnSubscriptionPatch {
+  readonly name?: string
+  readonly sources?: readonly string[]
+  readonly wake?: boolean
+  readonly delivery?: DeliveryMode
 }
 
 /** Persistence face the engine writes through. */
@@ -529,6 +551,116 @@ export class TurnSubscriptions {
   }
 
   /**
+   * Create one additional named subscription for the same turn-message event.
+   *
+   * Unlike {@link subscribe}, this never reuses an existing record: every call
+   * creates an independent source set, delivery path, and cursor collection.
+   * @param subscriberSessionId - receiving session.
+   * @param draft - name, source sessions, wake policy, and delivery path.
+   * @returns the persisted subscription.
+   */
+  async createSubscription(
+    subscriberSessionId: string,
+    draft: TurnSubscriptionDraft,
+  ): Promise<TurnSubscriptionRecord> {
+    const sources = normalizeSources(draft.sources, subscriberSessionId)
+    const name = normalizeSubscriptionName(draft.name)
+    return await this.exclusive(async () => {
+      const groupId = this.options.groupIdOf(subscriberSessionId)
+      if (groupId === undefined) {
+        throw new TurnSubscriptionError('TURN_UNGROUPED', 'a turn subscription needs a session group', {
+          subscriberSessionId,
+        })
+      }
+      for (const sourceSessionId of sources) {
+        if (!this.options.sameGroup(subscriberSessionId, sourceSessionId)) {
+          throw new TurnSubscriptionError('TURN_OUT_OF_GROUP', `session ${JSON.stringify(sourceSessionId)} is outside the subscriber's session group`, {
+            subscriberSessionId, sourceSessionId,
+          })
+        }
+      }
+      if (sources.length > this.maxSources) {
+        throw new TurnSubscriptionError('TURN_LIMIT', `a turn subscription may watch at most ${String(this.maxSources)} sources`, {
+          subscriberSessionId, limit: this.maxSources,
+        })
+      }
+      const cursors = new Map<string, TurnCursor>()
+      for (const sourceSessionId of sources) cursors.set(sourceSessionId, await this.readCursor(sourceSessionId))
+      const now = this.now()
+      const record: TurnSubscriptionRecord = {
+        id: randomUUID(),
+        name,
+        subscriberSessionId,
+        groupId,
+        sources: [...cursors].map(([sessionId, cursor]) => ({ sessionId, cursor })),
+        enabled: true,
+        wake: draft.wake ?? true,
+        delivery: draft.delivery ?? 'direct',
+        createdAt: now,
+        updatedAt: now,
+      }
+      await this.persist(record)
+      return copyRecord(record)
+    })
+  }
+
+  /**
+   * Change one named subscription's name, sources, wake policy, or delivery path.
+   * @param subscriberSessionId - owning session.
+   * @param subscriptionId - subscription identity.
+   * @param patch - fields to change.
+   * @returns the persisted subscription.
+   */
+  async updateSubscription(
+    subscriberSessionId: string,
+    subscriptionId: string,
+    patch: TurnSubscriptionPatch,
+  ): Promise<TurnSubscriptionRecord> {
+    return await this.exclusive(async () => {
+      const current = this.requireOwned(subscriberSessionId, subscriptionId)
+      const groupId = this.options.groupIdOf(subscriberSessionId)
+      if (groupId !== current.groupId) {
+        throw new TurnSubscriptionError('TURN_GROUP_CHANGED', 'the subscriber changed session groups; unsubscribe before updating', {
+          subscriberSessionId, previousGroupId: current.groupId, groupId,
+        })
+      }
+      const sources = patch.sources === undefined
+        ? current.sources.map(source => source.sessionId)
+        : normalizeSources(patch.sources, subscriberSessionId)
+      for (const sourceSessionId of sources) {
+        if (!this.options.sameGroup(subscriberSessionId, sourceSessionId)) {
+          throw new TurnSubscriptionError('TURN_OUT_OF_GROUP', `session ${JSON.stringify(sourceSessionId)} is outside the subscriber's session group`, {
+            subscriberSessionId, sourceSessionId,
+          })
+        }
+      }
+      if (sources.length > this.maxSources) {
+        throw new TurnSubscriptionError('TURN_LIMIT', `a turn subscription may watch at most ${String(this.maxSources)} sources`, {
+          subscriberSessionId, limit: this.maxSources,
+        })
+      }
+      const cursors = new Map(current.sources.map(source => [source.sessionId, source.cursor]))
+      const kept = new Set(sources)
+      for (const sourceSessionId of [...cursors.keys()]) {
+        if (!kept.has(sourceSessionId)) cursors.delete(sourceSessionId)
+      }
+      for (const sourceSessionId of sources) {
+        if (!cursors.has(sourceSessionId)) cursors.set(sourceSessionId, await this.readCursor(sourceSessionId))
+      }
+      const next: TurnSubscriptionRecord = {
+        ...current,
+        ...(patch.name === undefined ? {} : { name: normalizeSubscriptionName(patch.name) }),
+        ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+        ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
+        sources: [...cursors].map(([sessionId, cursor]) => ({ sessionId, cursor })),
+        updatedAt: this.now(),
+      }
+      await this.persist(next)
+      return copyRecord(next)
+    })
+  }
+
+  /**
    * Pause or resume one subscription. A disabled subscription keeps its cursors.
    * @param subscriberSessionId - owning session.
    * @param subscriptionId - subscription identity.
@@ -825,6 +957,14 @@ function outcome(
     skipped,
     ...(detail === undefined ? {} : { detail }),
   }
+}
+
+/** Validate one operator-facing subscription name. */
+function normalizeSubscriptionName(value: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new TurnSubscriptionError('TURN_INVALID', 'a turn subscription name must be a non-empty string')
+  }
+  return value.trim()
 }
 
 /** Validate and deduplicate requested sources. */

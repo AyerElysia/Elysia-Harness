@@ -312,7 +312,7 @@ kind: agent.script.<ruleId>
 
 | 视图 | 内容 |
 |---|---|
-| 事件 | 来源 kind、订阅、订阅参数、Turn 消息订阅、自定义事件规则、规则生成事件订阅 |
+| 事件 | 左右平分且各自独立：左侧列出并就地编辑已订阅实例，右侧列出事件定义并就地创建新订阅（含规则定义的「编辑定义」入口）；同一事件可创建多个命名订阅，每个实例独立保存名称、投递方式、唤醒策略和 Turn 来源游标 |
 | 定时 | 当前会话 timer、timer preset、absence、HTTP 轮询允许列表、批量清理 |
 | 日志 | published / queued / delivered / consumed / failed / dropped |
 
@@ -335,8 +335,10 @@ ContextGate 不注册工具页、预设页或健康页。
 - `session_create` 必须带非空 `initialMessage`，创建后立即送达新会话，不再生成空白会话；记录 `createdBySessionId`；
 - `session_list` 返回群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
 - Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；
+- Turn 消息和规则生成事件都支持同一事件创建多个命名订阅（Subscription）；每个实例独立保存名称、投递方式、唤醒策略和配置；
 - Turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
 - Turn 订阅每个来源有独立 `{turn, seq}` cursor；持久化 cursor 防止重启重复；暂停保留 cursor；
+- 规则生成事件的命名订阅保存在 `ruleSubscriptions`，规则定义（Definition）与订阅实例分离；右侧「编辑定义」只改定义，左侧只改实例；
 - 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；
 - `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
 - 新会话可在创建时选择群组，默认无群组；

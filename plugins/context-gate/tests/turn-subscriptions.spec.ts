@@ -169,6 +169,52 @@ describe('turn subscription cursors', () => {
     expect(env.engine.list('s2')[0]?.id).toBe(subscription.id)
   })
 
+  it('creates multiple independent named subscriptions for the same subscriber', async () => {
+    const env = setup()
+    const first = await env.engine.createSubscription('s2', {
+      name: '跟进主会话',
+      sources: ['s1'],
+      delivery: 'direct',
+    })
+    const second = await env.engine.createSubscription('s2', {
+      name: '排队副本',
+      sources: ['s1', 's3'],
+      delivery: 'queue',
+    })
+
+    expect(env.engine.list('s2')).toHaveLength(2)
+    expect(env.engine.list('s2').map(record => record.name)).toEqual(['跟进主会话', '排队副本'])
+    expect(second.id).not.toBe(first.id)
+
+    env.reader.add('s1', 1, 10, ['hello'])
+    const outcomes = await env.engine.onTurnEnd({ sourceSessionId: 's1', turn: 1, seq: 10 })
+
+    expect(outcomes).toHaveLength(2)
+    expect(outcomes.every(entry => entry.delivered === 1)).toBe(true)
+    expect(env.sink.deliveries.map(delivery => delivery.subscriptionId)).toEqual([first.id, second.id])
+    expect(env.sink.deliveries.map(delivery => delivery.delivery)).toEqual(['direct', 'queue'])
+    expect(env.sink.deliveries[0]?.dedupeKey).not.toBe(env.sink.deliveries[1]?.dedupeKey)
+  })
+
+  it('renames and reconfigures one named subscription without touching its sibling', async () => {
+    const env = setup()
+    const first = await env.engine.createSubscription('s2', { name: 'A', sources: ['s1'] })
+    await env.engine.createSubscription('s2', { name: 'B', sources: ['s3'] })
+
+    const updated = await env.engine.updateSubscription('s2', first.id, {
+      name: 'A2',
+      sources: ['s3'],
+      delivery: 'queue',
+      wake: false,
+    })
+
+    expect(updated.name).toBe('A2')
+    expect(updated.delivery).toBe('queue')
+    expect(updated.wake).toBe(false)
+    expect(updated.sources.map(source => source.sessionId)).toEqual(['s3'])
+    expect(env.engine.list('s2').map(record => record.name)).toEqual(['A2', 'B'])
+  })
+
   it('lets multiple subscribers watch one source with separate records and dedupe keys', async () => {
     const env = setup()
     const first = await env.engine.subscribe('s2', ['s1'])

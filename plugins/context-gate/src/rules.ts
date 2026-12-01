@@ -21,7 +21,8 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {
-  ContextEvent, ContextVisibility, EventRule, EventRuleDraft, EventRulePatch, InternalEventName, RuleCondition, RuleScript,
+  ContextEvent, ContextVisibility, EventRule, EventRuleDraft, EventRulePatch, InternalEventName,
+  RuleCondition, RuleScript, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
   RuleTestResult, RuleTrigger, RuleTriggerContext, TimerSchedule,
 } from './types.ts'
 import { INTERNAL_EVENT_NAMES, RULE_KIND_PREFIX, RULE_SOURCE } from './constants.ts'
@@ -242,6 +243,91 @@ export class RuleEngine {
         const { webhookTokenHash: _webhookTokenHash, ...rest } = rule
         return rest
       })
+  }
+
+  /** Named subscriptions owned by one session. */
+  listSubscriptions(sessionId: string): readonly RuleSubscriptionRecord[] {
+    return [...this.options.store.ruleSubscriptionsForSession(sessionId)]
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  /**
+   * Create one named subscription to a rule's generated event.
+   * @param sessionId - subscriber session.
+   * @param ruleId - rule definition.
+   * @param draft - name, delivery, and wake policy.
+   * @returns the persisted subscription.
+   */
+  async createSubscription(
+    sessionId: string,
+    ruleId: string,
+    draft: RuleSubscriptionDraft,
+  ): Promise<RuleSubscriptionRecord> {
+    const rule = this.requireRule(sessionId, ruleId)
+    const now = Date.now()
+    const subscription: RuleSubscriptionRecord = {
+      id: randomUUID(),
+      subscriberSessionId: sessionId,
+      ruleId: rule.id,
+      kind: ruleKind(rule.id),
+      name: requiredText(draft.name, 'subscription name'),
+      enabled: true,
+      delivery: draft.delivery ?? 'direct',
+      wake: draft.wake ?? true,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await this.options.store.putRuleSubscription(subscription)
+    // A named subscription supersedes the legacy single auto-subscription.
+    if (rule.autoSubscribe !== false) {
+      await this.options.store.patchRule(rule.id, { autoSubscribe: false }, rule.updatedAt)
+    }
+    return subscription
+  }
+
+  /**
+   * Change one named rule-event subscription.
+   * @param sessionId - subscriber session.
+   * @param id - subscription identity.
+   * @param patch - fields to change.
+   * @returns the persisted subscription.
+   */
+  async updateSubscription(
+    sessionId: string,
+    id: string,
+    patch: RuleSubscriptionPatch,
+  ): Promise<RuleSubscriptionRecord> {
+    const current = this.requireOwnedSubscription(sessionId, id)
+    const next: RuleSubscriptionRecord = {
+      ...current,
+      ...(patch.name === undefined ? {} : { name: requiredText(patch.name, 'subscription name') }),
+      ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
+      ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+      ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+      updatedAt: Date.now(),
+    }
+    await this.options.store.putRuleSubscription(next)
+    return next
+  }
+
+  /**
+   * Remove one named rule-event subscription.
+   * @param sessionId - subscriber session.
+   * @param id - subscription identity.
+   * @returns after the document write is durable.
+   */
+  async removeSubscription(sessionId: string, id: string): Promise<void> {
+    this.requireOwnedSubscription(sessionId, id)
+    await this.options.store.removeRuleSubscription(id)
+  }
+
+  private requireOwnedSubscription(sessionId: string, id: string): RuleSubscriptionRecord {
+    const subscription = this.options.store.ruleSubscriptions()
+      .find(entry => entry.id === id && entry.subscriberSessionId === sessionId)
+    if (subscription === undefined) {
+      throw new ContextGateError('RULE_UNKNOWN', `rule subscription ${JSON.stringify(id)} does not exist`, { ruleId: id })
+    }
+    return subscription
   }
 
   /**
@@ -514,29 +600,69 @@ export class RuleEngine {
     this.firing.add(rule.id)
     try {
       this.registerKind(rule)
-      const direct = rule.delivery !== 'queue'
-      const receipt = await this.options.bus.publish({
-        kind: ruleKind(rule.id),
-        source: RULE_SOURCE,
-        origin: {
-          plugin: 'context-gate',
-          ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
-        },
-        summary: content,
-        params: boundedJson({
-          ruleId: rule.id,
-          event: context.event,
-          ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
-          ...(context.toolName === undefined ? {} : { toolName: context.toolName }),
-        }, MAX_GENERATED_BYTES),
-        active: rule.wake,
-        visibility: rule.visibility,
-        dedupeKey: `${rule.id}:${String(now)}`,
-      }, direct ? 'direct' : 'queue')
+      const subscriptions = this.options.store.ruleSubscriptionsForRule(rule.id)
+        .filter(subscription => subscription.enabled)
+      const baseParams = boundedJson({
+        ruleId: rule.id,
+        event: context.event,
+        ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
+        ...(context.toolName === undefined ? {} : { toolName: context.toolName }),
+      }, MAX_GENERATED_BYTES)
+      let delivered = 0
+      let suppressed = 0
+      let failed = 0
+      const queuedEventIds: string[] = []
+      if (subscriptions.length > 0) {
+        for (const subscription of subscriptions) {
+          if (rule.visibility.sessionIds !== undefined
+            && !rule.visibility.sessionIds.includes(subscription.subscriberSessionId)) {
+            suppressed += 1
+            continue
+          }
+          try {
+            const eventId = await this.options.bus.deliver(subscription.subscriberSessionId, {
+              kind: ruleKind(rule.id),
+              source: RULE_SOURCE,
+              summary: content,
+              params: {
+                ...(isRecord(baseParams) ? baseParams : {}),
+                subscriptionId: subscription.id,
+                subscriptionName: subscription.name,
+              },
+              active: subscription.wake,
+              dedupeKey: `${rule.id}:${String(now)}:${subscription.id}`,
+            }, subscription.delivery)
+            delivered += 1
+            if (subscription.delivery === 'queue' && eventId !== undefined) queuedEventIds.push(eventId)
+          } catch (error: unknown) {
+            failed += 1
+            this.options.onError(`rule ${rule.id} delivery to ${subscription.name} failed: ${describeError(error)}`)
+          }
+        }
+      } else {
+        const direct = rule.delivery !== 'queue'
+        const receipt = await this.options.bus.publish({
+          kind: ruleKind(rule.id),
+          source: RULE_SOURCE,
+          origin: {
+            plugin: 'context-gate',
+            ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
+          },
+          summary: content,
+          params: baseParams,
+          active: rule.wake,
+          visibility: rule.visibility,
+          dedupeKey: `${rule.id}:${String(now)}`,
+        }, direct ? 'direct' : 'queue')
+        delivered = receipt.delivered
+        suppressed = receipt.suppressed
+        failed = receipt.failed
+        if (!direct && receipt.delivered > 0) queuedEventIds.push(receipt.eventId)
+      }
       const fireCount = rule.fireCount + 1
       const limitReached = rule.autoDelete === true && rule.maxFires > 0 && fireCount >= rule.maxFires
-      const pendingRetire = !direct && limitReached && receipt.delivered > 0
-        ? { eventId: receipt.eventId, deadlineAt: now + RULE_RETIRE_TTL_MS + RETIRE_GRACE_MS }
+      const pendingRetire = limitReached && queuedEventIds.length > 0
+        ? { eventId: queuedEventIds[0] as string, deadlineAt: now + RULE_RETIRE_TTL_MS + RETIRE_GRACE_MS }
         : undefined
       await this.options.store.patchRule(rule.id, {
         fireCount,
@@ -551,7 +677,7 @@ export class RuleEngine {
       return {
         matched: true,
         fired: true,
-        detail: `已生成事件；投递 ${String(receipt.delivered)} 个会话，抑制 ${String(receipt.suppressed)} 个`,
+        detail: `已生成事件；投递 ${String(delivered)} 个${subscriptions.length > 0 ? '订阅' : '会话'}，抑制 ${String(suppressed)} 个${failed > 0 ? `，失败 ${String(failed)} 个` : ''}`,
         content,
       }
     } catch (error: unknown) {
