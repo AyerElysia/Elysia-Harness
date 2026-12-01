@@ -147,7 +147,10 @@ The choice is per definition or per message, not global:
   `publishDelivery`, edited in the 定时 view's settings section.
 
 A queued event is still subject to the kind's TTL and dedupe key, and a queued
-event that has not been drained yet is visible in the session backlog.
+event that has not been drained yet is visible in the session backlog. Owner-only
+events (timers and absence reminders) live at least `contextTtlMs`, because the
+queue may wait for a long turn; one-shot timers otherwise carry only their short
+firing TTL.
 
 Every delivery resolves a target that may still be cold; there is no offline
 target class. `session_send` reports success or a concrete failure per target.

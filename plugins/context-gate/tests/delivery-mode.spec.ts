@@ -53,6 +53,7 @@ interface DirectEnv {
   readonly ctx: Context
   readonly bus: ContextBus
   readonly session: Session
+  readonly store: ContextGateStore
   readonly steers: UserMessage[]
   readonly injects: UserMessage[]
   readonly followups: UserMessage[]
@@ -64,7 +65,7 @@ interface DirectEnv {
  * without the wake, and `followup` is the next-turn list direct delivery must
  * no longer use.
  */
-async function setupDirectBus(): Promise<DirectEnv> {
+async function setupDirectBus(batchMs = 20, maxWaitMs = 100): Promise<DirectEnv> {
   const stateDir = await mkdtemp(join(tmpdir(), 'context-gate-delivery-direct-'))
   const store = await ContextGateStore.open(stateDir)
   const ctx = new Context()
@@ -87,14 +88,14 @@ async function setupDirectBus(): Promise<DirectEnv> {
     defaults: { ttlMs: 15 * 60_000, maxBytes: 65_536, maxQueueDepth: 64 },
     maxEventsPerSnapshot: 16,
     maxSnapshotBytes: 8_192,
-    batchMs: 20,
-    maxWaitMs: 100,
+    batchMs,
+    maxWaitMs,
   })
   onTestFinished(async () => {
     await ctx.fiber.dispose()
     await rm(stateDir, { recursive: true, force: true })
   })
-  return { ctx, bus, session, steers, injects, followups }
+  return { ctx, bus, session, store, steers, injects, followups }
 }
 
 interface MergeEnv {
@@ -202,6 +203,35 @@ describe('queue merge', () => {
     // params; the source sections keep the full render for reconstruction.
     expect(merged).not.toContain('params:')
     expect(JSON.stringify(env.injects[0]?.source)).toContain('params:')
+  })
+})
+
+describe('queue lifetime', () => {
+  it('keeps an owner-only queued event for at least the context TTL', async () => {
+    // Long windows keep the wake timer from draining the queue before the
+    // assertions; the test disposes the bus itself to cancel that timer.
+    const env = await setupDirectBus(60_000, 60_000)
+    try {
+      await env.bus.deliver(env.session.id, {
+        kind: 'agent.timer',
+        source: 'test',
+        summary: '短 TTL 定时器',
+        active: false,
+        ttlMs: 60_000,
+      }, 'queue')
+      await env.bus.deliver(env.session.id, {
+        kind: 'agent.absence',
+        source: 'test',
+        summary: '长 TTL 事件',
+        active: false,
+        ttlMs: 30 * 60_000,
+      }, 'queue')
+      const events = env.store.queue(env.session.id).events
+      expect(events.find(event => event.summary === '短 TTL 定时器')?.ttlMs).toBe(15 * 60_000)
+      expect(events.find(event => event.summary === '长 TTL 事件')?.ttlMs).toBe(30 * 60_000)
+    } finally {
+      env.bus.dispose()
+    }
   })
 })
 

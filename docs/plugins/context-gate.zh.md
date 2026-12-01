@@ -376,7 +376,7 @@ direct 不会落到 next-turn 列表。排队事件同样不会落进正在运�
 | turn 订阅消息 | 事件页创建订阅时选择，保存在订阅记录上 |
 | 外部渠道（Channel-IM、Ayla-Channel 等 `contextGate.publish()`） | 定时页设置区的 `publishDelivery`，Host 级统一设置 |
 
-排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。
+排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。仅投递给 owner 的事件（定时器、安静提醒）至少保留 `contextTtlMs`：队列可能等待长轮次，one-shot 定时器原本只带很短的 firing TTL。
 
 ## 11. 模型工具
 

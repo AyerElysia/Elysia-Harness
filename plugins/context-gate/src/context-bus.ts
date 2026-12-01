@@ -442,7 +442,10 @@ export class ContextBus {
    */
   async deliverDirect(sessionId: string, input: DirectEventInput): Promise<string | undefined> {
     const now = Date.now()
-    const ttlMs = input.ttlMs ?? this.options.defaults.ttlMs
+    // A queued event waits for the target to become idle, so it must outlive a
+    // long turn. The configured context TTL is the queue's freshness floor:
+    // one-shot timers otherwise carry only their short firing TTL.
+    const ttlMs = Math.max(input.ttlMs ?? this.options.defaults.ttlMs, this.options.defaults.ttlMs)
     const id = crypto.randomUUID()
     const dedupeKey = input.dedupeKey ?? id
     const token = `${input.kind}\u0000${input.source}\u0000${dedupeKey}`
