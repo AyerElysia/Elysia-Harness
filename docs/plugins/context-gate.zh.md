@@ -312,8 +312,8 @@ kind: agent.script.<ruleId>
 
 | 视图 | 内容 |
 |---|---|
-| 事件 | 左右平分且各自独立：左侧列出并就地编辑已订阅实例，右侧列出事件定义并就地创建新订阅（含规则定义的「编辑定义」入口）；同一事件可创建多个命名订阅，每个实例独立保存名称、投递方式、唤醒策略和 Turn 来源游标 |
-| 定时 | 当前会话 timer、timer preset、absence、HTTP 轮询允许列表、批量清理 |
+| 事件 | 左右平分且各自独立：左侧列出并就地编辑已订阅实例，右侧列出事件定义并就地创建新订阅（含规则定义的「编辑定义」入口）；同一事件可创建多个命名订阅，每个实例独立保存名称、投递方式、唤醒策略和 Turn 来源游标。外部上下文事件的支持在条目配置中保存各自的投递方式；HTTP 轮询主机白名单也在事件页「事件设置」配置 |
+| 定时 | 左右平分且各自独立：左侧列出并就地编辑已创建的 timer、absence；右侧创建/管理 timer preset，并新建 timer/absence，提供「批量清理」入口。创建 preset 先在右侧保存为模板，采用后才生成左侧 timer；配置页采用 DSH 原生式的分组表单和日期/时间选择器 |
 | 日志 | published / queued / delivered / consumed / failed / dropped |
 
 `定时` 是独立标签，不塞进 `事件`。
@@ -376,7 +376,7 @@ direct 不会落到 next-turn 列表。排队事件同样不会落进正在运�
 | 规则生成事件 | `event_rule_create` / `event_rule_update` 的 `delivery` |
 | 跨会话消息 | `session_send` / `session_create` 的 `delivery`；回执按目标写明实际方式 |
 | turn 订阅消息 | 事件页创建订阅时选择，保存在订阅记录上 |
-| 外部渠道（Channel-IM、Ayla-Channel 等 `contextGate.publish()`） | 定时页设置区的 `publishDelivery`，Host 级统一设置 |
+| 外部渠道（Channel-IM、Ayla-Channel 等 `contextGate.publish()`） | 事件页点击该外部事件条目配置；保存在本会话的订阅记录里（`SessionRecord.deliveries`），不全局统一 |
 
 排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。仅投递给 owner 的事件（定时器、安静提醒）至少保留 `contextTtlMs`：队列可能等待长轮次，one-shot 定时器原本只带很短的 firing TTL。
 

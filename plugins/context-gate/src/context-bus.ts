@@ -380,7 +380,6 @@ export class ContextBus {
    * @throws ContextGateError `CONTEXT_UNKNOWN`, `EVENT_INVALID`, `EVENT_PAYLOAD_INVALID`, or `EVENT_TOO_LARGE`.
    */
   async publish(input: ContextEventInput, mode: DeliveryMode = 'queue'): Promise<PublishReceipt> {
-    if (mode === 'direct') return await this.publishNow(input)
     if (typeof input !== 'object' || input === null) {
       throw new ContextGateError('EVENT_INVALID', 'a context event publication must be an object')
     }
@@ -403,6 +402,12 @@ export class ContextBus {
         continue
       }
       try {
+        const delivery = this.options.store.subscription(candidate, event.kind).delivery ?? mode
+        if (delivery === 'direct') {
+          await this.deliverEventNow(candidate, event)
+          receipt.delivered += 1
+          continue
+        }
         const outcome = await this.withQueue(candidate, async () => {
           const queue = this.options.store.queue(candidate)
           // A document written before the source-scoped token used the bare

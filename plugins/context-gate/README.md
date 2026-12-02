@@ -77,7 +77,7 @@ fail ContextGate or other rules. Rule updates are hot-reloaded by re-registering
 the generated kind and trigger schedule.
 
 HTTP poll rules are denied unless the hostname is in the persistent
-`httpPollAllowedHosts` setting; the default is empty and the `定时` view owns
+`httpPollAllowedHosts` setting; the default is empty and the `事件` view owns
 the editor. Redirects are refused, responses are size-bounded, and webhook
 secrets are stored only as SHA-256 hashes. Webhook is an authenticated
 `contextGate/webhook` Remote method, not a public HTTP route; external push
@@ -143,8 +143,9 @@ The choice is per definition or per message, not global:
   reports which path was used.
 - A turn subscription stores its own path, chosen in the Events view when the
   subscription is created.
-- External channels that call `contextGate.publish()` follow one Host setting,
-  `publishDelivery`, edited in the 定时 view's settings section.
+- External channels that call `contextGate.publish()` use the delivery path
+  stored on each session's subscription; the path is edited on that event's
+  entry in the Events view.
 
 A queued event is still subject to the kind's TTL and dedupe key, and a queued
 event that has not been drained yet is visible in the session backlog. Owner-only
@@ -200,11 +201,15 @@ With the tool editing mode off:
 The three views exist for grouped sessions at orders 22 / 23 / 24 and are
 absent for ungrouped sessions. `定时` is a separate view, not a section of
 `事件`; it also hosts the persistent HTTP-poll allowlist and bulk cleanup.
-The native Conversation tab strip owns top-level navigation; the `事件` view's
-vertical subscription rail is local content navigation inside that view. Timers,
-timer presets, absence reminders, and non-composite rules can be edited inline;
-editing a preset leaves adopted timers unchanged. The
-ElyH sidebar owns the session-group management page. The new-conversation hero
+The native Conversation tab strip owns top-level navigation; the `事件` view and
+`定时` view each use two independent equal columns (edit on the left, create on
+the right) as local content navigation. In `定时`, the left column lists actual
+timer instances and absence reminders; timer presets live in the right column as
+templates and create a left-side timer only when adopted. Editing a preset leaves
+adopted timers unchanged. Non-composite rules can be edited inline; timer forms
+use a native-style grouped layout and separate date/time pickers with a system
+timezone row. The ElyH sidebar owns the session-group management page. The
+new-conversation hero
 offers one compact group chip (default `无群组`) that opens a menu; creation is a
 transient one-line form after choosing `新建会话群组`, not a permanent input or
 hint block.
@@ -219,7 +224,7 @@ file     = context-gate-state.json
 The document holds subscriptions and parameter values, queues, the bounded
 event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule
 definitions/runtime, session groups (`groups` + `sessionGroup`), and persistent
-Host settings (`httpPollAllowedHosts`). Version 1 documents (subscriptions,
+Host settings (`httpPollAllowedHosts`, exposed from the `事件` view). Version 1 documents (subscriptions,
 queues, log) are migrated on read. It is separate from
 `villv-helix-state.json`.
 

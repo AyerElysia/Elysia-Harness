@@ -236,12 +236,22 @@ function parseSession(value: unknown, label: string, file: string): SessionRecor
       if (values !== undefined) parsedParams[kind] = values
     }
   }
+  const parsedDeliveries: Record<string, DeliveryMode> = {}
+  const deliveries = value['deliveries']
+  if (deliveries !== undefined) {
+    if (!isRecord(deliveries)) throw invalid(file, `${label}.deliveries must be an object`)
+    for (const [kind, entry] of Object.entries(deliveries)) {
+      const delivery = optionalDelivery(entry, `${label}.deliveries.${kind}`, file)
+      if (delivery !== undefined) parsedDeliveries[kind] = delivery
+    }
+  }
   return {
     contexts: value['contexts'] === undefined ? {} : booleanRecord(value['contexts'], `${label}.contexts`, file),
     events: Array.isArray(value['events'])
       ? value['events'].map((entry, index) => parseLogEntry(entry, `${label}.events[${String(index)}]`, file))
       : [],
     ...(Object.keys(parsedParams).length === 0 ? {} : { params: parsedParams }),
+    ...(Object.keys(parsedDeliveries).length === 0 ? {} : { deliveries: parsedDeliveries }),
     ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
       ? {}
       : { createdBySessionId: value['createdBySessionId'] as string }),
@@ -777,6 +787,8 @@ export interface ResolvedSubscription {
   readonly enabled: boolean
   /** Stored parameter values, explicit ones first and a future rule's as fallback. */
   readonly params: EventParameterValues
+  /** Delivery path selected for this subscription, when one was stored. */
+  readonly delivery?: DeliveryMode
   /** True when a future-session rule supplied the subscription. */
   readonly future: boolean
 }
@@ -862,7 +874,12 @@ export class ContextGateStore {
     const session = this.document.sessions[sessionId]
     const explicit = session?.contexts[kind]
     if (explicit !== undefined) {
-      return { enabled: explicit, params: session?.params?.[kind] ?? {}, future: false }
+      return {
+        enabled: explicit,
+        params: session?.params?.[kind] ?? {},
+        ...(session?.deliveries?.[kind] === undefined ? {} : { delivery: session.deliveries[kind] }),
+        future: false,
+      }
     }
     const firstSeenAt = session?.firstSeenAt ?? 0
     const currentGroup = this.groupOf(sessionId)
@@ -916,6 +933,29 @@ export class ContextGateStore {
           [sessionId]: {
             ...current,
             params: { ...current.params, [kind]: params },
+          },
+        },
+      }
+    })
+  }
+
+  /**
+   * Store the delivery path for one session's subscription.
+   * @param sessionId - target session.
+   * @param kind - registered kind.
+   * @param delivery - direct or queue.
+   * @returns after the document is durable.
+   */
+  async setSubscriptionDelivery(sessionId: string, kind: string, delivery: DeliveryMode): Promise<void> {
+    await this.change((document) => {
+      const current = document.sessions[sessionId] ?? EMPTY_SESSION
+      return {
+        ...document,
+        sessions: {
+          ...document.sessions,
+          [sessionId]: {
+            ...current,
+            deliveries: { ...current.deliveries, [kind]: delivery },
           },
         },
       }
@@ -1297,10 +1337,14 @@ export class ContextGateStore {
         const params = session.params === undefined
           ? undefined
           : Object.fromEntries(Object.entries(session.params).filter(([key]) => key !== kind))
+        const deliveries = session.deliveries === undefined
+          ? undefined
+          : Object.fromEntries(Object.entries(session.deliveries).filter(([key]) => key !== kind))
         sessions[sessionId] = {
           ...session,
           contexts,
           ...(params === undefined ? {} : { params }),
+          ...(deliveries === undefined ? {} : { deliveries }),
         }
       }
       const queues: Record<string, QueueRecord> = {}

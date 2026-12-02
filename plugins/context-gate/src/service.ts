@@ -233,6 +233,32 @@ export class ContextGate extends TypertRemoteService {
   }
 
   /**
+   * Store the delivery path for one external-event subscription.
+   * @param sessionId - target session.
+   * @param kind - registered kind.
+   * @param delivery - direct or queue.
+   * @returns after the document write is durable.
+   */
+  @Remote('setSubscriptionDelivery')
+  async setSubscriptionDelivery(sessionId: string, kind: string, delivery: DeliveryMode): Promise<void> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      if (!this.requireBus().hasKind(kind)) {
+        throw new ContextGateError('CONTEXT_UNKNOWN', `context kind ${JSON.stringify(kind)} is not registered`, {
+          eventKind: kind, sessionId,
+        })
+      }
+      if (delivery !== 'direct' && delivery !== 'queue') {
+        throw new ContextGateError('PARAM_INVALID', `delivery must be direct or queue`, { sessionId, kind })
+      }
+      await this.requireStore().setSubscriptionDelivery(sessionId, kind, delivery)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
    * Subscribe this session to a kind for every session observed from now on.
    * @param sessionId - target session.
    * @param kind - registered kind.
@@ -1246,6 +1272,7 @@ export class ContextGate extends TypertRemoteService {
         enabledBy: { [sessionId]: subscription.enabled },
         parameters: kind.parameters.map(parameter => wireParameter(parameter, sessionId)),
         params: subscription.params,
+        ...(subscription.delivery === undefined ? {} : { delivery: subscription.delivery }),
         subscribed: subscription.enabled,
       }
     })

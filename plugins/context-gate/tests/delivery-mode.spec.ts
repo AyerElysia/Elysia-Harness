@@ -1,7 +1,7 @@
 /**
  * Delivery-path configuration: every definition family chooses direct insertion
- * (the default) or the queue buffer, and the external-publish path is a Host
- * setting.
+ * (the default) or the queue buffer, and an external-event subscription stores
+ * its own delivery path.
  *
  * Direct insertion writes the event body into the target's next step: an active
  * event also wakes an idle Agent, a passive event waits without waking it. The
@@ -490,8 +490,9 @@ describe('cross-session delivery path', () => {
 })
 
 describe('external publication path', () => {
-  it('uses the Host setting for contextGate.publish()', async () => {
+  it('uses each subscription delivery path for contextGate.publish()', async () => {
     const env = await setup()
+    const second = await env.harness.create(SessionId('s2'), { provider: 'mock', model: 'mock' })
     const dispose = env.ctx.contextGate.registerContextKind({
       kind: 'demo.external',
       nameZh: '外部事件',
@@ -499,17 +500,20 @@ describe('external publication path', () => {
     })
     onTestFinished(() => { dispose() })
     await env.ctx.contextGate.setContext('s1', 'demo.external', true)
+    await env.ctx.contextGate.setContext('s2', 'demo.external', true)
 
-    expect((await env.ctx.contextGate.settings()).publishDelivery).toBe('direct')
-    await env.ctx.contextGate.publish({ kind: 'demo.external', source: 'channel', summary: '默认直接', active: false })
-    expect(insertedText(env.agent)).toContain('默认直接')
+    await env.ctx.contextGate.setSubscriptionDelivery('s1', 'demo.external', 'queue')
+    await env.ctx.contextGate.setSubscriptionDelivery('s2', 'demo.external', 'direct')
+    const snapshot = await env.ctx.contextGate.list('s1')
+    expect(snapshot.contexts.find(entry => entry.kind === 'demo.external')?.delivery).toBe('queue')
 
-    await env.ctx.contextGate.updateSettings('s1', [], 'queue')
-    expect((await env.ctx.contextGate.settings()).publishDelivery).toBe('queue')
-    await env.ctx.contextGate.publish({ kind: 'demo.external', source: 'channel', summary: '切换排队', active: false })
-    expect(insertedText(env.agent)).not.toContain('切换排队')
+    await env.ctx.contextGate.publish({ kind: 'demo.external', source: 'channel', summary: '分订阅投递', active: false })
+    expect(insertedText(env.agent)).not.toContain('分订阅投递')
+    expect(insertedText(second)).toContain('分订阅投递')
+
     const store = await ContextGateStore.open(env.stateDir)
     expect(store.queue('s1').events.some(event => event.kind === 'demo.external')).toBe(true)
+    expect(store.queue('s2').events.some(event => event.kind === 'demo.external')).toBe(false)
   })
 })
 

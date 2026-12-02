@@ -87,7 +87,9 @@ function renderEvents(overrides: Partial<EventsViewProps> = {}): string {
     draft: {},
     onToggle: () => {},
     onParams: () => {},
+    onDelivery: () => {},
     onSubscribeFuture: () => {},
+    onUpdateSettings: () => {},
     onRuleCreate: () => {},
     onRuleUpdate: () => {},
     onRuleTest: () => {},
@@ -120,7 +122,6 @@ function renderTimers(overrides: Partial<TimersViewProps> = {}): string {
     onCreateAbsence: () => {},
     onUpdateAbsence: () => {},
     onCancelAbsence: () => {},
-    onUpdateSettings: () => {},
     onCleanup: () => {},
     ...overrides,
   }
@@ -189,18 +190,30 @@ describe('context gate views', () => {
     expect(markup).toContain('已触发 2 次')
   })
 
-  it('renders timers, presets, and absence reminders separately', () => {
+  it('renders timers, presets, and absence reminders in the scheduled list', () => {
     const markup = renderTimers()
-    expect(markup).toContain('当前会话定时器')
+    expect(markup).toContain('已定时（Scheduled）')
+    expect(markup).toContain('新建定时（New Schedule）')
     expect(markup).toContain('喝水')
-    expect(markup).toContain('该喝水了。')
-    expect(markup).toContain('定时预设')
+    expect(markup).toContain('定时器（Timer）')
     expect(markup).toContain('每日提醒')
-    expect(markup).toContain('采用')
-    expect(markup).toContain('安静提醒')
+    expect(markup).toContain('定时预设（Preset）')
     expect(markup).toContain('app.message')
+    expect(markup).toContain('安静提醒（Absence）')
     expect(markup).toContain('待命')
-    expect(markup).toContain('编辑')
+    expect(markup).toContain('创建定时器（Timer）')
+    expect(markup).toContain('创建定时预设（Preset）')
+    expect(markup).toContain('创建安静提醒（Absence）')
+
+    const scheduledColumn = markup.slice(
+      markup.indexOf('data-timers-column="scheduled"'),
+      markup.indexOf('data-timers-column="create"'),
+    )
+    const createColumn = markup.slice(markup.indexOf('data-timers-column="create"'))
+    expect(scheduledColumn).toContain('喝水')
+    expect(scheduledColumn).toContain('app.message')
+    expect(scheduledColumn).not.toContain('每日提醒')
+    expect(createColumn).toContain('每日提醒')
   })
 
   it('renders the injection log with localized outcomes and kind names', () => {
@@ -216,7 +229,7 @@ describe('context gate views', () => {
 
   it('explains empty event, timer, and log surfaces', () => {
     expect(renderEvents({ snapshot: { contexts: [], events: [], rules: [] } })).toContain('还没有订阅')
-    expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [], settings: { httpPollAllowedHosts: [], updatedAt: 0 } } })).toContain('当前会话还没有定时器。')
+    expect(renderTimers({ snapshot: { now: 0, timers: [], presets: [], absences: [], settings: { httpPollAllowedHosts: [], updatedAt: 0 } } })).toContain('还没有定时')
     expect(renderLog({ snapshot: { contexts: [], events: [] } })).toContain('还没有事件记录。')
   })
 

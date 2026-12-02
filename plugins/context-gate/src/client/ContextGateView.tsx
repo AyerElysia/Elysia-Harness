@@ -11,7 +11,7 @@ import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, DeliveryMode, EventLogEntry, EventOutcome,
   EventParameterSchema,
-  EventParameterValues, EventRule, EventRuleDraft, InternalEventName, RuleSubscriptionDraft,
+  EventParameterValues, EventRule, EventRuleDraft, GateSettings, InternalEventName, RuleSubscriptionDraft,
   RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTrigger, TimerDraft, TimerInstance,
   TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind, TurnListSnapshot,
 } from '../types.ts'
@@ -110,7 +110,10 @@ export interface EventsViewProps extends ViewShellProps {
   readonly pendingKind?: string | undefined
   readonly onToggle: (entry: ContextEntry, enabled: boolean) => Promise<boolean> | boolean | void
   readonly onParams: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onDelivery: (kind: string, delivery: DeliveryMode) => Promise<boolean> | boolean | void
   readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly settings?: GateSettings | undefined
+  readonly onUpdateSettings: (hosts: readonly string[]) => Promise<boolean> | boolean | void
   readonly onRuleCreate: (draft: EventRuleDraft) => Promise<EventRule | undefined> | EventRule | undefined | void
   readonly onRuleUpdate: (id: string, draft: EventRuleDraft, previous: EventRule) => Promise<boolean> | boolean | void
   readonly onRuleTest: (id: string) => void
@@ -348,6 +351,35 @@ export function triggerText(t: T, trigger: RuleTrigger): string {
   }
 }
 
+/** The browser's current IANA timezone, with UTC as the last-resort fallback. */
+function systemTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
+/** A native-like label such as `UTC+08:00 · Asia/Shanghai（系统）`. */
+function systemTimeZoneLabel(t: T): string {
+  const zone = systemTimeZone()
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      timeZoneName: 'longOffset',
+    }).formatToParts(new Date())
+    const offset = parts.find(part => part.type === 'timeZoneName')?.value ?? 'UTC'
+    return `${offset} · ${zone}（${t('systemTimeZone')}）`
+  } catch {
+    return `${zone}（${t('systemTimeZone')}）`
+  }
+}
+
+/** `YYYY-MM-DDTHH:mm` in the browser's local zone. */
+function defaultAtValue(): string {
+  return toLocalInput(Date.now() + 3_600_000)
+}
+
 /** Schedule fields shared by timers, presets, and time rules. */
 function ScheduleFields({
   t, kind, onKind, schedule, onSchedule,
@@ -358,12 +390,18 @@ function ScheduleFields({
   readonly schedule: { at: string; after: string; every: string; rrule: string; timeZone: string }
   readonly onSchedule: (next: { at: string; after: string; every: string; rrule: string; timeZone: string }) => void
 }): ReactNode {
+  const base = useId()
+  const dateValue = schedule.at.slice(0, 10)
+  const timeValue = schedule.at.slice(11, 16)
+  const setDateTime = (date: string, time: string): void => {
+    onSchedule({ ...schedule, at: date === '' || time === '' ? '' : `${date}T${time}` })
+  }
   return (
     <>
       <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="schedule-kind">{t('scheduleKind')}</label>
+        <label className={css.fieldLabel} htmlFor={`${base}-kind`}>{t('scheduleKind')}</label>
         <select
-          id="schedule-kind"
+          id={`${base}-kind`}
           className={css.select}
           value={kind}
           onChange={(event) => { onKind(event.currentTarget.value as 'at' | 'after' | 'every' | 'rrule') }}
@@ -375,22 +413,48 @@ function ScheduleFields({
         </select>
       </div>
       {kind === 'at' ? (
-        <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="schedule-at">{t('scheduleAt')}</label>
-          <input
-            id="schedule-at"
-            className={css.input}
-            type="datetime-local"
-            value={schedule.at}
-            onChange={(event) => { onSchedule({ ...schedule, at: event.currentTarget.value }) }}
-          />
-        </div>
+        <>
+          <div className={css.fieldGrid}>
+            <div className={css.fieldHalf}>
+              <label className={css.fieldLabel} htmlFor={`${base}-date`}>{t('scheduleDate')}</label>
+              <input
+                id={`${base}-date`}
+                className={css.input}
+                type="date"
+                value={dateValue}
+                onChange={(event) => { setDateTime(event.currentTarget.value, timeValue) }}
+              />
+            </div>
+            <div className={css.fieldHalf}>
+              <label className={css.fieldLabel} htmlFor={`${base}-time`}>{t('scheduleTime')}</label>
+              <input
+                id={`${base}-time`}
+                className={css.input}
+                type="time"
+                step={1}
+                value={timeValue}
+                onChange={(event) => { setDateTime(dateValue, event.currentTarget.value) }}
+              />
+            </div>
+          </div>
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor={`${base}-zone`}>{t('timeZone')}</label>
+            <select
+              id={`${base}-zone`}
+              className={css.select}
+              value={systemTimeZone()}
+              disabled
+            >
+              <option value={systemTimeZone()}>{systemTimeZoneLabel(t)}</option>
+            </select>
+          </div>
+        </>
       ) : null}
       {kind === 'after' ? (
         <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="schedule-after">{t('scheduleAfter')}</label>
+          <label className={css.fieldLabel} htmlFor={`${base}-after`}>{t('scheduleAfter')}</label>
           <input
-            id="schedule-after"
+            id={`${base}-after`}
             className={css.input}
             type="number"
             min={1}
@@ -401,9 +465,9 @@ function ScheduleFields({
       ) : null}
       {kind === 'every' ? (
         <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="schedule-every">{t('scheduleEvery')}</label>
+          <label className={css.fieldLabel} htmlFor={`${base}-every`}>{t('scheduleEvery')}</label>
           <input
-            id="schedule-every"
+            id={`${base}-every`}
             className={css.input}
             type="number"
             min={1}
@@ -415,18 +479,18 @@ function ScheduleFields({
       {kind === 'rrule' ? (
         <>
           <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="schedule-rrule">{t('scheduleRrule')}</label>
+            <label className={css.fieldLabel} htmlFor={`${base}-rrule`}>{t('scheduleRrule')}</label>
             <textarea
-              id="schedule-rrule"
+              id={`${base}-rrule`}
               className={css.textarea}
               value={schedule.rrule}
               onChange={(event) => { onSchedule({ ...schedule, rrule: event.currentTarget.value }) }}
             />
           </div>
           <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="schedule-zone">{t('timeZone')}</label>
+            <label className={css.fieldLabel} htmlFor={`${base}-rrule-zone`}>{t('timeZone')}</label>
             <input
-              id="schedule-zone"
+              id={`${base}-rrule-zone`}
               className={css.input}
               value={schedule.timeZone}
               onChange={(event) => { onSchedule({ ...schedule, timeZone: event.currentTarget.value }) }}
@@ -542,49 +606,68 @@ function initialTimerForm(initial: TimerFormInitial | undefined): {
   fields: { at: string; after: string; every: string; rrule: string; timeZone: string }
 } {
   const schedule = initial?.schedule
+  const atDefault = defaultAtValue()
+  const zoneDefault = systemTimeZone()
   if (schedule?.kind === 'once') {
     return {
       kind: 'at',
-      fields: { at: toLocalInput(schedule.at), after: '60', every: '60', rrule: 'FREQ=DAILY', timeZone: 'UTC' },
+      fields: { at: toLocalInput(schedule.at), after: '60', every: '60', rrule: 'FREQ=DAILY', timeZone: zoneDefault },
     }
   }
   if (schedule?.kind === 'seconds') {
     return {
       kind: 'every',
-      fields: { at: '', after: '60', every: String(schedule.everySeconds), rrule: 'FREQ=DAILY', timeZone: 'UTC' },
+      fields: { at: atDefault, after: '60', every: String(schedule.everySeconds), rrule: 'FREQ=DAILY', timeZone: zoneDefault },
     }
   }
   if (schedule?.kind === 'rrule') {
     return {
       kind: 'rrule',
       fields: {
-        at: '', after: '60', every: '60', rrule: schedule.rrule, timeZone: schedule.timeZone ?? 'UTC',
+        at: atDefault, after: '60', every: '60', rrule: schedule.rrule,
+        timeZone: schedule.timeZone ?? zoneDefault,
+      },
+    }
+  }
+  if (schedule?.kind === 'after') {
+    return {
+      kind: 'after',
+      fields: {
+        at: atDefault,
+        after: String(Math.max(1, Math.round(schedule.afterMs / 1000))),
+        every: '60',
+        rrule: 'FREQ=DAILY',
+        timeZone: zoneDefault,
       },
     }
   }
   return {
-    kind: 'after',
+    kind: 'at',
     fields: {
-      at: '',
-      after: String(Math.max(1, Math.round((schedule?.kind === 'after' ? schedule.afterMs : 60_000) / 1000))),
+      at: atDefault,
+      after: '60',
       every: '60',
       rrule: 'FREQ=DAILY',
-      timeZone: 'UTC',
+      timeZone: zoneDefault,
     },
   }
 }
 
 /** Timer creation/edit form shared by 定时器 and 预设. */
 function TimerForm({
-  t, submitLabel, withName, initial, onCancel, onSubmit,
+  t, submitLabel, withName, withTarget = true, initial, onCancel, onSubmit, formId, hideActions = false,
 }: {
   readonly t: T
-  readonly submitLabel: string
+  readonly submitLabel?: string
   readonly withName: boolean
+  readonly withTarget?: boolean
   readonly initial?: TimerFormInitial | undefined
-  readonly onCancel: () => void
+  readonly onCancel?: (() => void) | undefined
   readonly onSubmit: (draft: TimerDraft) => void
+  readonly formId?: string | undefined
+  readonly hideActions?: boolean | undefined
 }): ReactNode {
+  const base = useId()
   const start = initialTimerForm(initial)
   const [name, setName] = useState(initial?.name ?? '')
   const [content, setContent] = useState(initial?.content ?? '')
@@ -596,14 +679,20 @@ function TimerForm({
   const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
   const [targetSession, setTargetSession] = useState(initial?.targetSession ?? '')
   const [delivery, setDelivery] = useState<DeliveryMode>(initial?.delivery ?? 'direct')
+  const nameId = `${base}-name`
+  const contentId = `${base}-content`
+  const tagId = `${base}-tag`
+  const maxId = `${base}-max`
+  const targetId = `${base}-target`
   return (
     <form
-      className={css.form}
+      id={formId}
+      className={css.ruleForm}
       onSubmit={(event) => {
         event.preventDefault()
-        const base = scheduleFromForm(kind, schedule)
+        const baseDraft = scheduleFromForm(kind, schedule)
         onSubmit({
-          ...base, name, content, wake, delivery,
+          ...baseDraft, name, content, wake, delivery,
           ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
           ...(maxFires.trim() === '' ? {} : { maxFires: Number(maxFires) }),
           autoDelete,
@@ -611,42 +700,62 @@ function TimerForm({
         })
       }}
     >
-      {withName ? (
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionBasic')}</h3>
+        {withName ? (
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor={nameId}>{t('timerName')}</label>
+            <input id={nameId} className={css.input} value={name} required placeholder={t('timerNamePlaceholder')} onChange={(event) => { setName(event.currentTarget.value) }} />
+          </div>
+        ) : null}
         <div className={css.field}>
-          <label className={css.fieldLabel} htmlFor="timer-name">{t('timerName')}</label>
-          <input id="timer-name" className={css.input} value={name} required onChange={(event) => { setName(event.currentTarget.value) }} />
+          <label className={css.fieldLabel} htmlFor={contentId}>{t('timerContent')}</label>
+          <textarea id={contentId} className={css.textarea} rows={3} required placeholder={t('timerContentPlaceholder')} value={content} onChange={(event) => { setContent(event.currentTarget.value) }} />
         </div>
-      ) : null}
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="timer-content">{t('timerContent')}</label>
-        <textarea id="timer-content" className={css.textarea} required value={content} onChange={(event) => { setContent(event.currentTarget.value) }} />
-      </div>
-      <ScheduleFields t={t} kind={kind} onKind={setKind} schedule={schedule} onSchedule={setSchedule} />
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
-        {t('wakeLabel')}
-      </label>
-      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="timer-tag">{t('tagLabel')}</label>
-        <input id="timer-tag" className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="timer-max">{t('maxFires')}</label>
-        <input id="timer-max" className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
-      </div>
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
-        {t('autoDelete')}
-      </label>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor="timer-target">{t('targetSession')}</label>
-        <input id="timer-target" className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
-      </div>
-      <div className={css.formActions}>
-        <button type="submit" className={css.secondary}>{submitLabel}</button>
-        <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
-      </div>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionSchedule')}</h3>
+        <div className={css.scheduleCard}>
+          <ScheduleFields t={t} kind={kind} onKind={setKind} schedule={schedule} onSchedule={setSchedule} />
+        </div>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionDelivery')}</h3>
+        <label className={css.inlineLabel}>
+          <input type="checkbox" checked={wake} onChange={(event) => { setWake(event.currentTarget.checked) }} />
+          {t('wakeLabel')}
+        </label>
+        <DeliveryField t={t} value={delivery} onChange={setDelivery} />
+        {withTarget ? (
+          <div className={css.field}>
+            <label className={css.fieldLabel} htmlFor={targetId}>{t('targetSession')}</label>
+            <input id={targetId} className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
+          </div>
+        ) : null}
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionAdvanced')}</h3>
+        <div className={css.fieldGrid}>
+          <div className={css.fieldHalf}>
+            <label className={css.fieldLabel} htmlFor={tagId}>{t('tagLabel')}</label>
+            <input id={tagId} className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+          </div>
+          <div className={css.fieldHalf}>
+            <label className={css.fieldLabel} htmlFor={maxId}>{t('maxFires')}</label>
+            <input id={maxId} className={css.input} type="number" min={0} value={maxFires} onChange={(event) => { setMaxFires(event.currentTarget.value) }} />
+          </div>
+        </div>
+        <label className={css.inlineLabel}>
+          <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+          {t('autoDelete')}
+        </label>
+      </section>
+      {hideActions ? null : (
+        <div className={css.formActions}>
+          <button type="submit" className={css.secondary}>{submitLabel ?? t('save')}</button>
+          {onCancel === undefined ? null : <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>}
+        </div>
+      )}
     </form>
   )
 }
@@ -927,74 +1036,97 @@ function RuleForm({
   )
 }
 
-/** Inline absence edit form. */
-function AbsenceEditForm({
-  t, absence, onCancel, onSubmit,
+/** Absence create/edit form, shared by the left editor and the right creator. */
+function AbsenceForm({
+  t, initial, formId, hideActions = false, onSubmit,
 }: {
   readonly t: T
-  readonly absence: AbsenceTimer
-  readonly onCancel: () => void
+  readonly initial?: AbsenceTimer | undefined
+  readonly formId?: string | undefined
+  readonly hideActions?: boolean | undefined
   readonly onSubmit: (draft: AbsenceDraft) => void
 }): ReactNode {
-  const [kinds, setKinds] = useState(absence.kinds.join(', '))
-  const [quietSeconds, setQuietSeconds] = useState(String(Math.max(1, Math.round(absence.quietMs / 1000))))
-  const [tag, setTag] = useState(absence.tag ?? '')
-  const [maxFireText, setMaxFireText] = useState(absence.maxFires === undefined ? '' : String(absence.maxFires))
-  const [autoDelete, setAutoDelete] = useState(absence.autoDelete ?? false)
-  const [delivery, setDelivery] = useState<DeliveryMode>(absence.delivery ?? 'direct')
+  const base = useId()
+  const [name, setName] = useState(initial?.name ?? '')
+  const [kinds, setKinds] = useState(initial?.kinds.join(', ') ?? '*')
+  const [quietSeconds, setQuietSeconds] = useState(String(Math.max(1, Math.round((initial?.quietMs ?? 300_000) / 1000))))
+  const [tag, setTag] = useState(initial?.tag ?? '')
+  const [maxFireText, setMaxFireText] = useState(initial?.maxFires === undefined ? '' : String(initial.maxFires))
+  const [autoDelete, setAutoDelete] = useState(initial?.autoDelete ?? false)
+  const [delivery, setDelivery] = useState<DeliveryMode>(initial?.delivery ?? 'direct')
+  const [targetSession, setTargetSession] = useState('')
+  const nameId = `${base}-name`
+  const kindsId = `${base}-kinds`
+  const quietId = `${base}-quiet`
+  const tagId = `${base}-tag`
+  const maxId = `${base}-max`
+  const targetId = `${base}-target`
   return (
     <form
-      className={css.form}
+      id={formId}
+      className={css.ruleForm}
       onSubmit={(event) => {
         event.preventDefault()
         onSubmit({
-          ...(absence.name === undefined ? {} : { name: absence.name }),
+          ...(name.trim() === '' ? {} : { name: name.trim() }),
           kinds: kinds.split(',').map(part => part.trim()).filter(Boolean),
           quietMs: Number(quietSeconds) * 1000,
           ...(tag.trim() === '' ? {} : { tag: tag.trim() }),
           ...(maxFireText.trim() === '' ? {} : { maxFires: Number(maxFireText) }),
           autoDelete,
           delivery,
+          ...(targetSession.trim() === '' ? {} : { targetSession: targetSession.trim() }),
         })
       }}
     >
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor={`absence-edit-kinds-${absence.id}`}>{t('absenceKinds')}</label>
-        <input
-          id={`absence-edit-kinds-${absence.id}`}
-          className={css.input}
-          value={kinds}
-          onChange={(event) => { setKinds(event.currentTarget.value) }}
-        />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor={`absence-edit-quiet-${absence.id}`}>{t('quietSeconds')}</label>
-        <input
-          id={`absence-edit-quiet-${absence.id}`}
-          className={css.input}
-          type="number"
-          min={1}
-          value={quietSeconds}
-          onChange={(event) => { setQuietSeconds(event.currentTarget.value) }}
-        />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor={`absence-edit-tag-${absence.id}`}>{t('tagLabel')}</label>
-        <input id={`absence-edit-tag-${absence.id}`} className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
-      </div>
-      <div className={css.field}>
-        <label className={css.fieldLabel} htmlFor={`absence-edit-max-${absence.id}`}>{t('maxFires')}</label>
-        <input id={`absence-edit-max-${absence.id}`} className={css.input} type="number" min={0} value={maxFireText} onChange={(event) => { setMaxFireText(event.currentTarget.value) }} />
-      </div>
-      <label className={css.inlineLabel}>
-        <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
-        {t('autoDelete')}
-      </label>
-      <DeliveryField t={t} value={delivery} onChange={setDelivery} />
-      <div className={css.formActions}>
-        <button type="submit" className={css.secondary}>{t('save')}</button>
-        <button type="button" className={css.secondary} onClick={onCancel}>{t('cancel')}</button>
-      </div>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionBasic')}</h3>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={nameId}>{t('absenceName')}</label>
+          <input id={nameId} className={css.input} value={name} placeholder={t('absenceNamePlaceholder')} onChange={(event) => { setName(event.currentTarget.value) }} />
+        </div>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('absenceSectionWatch')}</h3>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={kindsId}>{t('absenceKinds')}</label>
+          <input id={kindsId} className={css.input} value={kinds} onChange={(event) => { setKinds(event.currentTarget.value) }} />
+        </div>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={quietId}>{t('quietSeconds')}</label>
+          <input id={quietId} className={css.input} type="number" min={1} value={quietSeconds} onChange={(event) => { setQuietSeconds(event.currentTarget.value) }} />
+        </div>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionDelivery')}</h3>
+        <DeliveryField t={t} value={delivery} onChange={setDelivery} />
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor={targetId}>{t('targetSession')}</label>
+          <input id={targetId} className={css.input} value={targetSession} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setTargetSession(event.currentTarget.value) }} />
+        </div>
+      </section>
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('timerSectionAdvanced')}</h3>
+        <div className={css.fieldGrid}>
+          <div className={css.fieldHalf}>
+            <label className={css.fieldLabel} htmlFor={tagId}>{t('tagLabel')}</label>
+            <input id={tagId} className={css.input} value={tag} onChange={(event) => { setTag(event.currentTarget.value) }} />
+          </div>
+          <div className={css.fieldHalf}>
+            <label className={css.fieldLabel} htmlFor={maxId}>{t('maxFires')}</label>
+            <input id={maxId} className={css.input} type="number" min={0} value={maxFireText} onChange={(event) => { setMaxFireText(event.currentTarget.value) }} />
+          </div>
+        </div>
+        <label className={css.inlineLabel}>
+          <input type="checkbox" checked={autoDelete} onChange={(event) => { setAutoDelete(event.currentTarget.checked) }} />
+          {t('autoDelete')}
+        </label>
+      </section>
+      {hideActions ? null : (
+        <div className={css.formActions}>
+          <button type="submit" className={css.secondary}>{t('save')}</button>
+        </div>
+      )}
     </form>
   )
 }
@@ -1026,6 +1158,7 @@ type RightSelection =
   | { readonly kind: 'turn-new' }
   | { readonly kind: 'rule-new'; readonly ruleId: string }
   | { readonly kind: 'context-new'; readonly contextKind: string }
+  | { readonly kind: 'settings' }
 
 /** One row of the left subscription list. */
 interface SubscriptionRow {
@@ -1182,6 +1315,22 @@ function NewEventPanel({
               </button>
             </li>
           ))}
+        </ul>
+      </section>
+      <section className={css.existingSection}>
+        <h3 className={css.existingTitle}>{t('manageTitle')}</h3>
+        <ul className={css.eventTypeList}>
+          <li>
+            <button type="button" className={css.eventTypeRow} onClick={() => { onSelect({ kind: 'settings' }) }}>
+              <span className={css.eventTypeBody}>
+                <span className={css.eventTypeTitleRow}>
+                  <span className={css.eventTypeTitle}>{t('eventSettingsTitle')}</span>
+                </span>
+                <span className={css.eventTypeDesc}>{t('eventSettingsCardHint')}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
         </ul>
       </section>
     </div>
@@ -1353,7 +1502,7 @@ function TurnEventPanel({
 
 /** One context event kind configuration. */
 function ContextEventPanel({
-  t, entry, checked, busy, onToggle, onParams, onSubscribeFuture, onSubscribed, onUnsubscribed,
+  t, entry, checked, busy, onToggle, onParams, onDelivery, onSubscribeFuture, onSubscribed, onUnsubscribed,
 }: {
   readonly t: T
   readonly entry: ContextEntry
@@ -1361,10 +1510,12 @@ function ContextEventPanel({
   readonly busy: boolean
   readonly onToggle: (entry: ContextEntry, enabled: boolean) => Promise<boolean> | boolean | void
   readonly onParams: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
+  readonly onDelivery: (kind: string, delivery: DeliveryMode) => Promise<boolean> | boolean | void
   readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
   readonly onSubscribed: () => void
   readonly onUnsubscribed: () => void
 }): ReactNode {
+  const [delivery, setDelivery] = useState<DeliveryMode>(entry.delivery ?? 'direct')
   return (
     <EventDetailShell
       t={t}
@@ -1403,7 +1554,12 @@ function ContextEventPanel({
                 type="button"
                 className={css.primaryButton}
                 disabled={busy}
-                onClick={() => { void actionOk(onToggle(entry, true)).then(ok => { if (ok) onSubscribed() }) }}
+                onClick={() => {
+                  void (async () => {
+                    if (!await actionOk(onDelivery(entry.kind, delivery))) return
+                    if (await actionOk(onToggle(entry, true))) onSubscribed()
+                  })()
+                }}
               >
                 {t('eventSubscribe')}
               </button>
@@ -1421,6 +1577,25 @@ function ContextEventPanel({
         disabled={busy}
         onSave={(values) => { void onParams(entry.kind, values) }}
       />
+      <DeliveryField
+        t={t}
+        value={delivery}
+        onChange={setDelivery}
+        label={t('contextDeliveryLabel')}
+        directLabel={t('contextDeliveryDirect')}
+        queueLabel={t('contextDeliveryQueue')}
+        hint={t('contextDeliveryHint')}
+      />
+      <div className={css.formActions}>
+        <button
+          type="button"
+          className={css.secondary}
+          disabled={busy}
+          onClick={() => { void onDelivery(entry.kind, delivery) }}
+        >
+          {t('save')}
+        </button>
+      </div>
       <div className={css.futureRow}>
         <button
           type="button"
@@ -1432,6 +1607,51 @@ function ContextEventPanel({
         </button>
         <span className={css.hint}>{t('futureHint')}</span>
       </div>
+    </EventDetailShell>
+  )
+}
+
+/** Event-page settings: the HTTP-poll host allowlist. */
+function EventSettingsPanel({
+  t, busy, settings, onUpdateSettings, onDone,
+}: {
+  readonly t: T
+  readonly busy: boolean
+  readonly settings?: GateSettings | undefined
+  readonly onUpdateSettings: (hosts: readonly string[]) => Promise<boolean> | boolean | void
+  readonly onDone: () => void
+}): ReactNode {
+  const [allowlist, setAllowlist] = useState(settings?.httpPollAllowedHosts.join('\n') ?? '')
+  return (
+    <EventDetailShell
+      t={t}
+      title={t('eventSettingsTitle')}
+      subtitle={t('eventSettingsCardHint')}
+      onBack={onDone}
+      footer={(
+        <div className={css.footerPrimary}>
+          <button
+            type="button"
+            className={css.primaryButton}
+            disabled={busy || settings === undefined}
+            onClick={() => { void onUpdateSettings(allowlist.split(/\r?\n/).map(host => host.trim()).filter(host => host !== '')) }}
+          >
+            {t('saveSettings')}
+          </button>
+        </div>
+      )}
+    >
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('allowlistTitle')}</h3>
+        <p className={css.hint}>{t('allowlistHint')}</p>
+        <textarea
+          className={css.textarea}
+          rows={5}
+          value={allowlist}
+          placeholder={t('httpPollAllowlistPlaceholder')}
+          onChange={(event) => { setAllowlist(event.currentTarget.value) }}
+        />
+      </section>
     </EventDetailShell>
   )
 }
@@ -1720,7 +1940,8 @@ function SubscriptionList({
 /** Render the 事件 view as two equal columns: left edits subscriptions, right creates them. */
 export function EventsView({
   t, pending, failure, snapshot, sessionId, draft, pendingKind,
-  onToggle, onParams, onSubscribeFuture, onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
+  onToggle, onParams, onDelivery, onSubscribeFuture, settings, onUpdateSettings,
+  onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
   onRuleSubscriptionCreate, onRuleSubscriptionUpdate, onRuleSubscriptionDelete, onRuleSubscriptionPause,
   ruleResult, turnList, onTurnCreate, onTurnUpdate, onTurnUnsubscribe, onTurnPause,
 }: EventsViewProps): ReactNode {
@@ -1851,6 +2072,7 @@ export function EventsView({
                 busy={busy}
                 onToggle={onToggle}
                 onParams={onParams}
+                onDelivery={onDelivery}
                 onSubscribeFuture={onSubscribeFuture}
                 onSubscribed={() => { /* keep the left editor open after saving parameters */ }}
                 onUnsubscribed={() => { setLeftSelection(undefined) }}
@@ -1930,9 +2152,19 @@ export function EventsView({
                 busy={busy}
                 onToggle={onToggle}
                 onParams={onParams}
+                onDelivery={onDelivery}
                 onSubscribeFuture={onSubscribeFuture}
                 onSubscribed={() => { setRightSelection({ kind: 'list' }) }}
                 onUnsubscribed={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'settings' ? (
+              <EventSettingsPanel
+                t={t}
+                busy={busy}
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
               />
             ) : null}
           </div>
@@ -1956,7 +2188,6 @@ export interface TimersViewProps extends ViewShellProps {
   readonly onCreateAbsence: (draft: AbsenceDraft) => void
   readonly onUpdateAbsence: (id: string, draft: AbsenceDraft) => void
   readonly onCancelAbsence: (id: string) => void
-  readonly onUpdateSettings: (hosts: readonly string[], publishDelivery?: DeliveryMode) => void
   readonly onCleanup: (filter: import('../types.ts').CleanupFilter) => void
 }
 
@@ -1964,279 +2195,568 @@ function timerTitle(t: T, timer: TimerInstance): string {
   return `${timer.name}${timer.enabled ? '' : t('disabledSuffix')}`
 }
 
-/** Render the 定时 view: timers, presets, and absence reminders. */
-export function TimersView({
-  t, pending, failure, snapshot, onCreateTimer, onUpdateTimer, onPauseTimer, onCancelTimer,
-  onCreatePreset, onUpdatePreset, onAdoptPreset, onDeletePreset, onCreateAbsence, onUpdateAbsence, onCancelAbsence,
-  onUpdateSettings, onCleanup,
-}: TimersViewProps): ReactNode {
-  const [creatingTimer, setCreatingTimer] = useState(false)
-  const [editingTimer, setEditingTimer] = useState<string | undefined>(undefined)
-  const [creatingPreset, setCreatingPreset] = useState(false)
-  const [editingPreset, setEditingPreset] = useState<string | undefined>(undefined)
-  const [editingAbsence, setEditingAbsence] = useState<string | undefined>(undefined)
-  const [absenceKinds, setAbsenceKinds] = useState('*')
-  const [quiet, setQuiet] = useState('300')
-  const [absenceTag, setAbsenceTag] = useState('')
-  const [absenceMax, setAbsenceMax] = useState('')
-  const [absenceAutoDelete, setAbsenceAutoDelete] = useState(false)
-  const [absenceTarget, setAbsenceTarget] = useState('')
-  const [absenceDelivery, setAbsenceDelivery] = useState<DeliveryMode>('direct')
-  const [allowlist, setAllowlist] = useState(snapshot.settings.httpPollAllowedHosts.join('\n'))
-  const [publishDelivery, setPublishDelivery] = useState<DeliveryMode>(snapshot.settings.publishDelivery ?? 'direct')
+/** One item opened in the left timer-editing column. Presets are templates, not scheduled timers. */
+type TimerLeftSelection =
+  | { readonly kind: 'timer'; readonly id: string }
+  | { readonly kind: 'absence'; readonly id: string }
+
+/** One destination opened in the right timer-creation column. */
+type TimerRightSelection =
+  | { readonly kind: 'list' }
+  | { readonly kind: 'timer-new' }
+  | { readonly kind: 'preset-new' }
+  | { readonly kind: 'preset'; readonly id: string }
+  | { readonly kind: 'absence-new' }
+  | { readonly kind: 'settings' }
+
+/** One row of the left timer list. */
+interface TimerListRow {
+  readonly key: string
+  readonly selection: TimerLeftSelection
+  readonly title: string
+  readonly meta: string
+}
+
+/** The right column's creation menu. */
+function TimerCreateList({
+  t, presets, onSelect,
+}: {
+  readonly t: T
+  readonly presets: readonly TimerPreset[]
+  readonly onSelect: (selection: TimerRightSelection) => void
+}): ReactNode {
+  return (
+    <div className={css.eventsListPanel}>
+      <p className={css.panelHint}>{t('newTimerPanelHint')}</p>
+      <button type="button" className={css.createEventRow} onClick={() => { onSelect({ kind: 'preset-new' }) }}>
+        <span className={css.createEventIcon} aria-hidden="true">+</span>
+        <span className={css.createEventBody}>
+          <span className={css.createEventTitle}>{t('presetCreateCardTitle')}</span>
+          <span className={css.createEventHint}>{t('presetCreateCardHint')}</span>
+        </span>
+        <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+      </button>
+      <section className={css.existingSection}>
+        <h3 className={css.existingTitle}>{t('moreCreateTitle')}</h3>
+        <ul className={css.eventTypeList}>
+          <li>
+            <button type="button" className={css.eventTypeRow} onClick={() => { onSelect({ kind: 'timer-new' }) }}>
+              <span className={css.eventTypeBody}>
+                <span className={css.eventTypeTitleRow}>
+                  <span className={css.eventTypeTitle}>{t('timerCreateCardTitle')}</span>
+                </span>
+                <span className={css.eventTypeDesc}>{t('timerCreateCardHint')}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" className={css.eventTypeRow} onClick={() => { onSelect({ kind: 'absence-new' }) }}>
+              <span className={css.eventTypeBody}>
+                <span className={css.eventTypeTitleRow}>
+                  <span className={css.eventTypeTitle}>{t('absenceCreateCardTitle')}</span>
+                </span>
+                <span className={css.eventTypeDesc}>{t('absenceCreateCardHint')}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+      {presets.length === 0 ? null : (
+        <section className={css.existingSection}>
+          <h3 className={css.existingTitle}>{t('existingPresetsTitle')}</h3>
+          <ul className={css.eventTypeList}>
+            {presets.map(preset => (
+              <li key={preset.id}>
+                <button type="button" className={css.eventTypeRow} onClick={() => { onSelect({ kind: 'preset', id: preset.id }) }}>
+                  <span className={css.eventTypeBody}>
+                    <span className={css.eventTypeTitleRow}>
+                      <span className={css.eventTypeTitle}>{preset.name}</span>
+                      <span className={css.eventTypeDesc}>{scheduleText(t, preset.schedule)}</span>
+                    </span>
+                    <span className={css.eventTypeDesc}>{preset.content}</span>
+                  </span>
+                  <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <section className={css.existingSection}>
+        <h3 className={css.existingTitle}>{t('manageTitle')}</h3>
+        <ul className={css.eventTypeList}>
+          <li>
+            <button type="button" className={css.eventTypeRow} onClick={() => { onSelect({ kind: 'settings' }) }}>
+              <span className={css.eventTypeBody}>
+                <span className={css.eventTypeTitleRow}>
+                  <span className={css.eventTypeTitle}>{t('cleanupTitle')}</span>
+                </span>
+                <span className={css.eventTypeDesc}>{t('cleanupHint')}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+    </div>
+  )
+}
+
+/** The left column's existing scheduled-item list. */
+function TimerScheduleList({
+  t, rows, onSelect,
+}: {
+  readonly t: T
+  readonly rows: readonly TimerListRow[]
+  readonly onSelect: (selection: TimerLeftSelection) => void
+}): ReactNode {
+  if (rows.length === 0) {
+    return (
+      <div className={css.eventsListPanel}>
+        <div className={css.columnEmpty}>
+          <h3 className={css.columnEmptyTitle}>{t('noTimersTitle')}</h3>
+          <p className={css.columnEmptyHint}>{t('noTimersHint')}</p>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className={css.eventsListPanel}>
+      <p className={css.panelHint}>{t('timerListHint')}</p>
+      <ul className={css.subscriptionList}>
+        {rows.map(row => (
+          <li key={row.key}>
+            <button type="button" className={css.subscriptionRow} onClick={() => { onSelect(row.selection) }}>
+              <span className={css.eventNavMarker} aria-hidden="true">
+                <span className={css.eventNavDot} />
+              </span>
+              <span className={css.eventNavBody}>
+                <span className={css.eventNavLabel}>{row.title}</span>
+                <span className={css.eventNavMeta}>{row.meta}</span>
+              </span>
+              <span className={css.eventTypeChevron} aria-hidden="true">›</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Create/edit one timer in either column. */
+function TimerPanel({
+  t, timer, busy, onCreate, onUpdate, onPause, onCancel, onDone,
+}: {
+  readonly t: T
+  readonly timer?: TimerInstance | undefined
+  readonly busy: boolean
+  readonly onCreate: (draft: TimerDraft) => void
+  readonly onUpdate: (id: string, draft: TimerDraft) => void
+  readonly onPause: (id: string, paused: boolean) => void
+  readonly onCancel: (id: string) => void
+  readonly onDone: () => void
+}): ReactNode {
+  const formId = useId()
+  const submit = (draft: TimerDraft): void => {
+    if (timer === undefined) onCreate(draft)
+    else onUpdate(timer.id, draft)
+    onDone()
+  }
+  return (
+    <EventDetailShell
+      t={t}
+      title={timer?.name ?? t('timerCreateTitle')}
+      subtitle={timer === undefined ? t('timerPanelHint') : scheduleText(t, timer.schedule)}
+      badges={timer === undefined ? undefined : (
+        <>
+          <span className={timer.enabled ? css.badgeOk : css.badgeMuted}>
+            {timer.enabled ? t('ruleEnabled') : t('rulePaused')}
+          </span>
+          <span className={css.badgeMuted}>
+            {timer.nextDueAt === null ? t('timerFinished') : t('timerNextDue', { time: new Date(timer.nextDueAt).toISOString() })}
+          </span>
+          <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(timer.firedCount) })}</span>
+        </>
+      )}
+      onBack={onDone}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {timer === undefined ? null : (
+              <>
+                <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onPause(timer.id, timer.enabled) }}>
+                  {timer.enabled ? t('timerPause') : t('timerResume')}
+                </button>
+                <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onCancel(timer.id); onDone() }}>
+                  {t('timerCancel')}
+                </button>
+              </>
+            )}
+          </div>
+          <div className={css.footerPrimary}>
+            <button type="submit" form={formId} className={css.primaryButton} disabled={busy}>
+              {timer === undefined ? t('timerCreate') : t('save')}
+            </button>
+          </div>
+        </>
+      )}
+    >
+      <TimerForm
+        t={t}
+        formId={formId}
+        hideActions
+        withName
+        initial={timer === undefined ? undefined : timerFormInitial(timer)}
+        onSubmit={submit}
+      />
+    </EventDetailShell>
+  )
+}
+
+/** Create/edit one timer preset in either column. */
+function PresetPanel({
+  t, preset, busy, onCreate, onUpdate, onAdopt, onDelete, onDone,
+}: {
+  readonly t: T
+  readonly preset?: TimerPreset | undefined
+  readonly busy: boolean
+  readonly onCreate: (draft: TimerDraft) => void
+  readonly onUpdate: (id: string, draft: TimerDraft) => void
+  readonly onAdopt: (id: string) => void
+  readonly onDelete: (id: string) => void
+  readonly onDone: () => void
+}): ReactNode {
+  const formId = useId()
+  const submit = (draft: TimerDraft): void => {
+    if (preset === undefined) onCreate(draft)
+    else onUpdate(preset.id, draft)
+    onDone()
+  }
+  return (
+    <EventDetailShell
+      t={t}
+      title={preset?.name ?? t('presetCreateTitle')}
+      subtitle={preset === undefined ? t('presetPanelHint') : scheduleText(t, preset.schedule)}
+      badges={preset === undefined ? undefined : <span className={css.badgeMuted}>{t('presetTypeLabel')}</span>}
+      onBack={onDone}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {preset === undefined ? null : (
+              <>
+                <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onAdopt(preset.id); onDone() }}>
+                  {t('presetAdopt')}
+                </button>
+                <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onDelete(preset.id); onDone() }}>
+                  {t('presetDelete')}
+                </button>
+              </>
+            )}
+          </div>
+          <div className={css.footerPrimary}>
+            <button type="submit" form={formId} className={css.primaryButton} disabled={busy}>
+              {preset === undefined ? t('presetCreate') : t('save')}
+            </button>
+          </div>
+        </>
+      )}
+    >
+      <TimerForm
+        t={t}
+        formId={formId}
+        hideActions
+        withName
+        withTarget={false}
+        initial={preset === undefined ? undefined : presetFormInitial(preset)}
+        onSubmit={submit}
+      />
+    </EventDetailShell>
+  )
+}
+
+/** Create/edit one absence reminder in either column. */
+function AbsencePanel({
+  t, absence, busy, onCreate, onUpdate, onCancel, onDone,
+}: {
+  readonly t: T
+  readonly absence?: AbsenceTimer | undefined
+  readonly busy: boolean
+  readonly onCreate: (draft: AbsenceDraft) => void
+  readonly onUpdate: (id: string, draft: AbsenceDraft) => void
+  readonly onCancel: (id: string) => void
+  readonly onDone: () => void
+}): ReactNode {
+  const formId = useId()
+  const submit = (draft: AbsenceDraft): void => {
+    if (absence === undefined) onCreate(draft)
+    else onUpdate(absence.id, draft)
+    onDone()
+  }
+  return (
+    <EventDetailShell
+      t={t}
+      title={absence?.name ?? t('absenceCreateTitle')}
+      subtitle={absence === undefined ? t('absencePanelHint') : `${absence.kinds.join(' / ')} · ${String(Math.round(absence.quietMs / 1000))}s`}
+      badges={absence === undefined ? undefined : (
+        <>
+          <span className={absence.fired ? css.badgeError : css.badgeMuted}>
+            {absence.fired ? t('absenceFired') : t('absenceArmed')}
+          </span>
+          <span className={css.badgeMuted}>{t('absenceLastSeen', { time: new Date(absence.lastSeenAt).toISOString() })}</span>
+        </>
+      )}
+      onBack={onDone}
+      footer={(
+        <>
+          <div className={css.footerActions}>
+            {absence === undefined ? null : (
+              <button type="button" className={css.footerButton} disabled={busy} onClick={() => { onCancel(absence.id); onDone() }}>
+                {t('absenceCancel')}
+              </button>
+            )}
+          </div>
+          <div className={css.footerPrimary}>
+            <button type="submit" form={formId} className={css.primaryButton} disabled={busy}>
+              {absence === undefined ? t('absenceCreate') : t('save')}
+            </button>
+          </div>
+        </>
+      )}
+    >
+      <AbsenceForm t={t} formId={formId} hideActions initial={absence} onSubmit={submit} />
+    </EventDetailShell>
+  )
+}
+
+/** Bulk cleanup, shown in the timer view's management column. */
+function TimerCleanupPanel({
+  t, busy, onCleanup, onDone,
+}: {
+  readonly t: T
+  readonly busy: boolean
+  readonly onCleanup: (filter: import('../types.ts').CleanupFilter) => void
+  readonly onDone: () => void
+}): ReactNode {
   const [cleanupName, setCleanupName] = useState('')
   const [cleanupTag, setCleanupTag] = useState('')
   const [cleanupKinds, setCleanupKinds] = useState<readonly CleanupKind[]>(['timer', 'preset', 'absence', 'rule'])
   const [cleanupConfirm, setCleanupConfirm] = useState(false)
   return (
-    <ViewShell t={t} pending={pending} failure={failure}>
-      <div className={css.page} data-context-gate-panel data-conversation-composer-overlay="">
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('timersTitle')}</h2>
-          <p className={css.hint}>{t('timersHint')}</p>
-          {snapshot.timers.length === 0 ? <p className={css.hint}>{t('emptyTimers')}</p> : null}
-          <ul className={css.contextList}>
-            {snapshot.timers.map(timer => (
-              <li key={timer.id} className={css.contextRow} data-timer-id={timer.id} data-enabled={timer.enabled}>
-                <span className={css.badgeRow}>
-                  <span className={css.contextName}>{timerTitle(t, timer)}</span>
-                  <span className={timer.enabled ? css.badgeOk : css.badgeMuted}>
-                    {timer.nextDueAt === null
-                      ? t('timerFinished')
-                      : t('timerNextDue', { time: new Date(timer.nextDueAt).toISOString() })}
-                  </span>
-                  <span className={css.badgeMuted}>{scheduleText(t, timer.schedule)}</span>
-                  <span className={css.badgeMuted}>{t('ruleFireCount', { count: String(timer.firedCount) })}</span>
-                  {timer.tag === undefined ? null : <span className={css.badgeMuted}>#{timer.tag}</span>}
-                </span>
-                <p className={css.contextDescription}>{timer.content}</p>
-                <span className={css.formActions}>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { setEditingTimer(timer.id) }}>{t('edit')}</button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onPauseTimer(timer.id, timer.enabled) }}>
-                    {timer.enabled ? t('timerPause') : t('timerResume')}
-                  </button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onCancelTimer(timer.id) }}>{t('timerCancel')}</button>
-                </span>
-                {editingTimer === timer.id ? (
-                  <TimerForm
-                    t={t}
-                    submitLabel={t('save')}
-                    withName
-                    initial={timerFormInitial(timer)}
-                    onCancel={() => { setEditingTimer(undefined) }}
-                    onSubmit={(draft) => { setEditingTimer(undefined); onUpdateTimer(timer.id, draft) }}
-                  />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          {creatingTimer ? (
-            <TimerForm
-              t={t}
-              submitLabel={t('timerCreate')}
-              withName
-              onCancel={() => { setCreatingTimer(false) }}
-              onSubmit={(draft) => { setCreatingTimer(false); onCreateTimer(draft) }}
-            />
-          ) : (
-            <button type="button" className={css.secondary} onClick={() => { setCreatingTimer(true) }}>{t('timerCreate')}</button>
-          )}
-        </section>
-
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('presetsTitle')}</h2>
-          <p className={css.hint}>{t('presetsHint')}</p>
-          {snapshot.presets.length === 0 ? <p className={css.hint}>{t('emptyPresets')}</p> : null}
-          <ul className={css.contextList}>
-            {snapshot.presets.map((preset: TimerPreset) => (
-              <li key={preset.id} className={css.contextRow} data-preset-id={preset.id}>
-                <span className={css.badgeRow}>
-                  <span className={css.contextName}>{preset.name}</span>
-                  <span className={css.badgeMuted}>{scheduleText(t, preset.schedule)}</span>
-                  {preset.tag === undefined ? null : <span className={css.badgeMuted}>#{preset.tag}</span>}
-                </span>
-                <p className={css.contextDescription}>{preset.content}</p>
-                <span className={css.formActions}>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { setEditingPreset(preset.id) }}>{t('edit')}</button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onAdoptPreset(preset.id) }}>{t('presetAdopt')}</button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onDeletePreset(preset.id) }}>{t('presetDelete')}</button>
-                </span>
-                {editingPreset === preset.id ? (
-                  <TimerForm
-                    t={t}
-                    submitLabel={t('save')}
-                    withName
-                    initial={presetFormInitial(preset)}
-                    onCancel={() => { setEditingPreset(undefined) }}
-                    onSubmit={(draft) => { setEditingPreset(undefined); onUpdatePreset(preset.id, draft) }}
-                  />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          {creatingPreset ? (
-            <TimerForm
-              t={t}
-              submitLabel={t('presetCreate')}
-              withName
-              onCancel={() => { setCreatingPreset(false) }}
-              onSubmit={(draft) => { setCreatingPreset(false); onCreatePreset(draft) }}
-            />
-          ) : (
-            <button type="button" className={css.secondary} onClick={() => { setCreatingPreset(true) }}>{t('presetCreate')}</button>
-          )}
-        </section>
-
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('absenceTitle')}</h2>
-          <p className={css.hint}>{t('absenceHint')}</p>
-          {snapshot.absences.length === 0 ? <p className={css.hint}>{t('emptyAbsences')}</p> : null}
-          <ul className={css.contextList}>
-            {snapshot.absences.map((absence: AbsenceTimer) => (
-              <li key={absence.id} className={css.contextRow} data-absence-id={absence.id} data-fired={absence.fired}>
-                <span className={css.badgeRow}>
-                  <span className={css.contextName}>{absence.name ?? absence.kinds.join(' / ')}</span>
-                  <span className={absence.fired ? css.badgeError : css.badgeMuted}>
-                    {absence.fired ? t('absenceFired') : t('absenceArmed')}
-                  </span>
-                  <span className={css.badgeMuted}>{t('absenceLastSeen', { time: new Date(absence.lastSeenAt).toISOString() })}</span>
-                  {absence.tag === undefined ? null : <span className={css.badgeMuted}>#{absence.tag}</span>}
-                </span>
-                <p className={css.contextDescription}>{absence.kinds.join(' / ')} · {String(Math.round(absence.quietMs / 1000))}s</p>
-                <span className={css.formActions}>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { setEditingAbsence(absence.id) }}>{t('edit')}</button>
-                  <button type="button" className={css.secondary} disabled={pending} onClick={() => { onCancelAbsence(absence.id) }}>{t('absenceCancel')}</button>
-                </span>
-                {editingAbsence === absence.id ? (
-                  <AbsenceEditForm
-                    t={t}
-                    absence={absence}
-                    onCancel={() => { setEditingAbsence(undefined) }}
-                    onSubmit={(draft) => { setEditingAbsence(undefined); onUpdateAbsence(absence.id, draft) }}
-                  />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-          <form
-            className={css.form}
-            onSubmit={(event) => {
-              event.preventDefault()
-              onCreateAbsence({
-                kinds: absenceKinds.split(',').map(part => part.trim()).filter(Boolean),
-                quietMs: Number(quiet) * 1000,
-                ...(absenceTag.trim() === '' ? {} : { tag: absenceTag.trim() }),
-                ...(absenceMax.trim() === '' ? {} : { maxFires: Number(absenceMax) }),
-                autoDelete: absenceAutoDelete,
-                delivery: absenceDelivery,
-                ...(absenceTarget.trim() === '' ? {} : { targetSession: absenceTarget.trim() }),
+    <EventDetailShell
+      t={t}
+      title={t('cleanupTitle')}
+      subtitle={t('cleanupHint')}
+      onBack={onDone}
+      footer={(
+        <div className={css.footerPrimary}>
+          <button type="button" className={css.primaryButton} onClick={onDone}>{t('eventBack')}</button>
+        </div>
+      )}
+    >
+      <section className={css.formSection}>
+        <h3 className={css.formSectionTitle}>{t('cleanupTitle')}</h3>
+        <p className={css.hint}>{t('cleanupHint')}</p>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor="timer-cleanup-name">{t('cleanupName')}</label>
+          <input id="timer-cleanup-name" className={css.input} value={cleanupName} onChange={(event) => { setCleanupName(event.currentTarget.value) }} />
+        </div>
+        <div className={css.field}>
+          <label className={css.fieldLabel} htmlFor="timer-cleanup-tag">{t('cleanupTag')}</label>
+          <input id="timer-cleanup-tag" className={css.input} value={cleanupTag} onChange={(event) => { setCleanupTag(event.currentTarget.value) }} />
+        </div>
+        <div className={css.inline}>
+          {(['timer', 'preset', 'absence', 'rule'] as const).map(kind => (
+            <label key={kind} className={css.inlineLabel}>
+              <input
+                type="checkbox"
+                checked={cleanupKinds.includes(kind)}
+                onChange={(event) => {
+                  setCleanupKinds(current => event.currentTarget.checked
+                    ? [...current, kind]
+                    : current.filter(entry => entry !== kind))
+                }}
+              />
+              {kind}
+            </label>
+          ))}
+        </div>
+        <div className={css.formActions}>
+          <button
+            type="button"
+            className={css.secondary}
+            disabled={busy || (cleanupName.trim() === '' && cleanupTag.trim() === '')}
+            onClick={() => {
+              if (!cleanupConfirm) { setCleanupConfirm(true); return }
+              setCleanupConfirm(false)
+              onCleanup({
+                kinds: cleanupKinds,
+                ...(cleanupName.trim() === '' ? {} : { name: cleanupName.trim() }),
+                ...(cleanupTag.trim() === '' ? {} : { tag: cleanupTag.trim() }),
               })
             }}
-          >
-            <div className={css.field}>
-              <label className={css.fieldLabel} htmlFor="absence-kinds">{t('absenceKinds')}</label>
-              <input id="absence-kinds" className={css.input} value={absenceKinds} onChange={(event) => { setAbsenceKinds(event.currentTarget.value) }} />
-            </div>
-            <div className={css.field}>
-              <label className={css.fieldLabel} htmlFor="absence-quiet">{t('quietSeconds')}</label>
-              <input id="absence-quiet" className={css.input} type="number" min={1} value={quiet} onChange={(event) => { setQuiet(event.currentTarget.value) }} />
-            </div>
-            <div className={css.field}>
-              <label className={css.fieldLabel} htmlFor="absence-tag">{t('tagLabel')}</label>
-              <input id="absence-tag" className={css.input} value={absenceTag} onChange={(event) => { setAbsenceTag(event.currentTarget.value) }} />
-            </div>
-            <div className={css.field}>
-              <label className={css.fieldLabel} htmlFor="absence-max">{t('maxFires')}</label>
-              <input id="absence-max" className={css.input} type="number" min={0} value={absenceMax} onChange={(event) => { setAbsenceMax(event.currentTarget.value) }} />
-            </div>
-            <label className={css.inlineLabel}>
-              <input type="checkbox" checked={absenceAutoDelete} onChange={(event) => { setAbsenceAutoDelete(event.currentTarget.checked) }} />
-              {t('autoDelete')}
-            </label>
-            <div className={css.field}>
-              <label className={css.fieldLabel} htmlFor="absence-target">{t('targetSession')}</label>
-              <input id="absence-target" className={css.input} value={absenceTarget} placeholder={t('targetSessionPlaceholder')} onChange={(event) => { setAbsenceTarget(event.currentTarget.value) }} />
-            </div>
-            <DeliveryField t={t} value={absenceDelivery} onChange={setAbsenceDelivery} />
-            <div className={css.formActions}>
-              <button type="submit" className={css.secondary}>{t('absenceCreate')}</button>
-            </div>
-          </form>
-        </section>
+          >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupRun')}</button>
+          <button
+            type="button"
+            className={css.secondary}
+            disabled={busy}
+            onClick={() => {
+              if (!cleanupConfirm) { setCleanupConfirm(true); return }
+              setCleanupConfirm(false)
+              onCleanup({ testData: true, kinds: cleanupKinds })
+            }}
+          >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupTestData')}</button>
+        </div>
+      </section>
+    </EventDetailShell>
+  )
+}
 
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('settingsTitle')}</h2>
-          <p className={css.hint}>{t('allowlistHint')}</p>
-          <p className={css.hint}>{t('webhookLimited')}</p>
-          <h3 className={css.fieldLabel}>{t('publishDeliveryTitle')}</h3>
-          <p className={css.hint}>{t('publishDeliveryHint')}</p>
-          <DeliveryField t={t} value={publishDelivery} onChange={setPublishDelivery} />
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="http-allowlist">{t('allowlistTitle')}</label>
-            <textarea id="http-allowlist" className={css.textarea} value={allowlist} onChange={(event) => { setAllowlist(event.currentTarget.value) }} />
-          </div>
-          <div className={css.formActions}>
-            <button
-              type="button"
-              className={css.secondary}
-              disabled={pending}
-              onClick={() => { onUpdateSettings(allowlist.split(/\r?\n/).map(host => host.trim()).filter(host => host !== ''), publishDelivery) }}
-            >{t('saveSettings')}</button>
+/** Render the 定时 view as two independent columns: left edits, right creates. */
+export function TimersView({
+  t, pending, failure, snapshot, onCreateTimer, onUpdateTimer, onPauseTimer, onCancelTimer,
+  onCreatePreset, onUpdatePreset, onAdoptPreset, onDeletePreset, onCreateAbsence, onUpdateAbsence, onCancelAbsence,
+  onCleanup,
+}: TimersViewProps): ReactNode {
+  const [leftSelection, setLeftSelection] = useState<TimerLeftSelection | undefined>(undefined)
+  const [rightSelection, setRightSelection] = useState<TimerRightSelection>({ kind: 'list' })
+  const rows: TimerListRow[] = []
+  for (const timer of snapshot.timers) {
+    rows.push({
+      key: `timer:${timer.id}`,
+      selection: { kind: 'timer', id: timer.id },
+      title: timerTitle(t, timer),
+      meta: `${t('timerTypeLabel')} · ${scheduleText(t, timer.schedule)}${timer.nextDueAt === null
+        ? ` · ${t('timerFinished')}`
+        : ` · ${t('timerNextDue', { time: new Date(timer.nextDueAt).toISOString() })}`}`,
+    })
+  }
+  for (const absence of snapshot.absences) {
+    rows.push({
+      key: `absence:${absence.id}`,
+      selection: { kind: 'absence', id: absence.id },
+      title: absence.name ?? absence.kinds.join(' / '),
+      meta: `${t('absenceTypeLabel')} · ${absence.fired ? t('absenceFired') : t('absenceArmed')} · ${String(Math.round(absence.quietMs / 1000))}s`,
+    })
+  }
+  const activeLeft = leftSelection === undefined ? undefined : (
+    leftSelection.kind === 'timer' && snapshot.timers.some(timer => timer.id === leftSelection.id)
+      ? leftSelection
+      : leftSelection.kind === 'absence' && snapshot.absences.some(absence => absence.id === leftSelection.id)
+        ? leftSelection
+        : undefined
+  )
+  const activeRight = rightSelection
+  const selectedTimer = activeLeft?.kind === 'timer'
+    ? snapshot.timers.find(timer => timer.id === activeLeft.id)
+    : undefined
+  const selectedAbsence = activeLeft?.kind === 'absence'
+    ? snapshot.absences.find(absence => absence.id === activeLeft.id)
+    : undefined
+  const selectedRightPreset = activeRight.kind === 'preset'
+    ? snapshot.presets.find(preset => preset.id === activeRight.id)
+    : undefined
+  return (
+    <ViewShell t={t} pending={pending} failure={failure}>
+      <div className={css.eventsSplit} data-context-gate-panel data-conversation-composer-overlay="">
+        <section className={css.eventColumn} data-timers-column="scheduled">
+          <header className={css.columnHeader}>
+            <h2 className={css.columnTitle}>{t('scheduledTimersTitle')}</h2>
+            {rows.length === 0 ? null : <span className={css.columnCount}>{rows.length}</span>}
+          </header>
+          <div className={css.columnBody}>
+            {activeLeft === undefined ? (
+              <TimerScheduleList t={t} rows={rows} onSelect={setLeftSelection} />
+            ) : null}
+            {activeLeft?.kind === 'timer' && selectedTimer !== undefined ? (
+              <TimerPanel
+                key={selectedTimer.id}
+                t={t}
+                timer={selectedTimer}
+                busy={pending}
+                onCreate={onCreateTimer}
+                onUpdate={onUpdateTimer}
+                onPause={onPauseTimer}
+                onCancel={onCancelTimer}
+                onDone={() => { setLeftSelection(undefined) }}
+              />
+            ) : null}
+            {activeLeft?.kind === 'absence' && selectedAbsence !== undefined ? (
+              <AbsencePanel
+                key={selectedAbsence.id}
+                t={t}
+                absence={selectedAbsence}
+                busy={pending}
+                onCreate={onCreateAbsence}
+                onUpdate={onUpdateAbsence}
+                onCancel={onCancelAbsence}
+                onDone={() => { setLeftSelection(undefined) }}
+              />
+            ) : null}
           </div>
         </section>
-
-        <section className={css.section}>
-          <h2 className={css.sectionTitle}>{t('cleanupTitle')}</h2>
-          <p className={css.hint}>{t('cleanupHint')}</p>
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="cleanup-name">{t('cleanupName')}</label>
-            <input id="cleanup-name" className={css.input} value={cleanupName} onChange={(event) => { setCleanupName(event.currentTarget.value) }} />
-          </div>
-          <div className={css.field}>
-            <label className={css.fieldLabel} htmlFor="cleanup-tag">{t('cleanupTag')}</label>
-            <input id="cleanup-tag" className={css.input} value={cleanupTag} onChange={(event) => { setCleanupTag(event.currentTarget.value) }} />
-          </div>
-          <div className={css.inline}>
-            {(['timer', 'preset', 'absence', 'rule'] as const).map(kind => (
-              <label key={kind} className={css.inlineLabel}>
-                <input
-                  type="checkbox"
-                  checked={cleanupKinds.includes(kind)}
-                  onChange={(event) => {
-                    setCleanupKinds(current => event.currentTarget.checked
-                      ? [...current, kind]
-                      : current.filter(entry => entry !== kind))
-                  }}
-                />
-                {kind}
-              </label>
-            ))}
-          </div>
-          <div className={css.formActions}>
-            <button
-              type="button"
-              className={css.secondary}
-              disabled={pending || (cleanupName.trim() === '' && cleanupTag.trim() === '')}
-              onClick={() => {
-                if (!cleanupConfirm) { setCleanupConfirm(true); return }
-                setCleanupConfirm(false)
-                onCleanup({
-                  kinds: cleanupKinds,
-                  ...(cleanupName.trim() === '' ? {} : { name: cleanupName.trim() }),
-                  ...(cleanupTag.trim() === '' ? {} : { tag: cleanupTag.trim() }),
-                })
-              }}
-            >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupRun')}</button>
-            <button
-              type="button"
-              className={css.secondary}
-              disabled={pending}
-              onClick={() => {
-                if (!cleanupConfirm) { setCleanupConfirm(true); return }
-                setCleanupConfirm(false)
-                onCleanup({ testData: true, kinds: cleanupKinds })
-              }}
-            >{cleanupConfirm ? t('cleanupConfirm') : t('cleanupTestData')}</button>
+        <section className={css.eventColumn} data-timers-column="create">
+          <header className={css.columnHeader}>
+            <h2 className={css.columnTitle}>{t('newTimerPanelTitle')}</h2>
+          </header>
+          <div className={css.columnBody}>
+            {activeRight.kind === 'list' ? (
+              <TimerCreateList t={t} presets={snapshot.presets} onSelect={setRightSelection} />
+            ) : null}
+            {activeRight.kind === 'timer-new' ? (
+              <TimerPanel
+                t={t}
+                busy={pending}
+                onCreate={onCreateTimer}
+                onUpdate={onUpdateTimer}
+                onPause={onPauseTimer}
+                onCancel={onCancelTimer}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'preset-new' ? (
+              <PresetPanel
+                t={t}
+                busy={pending}
+                onCreate={onCreatePreset}
+                onUpdate={onUpdatePreset}
+                onAdopt={onAdoptPreset}
+                onDelete={onDeletePreset}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'preset' && selectedRightPreset !== undefined ? (
+              <PresetPanel
+                key={selectedRightPreset.id}
+                t={t}
+                preset={selectedRightPreset}
+                busy={pending}
+                onCreate={onCreatePreset}
+                onUpdate={onUpdatePreset}
+                onAdopt={onAdoptPreset}
+                onDelete={onDeletePreset}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'absence-new' ? (
+              <AbsencePanel
+                t={t}
+                busy={pending}
+                onCreate={onCreateAbsence}
+                onUpdate={onUpdateAbsence}
+                onCancel={onCancelAbsence}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
+            {activeRight.kind === 'settings' ? (
+              <TimerCleanupPanel
+                t={t}
+                busy={pending}
+                onCleanup={onCleanup}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
+              />
+            ) : null}
           </div>
         </section>
       </div>

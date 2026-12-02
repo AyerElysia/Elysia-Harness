@@ -42,6 +42,8 @@ export interface ContextEntry {
   readonly parameters?: readonly EventParameterSchema[]
   /** Stored parameter values for this session. */
   readonly params?: EventParameterValues
+  /** Delivery path stored on this session's subscription; omitted means the Host default. */
+  readonly delivery?: DeliveryMode
   /** True when the subscription comes from a future-session rule rather than an explicit switch. */
   readonly subscribed?: boolean
 }
@@ -312,6 +314,8 @@ export interface SessionRecord {
   readonly events: readonly EventLogEntry[]
   /** Source-defined subscription parameter values keyed by kind. */
   readonly params?: Readonly<Record<string, EventParameterValues>>
+  /** Per-kind delivery paths selected for this session's subscriptions. */
+  readonly deliveries?: Readonly<Record<string, DeliveryMode>>
   /** Session that created this session through ContextGate, when known. */
   readonly createdBySessionId?: string
   /** First time this session was observed by the gate; future rules compare against it. */

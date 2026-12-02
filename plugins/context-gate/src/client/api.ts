@@ -42,8 +42,12 @@ export interface ContextGateApi {
   setContext(kind: string, enabled: boolean, signal: AbortSignal): Promise<void>
   /** Persist source-defined parameter values. */
   setSubscriptionParams(kind: string, params: EventParameterValues, signal: AbortSignal): Promise<void>
+  /** Persist the delivery path for one context subscription. */
+  setSubscriptionDelivery(kind: string, delivery: DeliveryMode, signal: AbortSignal): Promise<void>
   /** Subscribe this session and every future session. */
   subscribeFuture(kind: string, params: EventParameterValues, signal: AbortSignal): Promise<void>
+  /** Read the persistent Host settings. */
+  settings(signal: AbortSignal): Promise<GateSettings>
   /** Read the timer surface. */
   timers(signal: AbortSignal): Promise<TimerSnapshot>
   /** Create one timer. */
@@ -132,6 +136,7 @@ const ENDPOINTS = {
   list: 'contextGate/list',
   setContext: 'contextGate/setContext',
   setSubscriptionParams: 'contextGate/setSubscriptionParams',
+  setSubscriptionDelivery: 'contextGate/setSubscriptionDelivery',
   subscribeFuture: 'contextGate/subscribeFuture',
   timers: 'contextGate/timers',
   createTimer: 'contextGate/createTimer',
@@ -201,6 +206,7 @@ function isContextEntry(value: unknown): value is ContextEntry {
     && isBooleanRecord(value['enabledBy'])
     && (value['parameters'] === undefined || Array.isArray(value['parameters']))
     && (value['params'] === undefined || isRecord(value['params']))
+    && (value['delivery'] === undefined || value['delivery'] === 'direct' || value['delivery'] === 'queue')
 }
 
 function isOrigin(value: unknown): value is ContextOrigin {
@@ -411,8 +417,16 @@ export function createContextGateApi(
     async setSubscriptionParams(kind, params, signal) {
       await invoke(ENDPOINTS.setSubscriptionParams, { sessionId, kind, params }, signal)
     },
+    async setSubscriptionDelivery(kind, delivery, signal) {
+      await invoke(ENDPOINTS.setSubscriptionDelivery, { sessionId, kind, delivery }, signal)
+    },
     async subscribeFuture(kind, params, signal) {
       await invoke(ENDPOINTS.subscribeFuture, { sessionId, kind, params }, signal)
+    },
+    async settings(signal) {
+      const value = await invoke(ENDPOINTS.settings, {}, signal)
+      if (!isSettings(value)) throw new Error('context-gate/invalid-settings-response')
+      return value
     },
     async timers(signal) {
       const value = await invoke(ENDPOINTS.timers, { sessionId }, signal)

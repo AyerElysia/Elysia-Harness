@@ -12,7 +12,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsencePatch, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule,
-  EventRuleDraft, EventRulePatch, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
+  EventRuleDraft, EventRulePatch, GateSettings, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
   TimerDraft, TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
 import type {
@@ -96,6 +96,7 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
   const [request, setRequest] = useState(0)
   const [load, setLoad] = useState<LoadState>({ status: 'loading' })
   const [timers, setTimers] = useState<TimerSnapshot | undefined>(undefined)
+  const [eventSettings, setEventSettings] = useState<GateSettings | undefined>(undefined)
   const [turnList, setTurnList] = useState<TurnListSnapshot | undefined>(undefined)
   const [draft, setDraft] = useState<Readonly<Record<string, boolean>>>({})
   const [pendingKind, setPendingKind] = useState<string | undefined>(undefined)
@@ -125,6 +126,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     if (tab === 'events') {
       void api.turnList(controller.signal).then(
         (snapshot) => { if (current) setTurnList(snapshot) },
+        (error: unknown) => { if (current) setFailure(describeFailure(error, t)) },
+      )
+      void api.settings(controller.signal).then(
+        (snapshot) => { if (current) setEventSettings(snapshot) },
         (error: unknown) => { if (current) setFailure(describeFailure(error, t)) },
       )
     }
@@ -210,6 +215,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
 
   const saveParams = async (kind: string, params: EventParameterValues): Promise<boolean> => {
     return await run(() => api.setSubscriptionParams(kind, params, new AbortController().signal))
+  }
+
+  const saveDelivery = async (kind: string, delivery: DeliveryMode): Promise<boolean> => {
+    return await run(() => api.setSubscriptionDelivery(kind, delivery, new AbortController().signal))
   }
 
   const subscribeFuture = async (kind: string, params: EventParameterValues): Promise<boolean> => {
@@ -382,7 +391,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           pendingKind={pendingKind}
           onToggle={toggle}
           onParams={saveParams}
+          onDelivery={saveDelivery}
           onSubscribeFuture={subscribeFuture}
+          settings={eventSettings}
+          onUpdateSettings={updateSettings}
           onRuleCreate={createRule}
           onRuleUpdate={updateRule}
           onRuleTest={testRule}
@@ -421,7 +433,6 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onCreateAbsence={createAbsence}
           onUpdateAbsence={updateAbsence}
           onCancelAbsence={cancelAbsence}
-          onUpdateSettings={updateSettings}
           onCleanup={cleanup}
         />
       ) : null}
