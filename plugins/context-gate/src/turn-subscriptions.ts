@@ -5,20 +5,22 @@
  * sessions. Each source carries its own durable cursor, so multiple sources
  * advance independently and one source may feed many subscribers. The engine
  * performs no I/O itself: a store persists records, a reader resolves a closed
- * turn from live or cold Session state, and a sink queues the delivered
- * assistant messages through ContextGate.
+ * turn from live or cold Session state, and a sink queues the delivered turn
+ * message through ContextGate.
  *
- * A turn message is one assistant message committed in the source Session
- * strictly after that turn's `turn/start` and strictly before its `turn/end`.
- * Turns are closed at the `turn/end` boundary; a turn that ends without
- * assistant text advances the cursor without producing a delivery.
+ * A turn message is one transcript of everything the source Session received or
+ * produced during that turn: the opening user message (which precedes
+ * `turn/start`), every in-turn user message such as event context,
+ * cross-session messages, turn messages, native input, and interjections, plus
+ * the assistant output. System prompt fragments are excluded. Turns are closed
+ * at the `turn/end` boundary; a turn that ends without visible text advances the
+ * cursor without producing a delivery.
  *
  * Cursors are `{turn, seq}` pairs. The pair is persisted after every handled
  * boundary; a repeated `turn/end` (or a restart that replays one) is recognized
- * by `seq` or `turn` and never delivers twice. The sink's dedupe key is
- * `turn:<subscription>:<turn>:<endSeq>:<messageId>` for the same reason: a
- * crash between queue acceptance and cursor persistence must not duplicate a
- * message whose queue record survived.
+ * by `seq` or `turn` and never delivers twice. The sink's dedupe key includes
+ * the turn message id for the same reason: a crash between queue acceptance and
+ * cursor persistence must not duplicate a message whose queue record survived.
  *
  * ## Host wiring
  *
@@ -143,16 +145,16 @@ export interface TurnSubscriptionStore {
   remove(id: string): Promise<void>
 }
 
-/** One assistant message of a completed turn. */
+/** One completed turn's visible transcript, including every context input. */
 export interface TurnMessage {
   /** Globally stable message identity used for the envelope and sink dedupe. */
   readonly messageId: string
-  /** Source Session log seq of the message. */
+  /** Source Session log seq of the turn's `turn/end`. */
   readonly seq: number
-  /** Visible text; empty messages are not delivered. */
+  /** Visible transcript; empty turns are not delivered. */
   readonly text: string
-  /** Message role; this engine only delivers assistant messages. */
-  readonly role: 'assistant'
+  /** Message role marker; a turn message aggregates user inputs and assistant output. */
+  readonly role: 'turn'
 }
 
 /** One closed turn resolved by the reader. */
@@ -165,7 +167,7 @@ export interface CompletedTurn {
   readonly endSeq: number
   /** How the turn closed. */
   readonly reason: TurnEndReason
-  /** Assistant messages committed inside the turn, in log order. */
+  /** The turn transcript as one message; empty when no visible text was committed. */
   readonly messages: readonly TurnMessage[]
 }
 
@@ -178,7 +180,7 @@ export interface TurnSubscriptionReader {
    */
   latestCursor(sourceSessionId: string): Promise<TurnCursor | undefined>
   /**
-   * Resolve one closed turn and its assistant messages.
+   * Resolve one closed turn and its visible transcript.
    * @param sourceSessionId - source Session id.
    * @param turn - turn number named by the `turn/end` boundary.
    * @param endSeq - seq of that `turn/end` event.
@@ -215,7 +217,7 @@ export interface TurnEnvelope {
   readonly createdAt: number
 }
 
-/** One assistant message queued for a subscriber. */
+/** One turn message queued for a subscriber. */
 export interface TurnDelivery {
   /** Receiving session. */
   readonly subscriberSessionId: string
@@ -227,7 +229,7 @@ export interface TurnDelivery {
   readonly turn: number
   /** Seq of the turn's `turn/end`. */
   readonly endSeq: number
-  /** The assistant message. */
+  /** The turn transcript message. */
   readonly message: TurnMessage
   /** Envelope to persist in the event params and show in `session_read`. */
   readonly envelope: TurnEnvelope
@@ -378,12 +380,15 @@ export interface ExtractTurnOptions {
 const DEFAULT_MAX_SOURCES = 64
 
 /**
- * Extract one closed turn and its visible assistant messages from a Session log.
+ * Resolve one closed turn's visible transcript from a Session log.
  *
- * The window is `(turn/start.seq, turn/end.seq)`: a user message that opened the
- * turn lies before `turn/start` and is therefore not re-delivered. Assistant
- * messages with no text (tool-call-only steps) are omitted; a caller can still
- * advance the cursor because the returned turn is defined.
+ * The window starts after the previous `turn/end` and ends at this turn's
+ * `turn/end`, so the user message that opened the turn is included even though
+ * it precedes `turn/start`. Every `user/message` and `assistant/message` in the
+ * window contributes one labelled block. System prompt fragments (instructions,
+ * runtime context, skill catalog, and prompt updates) are excluded; empty
+ * messages and tool-call-only steps are omitted. The whole transcript is one
+ * `TurnMessage`, so a subscriber receives one message per turn.
  * @param events - contiguous Session log events, ascending by seq.
  * @param options - source id, turn number, and the turn's `turn/end` seq.
  * @returns the closed turn, or undefined when the boundary is absent.
@@ -402,19 +407,26 @@ export function extractCompletedTurn(
     && event.seq < end.seq
     && turnOf(event) === options.turn)
   if (start === undefined) return undefined
-  const messages: TurnMessage[] = []
+  const previousEnd = ordered.findLast(event => event.type === 'turn/end' && event.seq < start.seq)
+  const floor = previousEnd?.seq ?? -1
+  const blocks: string[] = []
   for (const event of ordered) {
-    if (event.seq <= start.seq || event.seq >= end.seq) continue
-    if (event.type !== 'assistant/message') continue
+    if (event.seq <= floor || event.seq >= end.seq) continue
+    if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
+    if (event.type === 'user/message' && isSystemContextMessage(event.data)) continue
     const text = messageText(event.data)
     if (text === '') continue
-    messages.push({
-      messageId: `${options.sourceSessionId}:turn:${String(options.turn)}:seq:${String(event.seq)}`,
-      seq: event.seq,
-      text,
-      role: 'assistant',
-    })
+    blocks.push(event.type === 'assistant/message' ? `[assistant]\n${text}` : `[${userSource(event.data)}]\n${text}`)
   }
+  const text = blocks.join('\n\n')
+  const messages: TurnMessage[] = text === ''
+    ? []
+    : [{
+        messageId: `${options.sourceSessionId}:turn:${String(options.turn)}:end:${String(end.seq)}`,
+        seq: end.seq,
+        text,
+        role: 'turn',
+      }]
   return {
     turn: options.turn,
     startSeq: start.seq,
@@ -737,10 +749,10 @@ export class TurnSubscriptions {
    * Handle one closed source turn.
    *
    * Each enabled subscription watching the source reads the turn through the
-   * reader and delivers every assistant message through the sink. The cursor
-   * advances only after every message is accepted or already queued. A repeated
-   * boundary, a disabled subscription, a group break, and a turn without text
-   * never deliver twice.
+   * reader and delivers its transcript as one message through the sink. The
+   * cursor advances only after that message is accepted or already queued. A
+   * repeated boundary, a disabled subscription, a group break, and a turn
+   * without visible text never deliver twice.
    * @param input - source session, turn, and `turn/end` seq.
    * @returns one outcome per affected subscription.
    */
@@ -1027,7 +1039,36 @@ function turnReason(data: unknown): TurnEndReason {
     : 'other'
 }
 
-/** Join the text blocks of one assistant message body. */
+/** `user/message` sources that carry system prompt text and are not turn input. */
+const SYSTEM_CONTEXT_SOURCES: ReadonlySet<string> = new Set([
+  'agent-instructions',
+  'runtime-context',
+  'time-context',
+  'skill-catalog',
+  'system-prompt',
+  'elysia-prompt-change',
+  'workspace',
+])
+
+/** Whether one `user/message` body is a system prompt fragment. */
+function isSystemContextMessage(data: unknown): boolean {
+  if (!isRecord(data)) return false
+  const message = isRecord(data['message']) ? data['message'] : data
+  if (!isRecord(message['source'])) return false
+  const kind = message['source']['kind']
+  return typeof kind === 'string' && SYSTEM_CONTEXT_SOURCES.has(kind)
+}
+
+/** Label one user message by its source channel. */
+function userSource(data: unknown): string {
+  if (!isRecord(data)) return 'user'
+  const message = isRecord(data['message']) ? data['message'] : data
+  if (!isRecord(message['source'])) return 'user'
+  const kind = message['source']['kind']
+  return typeof kind === 'string' && kind !== 'user' ? `user:${kind}` : 'user'
+}
+
+/** Join the text blocks of one message body. */
 function messageText(data: unknown): string {
   if (!isRecord(data)) return ''
   // A live Session event carries `{turn, step, message: {content}}`; some

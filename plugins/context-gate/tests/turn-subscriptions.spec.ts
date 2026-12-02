@@ -63,12 +63,12 @@ class FakeReader implements TurnSubscriptionReader {
       startSeq,
       endSeq,
       reason,
-      messages: texts.map((text, index) => ({
-        messageId: `${sessionId}:turn:${String(turn)}:seq:${String(startSeq + index + 1)}`,
-        seq: startSeq + index + 1,
-        text,
-        role: 'assistant',
-      })),
+      messages: [{
+        messageId: `${sessionId}:turn:${String(turn)}:end:${String(endSeq)}`,
+        seq: endSeq,
+        text: texts.join('\n\n'),
+        role: 'turn',
+      }],
     }
     this.turns.push({ sessionId, turn: completed })
     return completed
@@ -304,27 +304,69 @@ describe('turn subscription restart safety', () => {
 })
 
 describe('completed-turn extraction', () => {
-  it('reads only assistant text inside the turn window, excluding the opening user message', () => {
+  it('merges every visible input and the assistant output into one transcript', () => {
     const events: TurnLogEvent[] = [
-      { type: 'user/message', seq: 1, data: { content: [{ type: 'text', text: 'question before the turn' }] } },
+      { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'question before the turn' }] } },
       { type: 'turn/start', seq: 2, data: { turn: 2 } },
-      { type: 'assistant/message', seq: 3, data: { content: [{ type: 'text', text: 'answer A' }] } },
-      { type: 'assistant/message', seq: 4, data: { content: [{ type: 'text', text: 'answer B' }] } },
-      { type: 'turn/end', seq: 5, data: { turn: 2, reason: { kind: 'completed' } } },
-      { type: 'assistant/message', seq: 6, data: { content: [{ type: 'text', text: 'outside' }] } },
+      { type: 'user/message', seq: 3, data: { source: { kind: 'time-context' }, content: [{ type: 'text', text: 'time context' }] } },
+      { type: 'user/message', seq: 4, data: { source: { kind: 'agent-instructions' }, content: [{ type: 'text', text: 'system instructions' }] } },
+      { type: 'user/message', seq: 5, data: { source: { kind: 'context-gate-context-relay' }, content: [{ type: 'text', text: 'event context' }] } },
+      { type: 'assistant/message', seq: 6, data: { content: [{ type: 'text', text: 'answer A' }] } },
+      { type: 'assistant/message', seq: 7, data: { content: [{ type: 'text', text: 'answer B' }] } },
+      { type: 'turn/end', seq: 8, data: { turn: 2, reason: { kind: 'completed' } } },
+      { type: 'assistant/message', seq: 9, data: { content: [{ type: 'text', text: 'outside' }] } },
     ]
 
-    const turn = extractCompletedTurn(events, { sourceSessionId: 's1', turn: 2, endSeq: 5 })
+    const turn = extractCompletedTurn(events, { sourceSessionId: 's1', turn: 2, endSeq: 8 })
 
-    expect(turn).toMatchObject({ turn: 2, startSeq: 2, endSeq: 5, reason: 'completed' })
-    expect(turn?.messages.map(message => message.text)).toEqual(['answer A', 'answer B'])
-    expect(turn?.messages.map(message => message.messageId)).toEqual([
-      's1:turn:2:seq:3', 's1:turn:2:seq:4',
-    ])
-    expect(turn?.messages.some(message => message.text.includes('question'))).toBe(false)
+    expect(turn).toMatchObject({ turn: 2, startSeq: 2, endSeq: 8, reason: 'completed' })
+    expect(turn?.messages).toHaveLength(1)
+    const message = turn?.messages[0]
+    expect(message?.messageId).toBe('s1:turn:2:end:8')
+    expect(message?.seq).toBe(8)
+    expect(message?.role).toBe('turn')
+    expect(message?.text).toBe([
+      '[user]',
+      'question before the turn',
+      '',
+      '[user:context-gate-context-relay]',
+      'event context',
+      '',
+      '[assistant]',
+      'answer A',
+      '',
+      '[assistant]',
+      'answer B',
+    ].join('\n'))
+    expect(message?.text).not.toContain('system instructions')
+    expect(message?.text).not.toContain('time context')
+    expect(message?.text).not.toContain('outside')
   })
 
-  it('returns the closed turn with no messages when the turn contained no visible assistant text', () => {
+  it('starts after the previous turn and keeps an interjection in the next turn', () => {
+    const events: TurnLogEvent[] = [
+      { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'first turn prompt' }] } },
+      { type: 'turn/start', seq: 2, data: { turn: 1 } },
+      { type: 'assistant/message', seq: 3, data: { content: [{ type: 'text', text: 'first answer' }] } },
+      { type: 'turn/end', seq: 4, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'user/message', seq: 5, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'second prompt' }] } },
+      { type: 'turn/start', seq: 6, data: { turn: 2 } },
+      { type: 'user/message', seq: 7, data: { source: { kind: 'tool-jobs' }, content: [{ type: 'text', text: 'job notification' }] } },
+      { type: 'turn/end', seq: 8, data: { turn: 2, reason: { kind: 'completed' } } },
+    ]
+
+    const turn = extractCompletedTurn(events, { sourceSessionId: 's1', turn: 2, endSeq: 8 })
+
+    expect(turn?.messages[0]?.text).toBe([
+      '[user]',
+      'second prompt',
+      '',
+      '[user:tool-jobs]',
+      'job notification',
+    ].join('\n'))
+  })
+
+  it('returns the closed turn with no messages when the turn contained no visible text', () => {
     const events: TurnLogEvent[] = [
       { type: 'turn/start', seq: 1, data: { turn: 3 } },
       { type: 'assistant/message', seq: 2, data: { content: [{ type: 'tool-call' }] } },
