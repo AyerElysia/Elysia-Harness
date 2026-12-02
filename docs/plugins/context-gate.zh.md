@@ -1,6 +1,6 @@
 # @elysia/context-gate
 
-> 状态：当前启用；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、会话群组、Session 工具和会话创建均已落地。
+> 状态：2026-12-02；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、全局会话群组、Session 工具、会话创建和宿主级会话群组看板。
 >
 > 本文是 ContextGate 的正式契约；包级快速说明见
 > [`plugins/context-gate/README.md`](../../plugins/context-gate/README.md)。
@@ -14,7 +14,7 @@
 | 插件 id | `context-gate` |
 | 目录 | `plugins/context-gate/` |
 | Host + Web | 是 |
-| 角色 | 上下文事件 manager + 时间引擎 + 自定义事件引擎 + 会话工具 + 会话群组 |
+| 角色 | 上下文事件 manager + 时间引擎 + 自定义事件引擎 + 会话工具 + 会话群组与看板 |
 | 管理插件 | 自身 |
 | standalone | 作为 manager 独立可用；不显示 manage 开关 |
 
@@ -57,7 +57,7 @@
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
 - 模型面只保留 `session_list` / `session_send` / `session_create`；`session_read` 由对话页承接；
 - Turn 消息订阅保留 UI/Remote 能力（来源选择、暂停、取消），模型面不再暴露 turn 工具；
-- 拥有会话群组数据和群组管理 API/页面；
+- 拥有全局会话群组数据、会话群组看板 API/页面和成员管理；
 - 提供对应模型工具和 Web 面板。
 
 ## 4. 非职责
@@ -310,6 +310,8 @@ kind: agent.script.<ruleId>
 事件 | 定时 | 日志
 ```
 
+会话群组看板是 ElyH 侧栏的宿主级页面，不属于这些会话标签；会话群组看板的选择器只切换查看的会话群组，不改变成员关系。
+
 | 视图 | 内容 |
 |---|---|
 | 事件 | 左右平分且各自独立：左侧列出并就地编辑已订阅实例，右侧列出事件定义并就地创建新订阅（含规则定义的「编辑定义」入口）；同一事件可创建多个命名订阅，每个实例独立保存名称、投递方式、唤醒策略和 Turn 来源游标。外部上下文事件的支持在条目配置中保存各自的投递方式；HTTP 轮询主机白名单也在事件页「事件设置」配置 |
@@ -321,32 +323,34 @@ ContextGate 不注册工具页、预设页或健康页。
 
 ## 9. 会话群组与 Session
 
-会话群组是 ContextGate 的内部作用域，不是 DSH 官方 Agent 群组。完整契约见
-[ElyH 会话群组](../architecture/elyh-session-groups.zh.md)。
+会话群组是 ContextGate 拥有的全局集合，不是 DSH 官方 Agent 群组。完整模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)。
 
-- 一个会话最多属于一个会话群组；
-- 无群组会话不显示 `事件 | 定时 | 日志`；
-- `session_list` / `session_send` / `session_create` 只在当前群组内；群组内所有会话一视同仁，没有“离线会话”分类；
+- 会话群组是全局集合，不属于任何会话；一个会话最多属于一个会话群组；
+- 没有与会话绑定的归属字段或管理角色；看板 API 不接收调用方会话 id；
+- 无会话群组会话不显示 `事件 | 定时 | 日志`；
+- 会话群组看板在 ElyH 侧栏，是宿主级只读投影；选择器只切换查看的会话群组，不改变成员关系；具体会话的事件/定时/规则编辑仍在会话自己的 ContextGate 视图；
+- 看板支持仅按名称新建空会话群组、改名、搜索多选添加成员、移除成员、删除会话群组；删除只取消成员归属并保留成员的 timer、rule、absence 与日志；
+- 添加已在其他会话群组的会话视为移动，原会话群组失去该成员；
+- `session_list` / `session_send` / `session_create` 只在当前会话群组内；会话群组内所有会话一视同仁，没有“离线会话”分类；
 - `session_send` 解析或加载目标 Agent 后按所选投递方式送达，不重试；失败立即按目标返回原因；
 - 跨会话消息带 envelope：`senderSessionId`、`senderTitle?`、`targetSessionId`、`messageId`、`conversationId`、`replyTo?`；
 - `conversationId` 是根消息的 `messageId`：首条消息以自己的 messageId 为根，回复继承被回复消息的根；
-- `targets: ["@group"]` 直接群发给群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式把自己作为 target；
+- `targets: ["@group"]` 直接群发给会话群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式把自己作为 target；
 - 发送不改写目标标题，空白标题保持空白；
 - `session_create` 必须带非空 `initialMessage`，创建后立即送达新会话，不再生成空白会话；记录 `createdBySessionId`；
-- `session_list` 返回群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
+- `session_list` 返回会话群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
 - Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；
 - Turn 消息和规则生成事件都支持同一事件创建多个命名订阅（Subscription）；每个实例独立保存名称、投递方式、唤醒策略和配置；
 - Turn 消息以 `turn/end` 为完成边界，每轮合并为一条完整 transcript：包含开轮用户消息、轮内全部上下文输入（事件上下文、session_send、turn 消息、DSH 原生消息、插话）与 assistant 输出；系统提示片段排除，工具输出和空回答不投递；
 - Turn 订阅每个来源有独立 `{turn, seq}` cursor；持久化 cursor 防止重启重复；暂停保留 cursor；
 - 规则生成事件的命名订阅保存在 `ruleSubscriptions`，规则定义（Definition）与订阅实例分离；右侧「编辑定义」只改定义，左侧只改实例；
-- 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；
-- `session_create` 可选择群组、预设、工作区、标题和宿主支持的模型配置；
-- 新会话可在创建时选择群组，默认无群组；
-- 群组管理页在 ElyH 侧栏，顶部复用同一个群组选择器，可新建或直接切换群组；
-- 新会话创建区提供群组选择器，默认无群组，可内联新建；
-- 会话只能移动自己；已入组会话可直接切到另一个群组，不需要先选 `无群组`；
-- 群组所有者离开自己的群组时，所有权移交给最早加入的剩余成员；没有其他成员时群组随离开删除；
-- 会话群组状态与 Host 持久化设置共同驱动视图显隐和群组页刷新。群组数据状态：
+- 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前会话群组内且会话已知；
+- `session_create` 可选择会话群组、预设、工作区、标题和宿主支持的模型配置；
+- 新会话可在创建时选择会话群组，默认无会话群组；
+- 会话侧仍可新建/选择会话群组；该入口不是侧栏会话群组看板页；
+- 会话只能移动自己；已入组会话可直接切到另一个会话群组，不需要先选 `无群组`；
+- 会话群组看板是唯一的会话群组管理页，不再有绑定创建者或当前会话的管理页面；
+- 会话群组状态与 Host 持久化设置共同驱动视图显隐和看板刷新。会话群组数据状态：
 
 ```text
 groups:
@@ -400,17 +404,17 @@ context_cancel
 
 - 参数 `kind?`：`timer` / `absence` / `rule`，省略列出全部；
 - 返回 id、kind、name、enabled/status、schedule/摘要、nextDue、已触发/剩余次数、tag、ownerSessionId、createdBySessionId；
-- 范围是当前会话自己的定义，以及自己替同群组其他会话创建的定义。
+- 范围是当前会话自己的定义，以及自己替同一会话群组其他会话创建的定义。
 
 `context_cancel`：
 
 - 参数 `kind`、`id`；
-- 授权：定义所有者、创建者（且仍同群组）或群组 owner；
+- 授权：定义所属会话、创建者（且仍在同一会话群组）；不涉及会话群组归属。
 - 只取消单个定义，不按 name/tag 批量删除。
 
 会向会话投递的创建类工具都带 `delivery`（`direct` / `queue`），省略时 `direct`：`timer_create`、`absence_create`、`event_rule_create`、`session_send`、`session_create`。
 
-其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。群组管理由 ElyH 侧栏会话群组页和 ContextGate 群组 API 提供。
+其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。会话群组看板由 ElyH 侧栏承载，ContextGate 提供会话群组 API。
 ## 12. 状态
 
 ```text
@@ -444,6 +448,8 @@ settings:
   httpPollAllowedHosts
   updatedAt
 ```
+
+会话群组看板不新增状态字段或看板快照持久化；看板活动来自 Session 日志，ContextGate 的 50 行事件日志只补充 pending、failed 和 last-trigger。
 
 旧版 `payload` 文档无需版本升级即可读取；新字段可选。
 
@@ -524,6 +530,8 @@ pnpm run bundle
 ## 18. 相关文档
 
 - [Context Gate 架构](../architecture/elyh-context-gate.zh.md)
+- [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)
+- [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)
 - [插件开发规范](../architecture/elyh-plugin-spec.zh.md)
 - [插件文档索引](README.md)
 - [Event-Scripts 合并说明](event-scripts.zh.md)

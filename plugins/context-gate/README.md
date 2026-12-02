@@ -2,10 +2,7 @@
 
 **Display identity:** Elysia/Context-Gate · 爱莉希雅 · 门扉
 
-Context Gate is the ElyH context-event platform. It owns provider-registered
-event kinds, generic event envelopes, per-session subscriptions and queues, TTL,
-dedupe, unbounded per-session queues, batched idle-time injection, the injection log,
-the per-session time engine, and the merged custom-event rule engine.
+Context Gate is the ElyH context-event platform. It owns provider-registered event kinds, generic event envelopes, per-session subscriptions and queues, TTL, dedupe, unbounded per-session queues, batched idle-time injection, the injection log, the per-session time engine, the merged custom-event rule engine, the global ElyH session-group collection, and the host-level session-group board.
 
 Per-plugin contract: [`docs/plugins/context-gate.zh.md`](../../docs/plugins/context-gate.zh.md).
 
@@ -33,9 +30,19 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 | Timer presets | templates; adoption creates independent per-session instances, never fan-out |
 | Custom events | declarative conditions over internal DSH events, time, absence, HTTP poll, webhook; isolated scripts |
 | Manager | Channel-IM / Ayla-Channel; manage switch only while mounted |
-| Session groups | one group per session, owner-managed members, group-scoped session tools and targets |
-| UI | `事件 | 定时 | 日志` views, group management page, new-conversation group picker; independent of the tool editing mode |
+| Session groups | global collections of sessions; one group per session; no session-bound ownership or management role, and no session-bound board permission; group-scoped session tools and targets |
+| UI | `事件 | 定时 | 日志` views, host-level session-group board in the ElyH sidebar, new-conversation group picker; independent of the tool editing mode |
 | Error log | published / queued / delivered / consumed / failed / dropped |
+
+## Session groups and board
+
+Session groups are global collections: a group has many sessions and a session belongs to at most one group. There is no session-bound ownership field or management role, and no session-bound board permission.
+
+The ElyH sidebar board is a host-level read-only projection. Its group selector lists every group and only switches the viewed group — it never changes membership; the default is the last opened group, falling back to the first. Editing a session's own ContextGate events, timers, or rules stays in that session's views, not on the board. Creating a group needs only a name and produces an empty group; rename, add members (search plus multi-select, current members hidden, sessions in another group move over), remove member, and delete group are supported. Deleting a group only ungroups its members and preserves their timers, rules, absence watchers, and logs.
+
+Board columns are one per member, newest activity first. Each column keeps the latest 100 entries with a load-older page and preserves scroll position when new entries prepend. Entries cover human/external/cross-session/turn input, `time-event` (时间唤醒 for timer/time-rule/absence), `trigger-event` (事件触发 for context subscriptions and generated rule events), `system-input` (系统提示 for prompt-files/time-context/agent instructions, hidden by default behind a toolbar switch), assistant text, `session_send` / `session_create` / `timer_create` / `absence_create` / `event_rule_create` calls, `turn/end`, and `event-created` rows for timer/absence/rule definitions another session created for this session; ordinary tool calls are not entries. Entry-to-entry cubic curves show cross-column data flow. A right-side drawer shows one entry's detail. The bottom of each column optionally shows the next time event (timer, time rule, absence) and the last inbound trigger; rows disappear when absent, and the expanded list contains only enabled subscriptions with trigger above and time below, linking to that session's ContextGate views.
+
+Board APIs: `contextGate/groupBoard`, `groupBoardCandidates`, `groupBoardEntry`, `groupBoardColumn`, `groupBoardWait`, `boardCreateGroup`, `boardRenameGroup`, `boardDeleteGroup`, `boardAddMembers`, `boardRemoveMember`. No endpoint takes a caller session id. The board does not persist its own data: activity comes from Session logs, and the bounded 50-row event log only supplements pending, failed, and last-trigger state. A monotonic revision plus a held wait drives live refresh; the UI does not poll.
 
 ## Time events
 
@@ -109,8 +116,7 @@ context_cancel
 returns id, kind, name, enabled/status, schedule/summary, next due, fired and
 remaining counts, tag, owner, and creator. It covers definitions owned by the
 caller plus definitions the caller created for same-group sessions.
-`context_cancel` cancels exactly one definition by `kind` and `id`; the owner,
-the creator while still in the group, and the group owner are authorized.
+`context_cancel` cancels exactly one definition by `kind` and `id`; the definition owner and the creator while still in the same group are authorized. There is no session-group ownership role.
 
 Preset management, turn subscriptions, the event log, bulk cleanup, session
 history, and session archive/delete remain available through the UI and Remote
@@ -202,21 +208,7 @@ With the tool editing mode off:
 事件 | 定时 | 日志
 ```
 
-The three views exist for grouped sessions at orders 22 / 23 / 24 and are
-absent for ungrouped sessions. `定时` is a separate view, not a section of
-`事件`; it also hosts the persistent HTTP-poll allowlist and bulk cleanup.
-The native Conversation tab strip owns top-level navigation; the `事件` view and
-`定时` view each use two independent equal columns (edit on the left, create on
-the right) as local content navigation. In `定时`, the left column lists actual
-timer instances and absence reminders; timer presets live in the right column as
-templates and create a left-side timer only when adopted. Editing a preset leaves
-adopted timers unchanged. Non-composite rules can be edited inline; timer forms
-use a native-style grouped layout and separate date/time pickers with a system
-timezone row. The ElyH sidebar owns the session-group management page. The
-new-conversation hero
-offers one compact group chip (default `无群组`) that opens a menu; creation is a
-transient one-line form after choosing `新建会话群组`, not a permanent input or
-hint block.
+The three views exist for grouped sessions at orders 22 / 23 / 24 and are absent for ungrouped sessions. `定时` is a separate view, not a section of `事件`; it also hosts the persistent HTTP-poll allowlist and bulk cleanup. The native Conversation tab strip owns top-level navigation; the `事件` view and `定时` view each use two independent equal columns (edit on the left, create on the right) as local content navigation. In `定时`, the left column lists actual timer instances and absence reminders; timer presets live in the right column as templates and create a left-side timer only when adopted. Editing a preset leaves adopted timers unchanged. Non-composite rules can be edited inline; timer forms use a native-style grouped layout and separate date/time pickers with a system timezone row. The ElyH sidebar owns the host-level session-group board; its group selector only switches the viewed group, never membership. The new-conversation hero offers one compact group chip (default `无群组`) that opens a menu; creation is a transient one-line form after choosing `新建会话群组`, not a permanent input or hint block. That session-side picker is separate from the sidebar board.
 
 ## State
 
@@ -225,12 +217,7 @@ stateDir = dshHomePath('context-gate')
 file     = context-gate-state.json
 ```
 
-The document holds subscriptions and parameter values, queues, the bounded
-event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule
-definitions/runtime, session groups (`groups` + `sessionGroup`), and persistent
-Host settings (`httpPollAllowedHosts`, exposed from the `事件` view). Version 1 documents (subscriptions,
-queues, log) are migrated on read. It is separate from
-`villv-helix-state.json`.
+The document holds subscriptions and parameter values, queues, the bounded event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule definitions/runtime, global session groups (`groups` + `sessionGroup`), and persistent Host settings (`httpPollAllowedHosts`, exposed from the `事件` view). Version 1 documents (subscriptions, queues, log) are migrated on read. It is separate from `villv-helix-state.json`. The board adds no persisted state of its own; it reads Session logs for activity and the bounded 50-row event log only for pending, failed, and last-trigger state.
 
 ## Configuration
 

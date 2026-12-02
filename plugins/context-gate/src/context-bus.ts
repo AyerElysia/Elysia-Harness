@@ -119,6 +119,8 @@ export interface DirectEventInput {
   readonly summary: string
   /** Structured body. */
   readonly params?: unknown
+  /** Publisher/session provenance of this direct event. */
+  readonly origin?: ContextOrigin
   /** Admitted content blocks injected with the snapshot. */
   readonly content?: ContentBlock[]
   /** True opens a turn after the batch window. */
@@ -491,6 +493,7 @@ export class ContextBus {
       id: crypto.randomUUID(),
       kind: input.kind,
       source: input.source,
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
       summary: input.summary,
       ...(input.params === undefined ? {} : { params: cloneJson(input.params, input.kind) }),
       ...(input.content === undefined ? {} : { content: input.content }),

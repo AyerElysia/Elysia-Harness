@@ -1,11 +1,9 @@
 # ElyH Context Gate
 
-> 状态：2026-11-29。`@elysia/context-gate` 是 ElyH 的上下文事件平台：
-> 事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及
-> 每会话时间事件和自定义事件规则。
+> 状态：2026-12-02。`@elysia/context-gate` 是 ElyH 的上下文事件平台：事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及每会话时间事件和自定义事件规则。
 >
 > `Event-Scripts` 和 `Session-Communication` 已合并进本插件，不再是独立包。
-> ContextGate 同时拥有会话群组、Session 工具和会话创建。
+> ContextGate 同时拥有会话群组、宿主级会话群组看板、Session 工具和会话创建。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 > 包内实现见 [`plugins/context-gate/README.md`](../../plugins/context-gate/README.md)。
 > 每插件契约见 [`docs/plugins/context-gate.zh.md`](../plugins/context-gate.zh.md)。
@@ -246,28 +244,30 @@ composite   all / any / not / sequence
 
 ## 7. 会话群组与 Session
 
-ContextGate 拥有 ElyH 的会话群组、Session 工具和会话创建，不再把这些职责放在
-独立的 Session-Communication 插件中。
+ContextGate 拥有 ElyH 的会话群组、会话群组看板、Session 工具和会话创建，不再把这些职责放在独立的 Session-Communication 插件中。
 
 ```text
 SessionGroup
-  id / name / ownerSessionId / memberSessionIds
+  id / name / memberSessionIds
 
+会话群组是全局集合，不属于任何会话
 一个会话最多属于一个会话群组
-无群组 = default session，不显示 ContextGate 三视图
+无会话群组 = default session，不显示 ContextGate 三视图
+没有与会话绑定的归属字段或管理角色
 ```
 
-群组边界：
+边界：
 
-- `session_list` / `session_send` / `session_create` 只在当前群组内；
-- `session_send` 发给同群组的一个或多个会话，不再逐会话配置订阅；
-- `session_create` 支持群组、预设、工作区、标题和宿主支持的模型配置；
-- turn 订阅来源只能选择同群组会话；
-- 创建 timer / absence / rule 的 `targetSession` 必须同群组；
-- 群组管理页在 ElyH 侧栏，第一阶段只管理群组；
-- 无群组不显示 `事件 | 定时 | 日志`。
+- `session_list` / `session_send` / `session_create` 只在当前会话群组内；
+- `session_send` 发给同一会话群组的一个或多个会话，不再逐会话配置订阅；
+- `session_create` 支持会话群组、预设、工作区、标题和宿主支持的模型配置；
+- turn 订阅来源只能选择同一会话群组内的会话；
+- 创建 timer / absence / rule 的 `targetSession` 必须属于同一会话群组；
+- 会话群组看板在 ElyH 侧栏，是宿主级只读投影；选择器只切换查看的会话群组，不改变成员关系；
+- 看板读取 Session 日志作为活动来源，ContextGate 的 50 行事件日志只补充 pending、failed 和 last-trigger；具体会话的事件/定时/规则编辑仍在会话自己的 ContextGate 视图；
+- 无会话群组不显示 `事件 | 定时 | 日志`。
 
-完整模型见 [ElyH 会话群组](elyh-session-groups.zh.md)。
+完整模型见 [ElyH 会话群组](elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](elyh-session-group-board.zh.md)。
 
 ## 8. 管理插件与 standalone
 
@@ -300,8 +300,8 @@ Event-Scripts 和 Session-Communication 已合并，没有 standalone。
 事件 | 定时 | 日志
 ```
 
-只有加入会话群组的会话才显示 `事件 | 定时 | 日志`；无群组会话不显示这三个视图。
-群组管理页在 ElyH 侧栏，不在会话标签内。
+只有加入会话群组的会话才显示 `事件 | 定时 | 日志`；无会话群组的会话不显示这三个视图。
+会话群组看板在 ElyH 侧栏，是宿主级页面，不在会话标签内；看板的选择器只切换查看的会话群组，不改变成员关系。
 
 | 视图 | 内容 |
 |---|---|
@@ -343,6 +343,8 @@ groups:
 updatedAt
 ```
 
+会话群组看板不新增状态字段或看板快照持久化；会话群组数据仍只存在 `groups`，看板活动来自 Session 日志和 ContextGate 事件日志。
+
 旧文档的 `payload` 读取兼容；新字段可选。
 与 `villv-helix-state.json` 分离。
 
@@ -360,13 +362,13 @@ updatedAt
 - `事件 | 定时 | 日志` 三视图；
 - timer/absence/rule 工具和面板编辑；
 - manager 类型、限流和状态 v2 迁移；
-- 会话群组数据与群组管理页；
+- 会话群组数据与宿主级会话群组看板；
 - `session_list` / `session_send` / `session_create`；
-- 跨会话 `targetSession` 和群组越权校验；
+- 跨会话 `targetSession` 和会话群组越权校验；
 - turn 订阅引擎（每来源独立 cursor、`turn/end` 完成边界、重启安全）；
 - Turn 订阅的 UI/Remote 入口（模型面不再暴露 turn 工具）；
-- 无群组会话隐藏 ContextGate 三视图；
-- 新建会话的紧凑群组选择器（默认无群组，选择后归属真实新会话）。
+- 无会话群组会话隐藏 ContextGate 三视图；
+- 新建会话的紧凑会话群组选择器（默认无会话群组，选择后归属真实新会话）。
 
 已知边界：
 
@@ -388,4 +390,4 @@ ContextGate 不处理：
 - 原生 Schedule。
 
 这些分别属于 Helix、Mobius、Channel-IM/Ayla-Channel 和 DSH。
-Session 创建、Session 工具、turn 订阅和会话群组属于 ContextGate。
+Session 创建、Session 工具、turn 订阅、会话群组和会话群组看板属于 ContextGate。

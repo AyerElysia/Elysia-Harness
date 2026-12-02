@@ -16,11 +16,16 @@ import type {
   EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleSubscriptionDraft,
   RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTestResult, TimerDraft,
   TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings, DeliveryMode,
-  GroupPickerSnapshot, GroupSnapshot, SessionGroup, TurnListSnapshot,
+  GroupOption, GroupPickerSnapshot, GroupSnapshot, SessionGroup, SessionInfo, TurnListSnapshot,
 } from '../types.ts'
 import type {
   TurnSubscriptionDraft, TurnSubscriptionPatch, TurnSubscriptionRecord, TurnUnsubscribeResult,
 } from '../turn-subscriptions.ts'
+import type {
+  GroupBoardCandidates, GroupBoardColumn, GroupBoardColumnPage, GroupBoardDetailRef, GroupBoardEntry,
+  GroupBoardEntryDetail, GroupBoardEntryKind, GroupBoardFlow, GroupBoardFlowKind, GroupBoardJson, GroupBoardPeer,
+  GroupBoardSchedule, GroupBoardSnapshot, GroupBoardTrigger, GroupBoardTriggerSubscription,
+} from '../group-board-types.ts'
 
 /** One refused Remote call, carrying the Host's stable code. */
 export class ContextGateRemoteError extends Error {
@@ -113,22 +118,50 @@ export interface ContextGateApi {
 
 /** Group-management operations; the page and hero picker use these without a conversation view. */
 export interface GroupApi {
-  /** Read groups the active session owns or belongs to. */
+  /** Read every global group and the active session's membership. */
   groups(sessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
   /** Read joinable group names and the active session's membership. */
   picker(sessionId: string, signal?: AbortSignal): Promise<GroupPickerSnapshot>
-  /** Create a group owned by the active session. */
+  /** Create a global group and join the active session. */
   create(sessionId: string, name: string, signal?: AbortSignal): Promise<GroupSnapshot>
-  /** Rename a group owned by the active session. */
+  /** Rename one global group. */
   rename(sessionId: string, groupId: string, name: string, signal?: AbortSignal): Promise<GroupSnapshot>
-  /** Delete a group owned by the active session. */
+  /** Delete one global group. */
   remove(sessionId: string, groupId: string, signal?: AbortSignal): Promise<GroupSnapshot>
-  /** Add a member to a group owned by the active session. */
+  /** Add one member to a global group. */
   addMember(sessionId: string, groupId: string, targetSessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
-  /** Remove a member from a group owned by the active session. */
+  /** Remove one member from a global group. */
   removeMember(sessionId: string, groupId: string, targetSessionId: string, signal?: AbortSignal): Promise<GroupSnapshot>
   /** Move the active session into a group it owns, or clear it. */
   assign(sessionId: string, groupId: string | null, signal?: AbortSignal): Promise<void>
+}
+
+/**
+ * Global session-group board operations. Every method is group-scoped; none
+ * reads or writes a session identity, so the board never depends on which
+ * conversation happens to be open.
+ */
+export interface GroupBoardApi {
+  /** Read the board of one group, defaulting to the Host's first group. */
+  board(groupId?: string, signal?: AbortSignal): Promise<GroupBoardSnapshot>
+  /** Known sessions outside the group, with their current group metadata. */
+  candidates(groupId: string, signal?: AbortSignal): Promise<GroupBoardCandidates>
+  /** Full detail of one entry in one session column. */
+  entry(groupId: string, sessionId: string, entryId: string, signal?: AbortSignal): Promise<GroupBoardEntryDetail>
+  /** One older page from a single column. */
+  column(groupId: string, sessionId: string, before?: string, signal?: AbortSignal): Promise<GroupBoardColumnPage>
+  /** Resolve with the next revision once any activity or group mutation lands. */
+  wait(revision: number, signal?: AbortSignal): Promise<number>
+  /** Create an empty group from a name and return the refreshed board. */
+  createGroup(name: string, signal?: AbortSignal): Promise<GroupBoardSnapshot>
+  /** Rename one group and return the refreshed board. */
+  renameGroup(groupId: string, name: string, signal?: AbortSignal): Promise<GroupBoardSnapshot>
+  /** Delete one group; its members become ungrouped and keep their data. */
+  deleteGroup(groupId: string, signal?: AbortSignal): Promise<GroupBoardSnapshot>
+  /** Move one or more sessions into a group and return the refreshed board. */
+  addMembers(groupId: string, sessionIds: readonly string[], signal?: AbortSignal): Promise<GroupBoardSnapshot>
+  /** Remove one member from a group and return the refreshed board. */
+  removeMember(groupId: string, sessionId: string, signal?: AbortSignal): Promise<GroupBoardSnapshot>
 }
 
 /** Endpoint names the Host's Remote service publishes. */
@@ -176,6 +209,16 @@ const ENDPOINTS = {
   addGroupMember: 'contextGate/addGroupMember',
   removeGroupMember: 'contextGate/removeGroupMember',
   assignSessionGroup: 'contextGate/assignSessionGroup',
+  groupBoard: 'contextGate/groupBoard',
+  groupBoardCandidates: 'contextGate/groupBoardCandidates',
+  groupBoardEntry: 'contextGate/groupBoardEntry',
+  groupBoardColumn: 'contextGate/groupBoardColumn',
+  groupBoardWait: 'contextGate/groupBoardWait',
+  boardCreateGroup: 'contextGate/boardCreateGroup',
+  boardRenameGroup: 'contextGate/boardRenameGroup',
+  boardDeleteGroup: 'contextGate/boardDeleteGroup',
+  boardAddMembers: 'contextGate/boardAddMembers',
+  boardRemoveMember: 'contextGate/boardRemoveMember',
 } as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -343,11 +386,14 @@ function isTimerSnapshot(value: unknown): value is TimerSnapshot {
 }
 
 function isGroup(value: unknown): value is SessionGroup & { readonly members: readonly unknown[] } {
+  // Groups are ownerless: an older Host may still send `ownerSessionId`, but
+  // the client never relies on it. Membership is the only identity that matters.
   return isRecord(value)
     && typeof value['id'] === 'string'
     && typeof value['name'] === 'string'
-    && typeof value['ownerSessionId'] === 'string'
+    && (value['ownerSessionId'] === undefined || typeof value['ownerSessionId'] === 'string')
     && Array.isArray(value['memberSessionIds'])
+    && value['memberSessionIds'].every(sessionId => typeof sessionId === 'string')
     && Array.isArray(value['members'])
 }
 
@@ -358,7 +404,7 @@ function isGroupSnapshot(value: unknown): value is GroupSnapshot {
     && Object.values(value['sessionGroup']).every(groupId => typeof groupId === 'string')
 }
 
-function isGroupOption(value: unknown): boolean {
+function isGroupOption(value: unknown): value is GroupOption {
   return isRecord(value) && typeof value['id'] === 'string' && typeof value['name'] === 'string'
 }
 
@@ -367,6 +413,182 @@ function isGroupPickerSnapshot(value: unknown): value is GroupPickerSnapshot {
     && Array.isArray(value['options']) && value['options'].every(isGroupOption)
     && isOptionalString(value['selectedGroupId'])
     && isOptionalString(value['ownedGroupId'])
+}
+
+const ENTRY_KINDS: readonly GroupBoardEntryKind[] = [
+  'human-input', 'external-input', 'cross-session-input', 'turn-input', 'time-event', 'trigger-event',
+  'system-input', 'assistant-output', 'session-send', 'session-create', 'definition-create', 'turn-end', 'event-created',
+]
+const FLOW_KINDS: readonly GroupBoardFlowKind[] = ['session-send', 'turn', 'event-create', 'session-create']
+
+function isEntryKind(value: unknown): value is GroupBoardEntryKind {
+  return typeof value === 'string' && (ENTRY_KINDS as readonly string[]).includes(value)
+}
+
+function isFlowKind(value: unknown): value is GroupBoardFlowKind {
+  return typeof value === 'string' && (FLOW_KINDS as readonly string[]).includes(value)
+}
+
+function isBoardPeer(value: unknown): value is GroupBoardPeer {
+  return isRecord(value)
+    && typeof value['sessionId'] === 'string'
+    && isOptionalString(value['title'])
+}
+
+function isBoardPeers(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isBoardPeer)
+}
+
+function isGroupBoardDetailRef(value: unknown): value is GroupBoardDetailRef {
+  if (!isRecord(value)) return false
+  switch (value['kind']) {
+    case 'session-event':
+      return typeof value['sessionId'] === 'string' && isFiniteNumber(value['seq'])
+    case 'definition':
+      return typeof value['sessionId'] === 'string'
+        && (value['definitionKind'] === 'timer' || value['definitionKind'] === 'absence' || value['definitionKind'] === 'rule')
+        && typeof value['definitionId'] === 'string'
+    case 'event-log':
+      return typeof value['sessionId'] === 'string' && typeof value['eventId'] === 'string'
+    default:
+      return false
+  }
+}
+
+function isGroupBoardEntry(value: unknown): value is GroupBoardEntry {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['sessionId'] === 'string'
+    && isFiniteNumber(value['at'])
+    && isEntryKind(value['kind'])
+    && typeof value['preview'] === 'string'
+    && (value['source'] === undefined || isBoardPeer(value['source']))
+    && (value['targets'] === undefined || isBoardPeers(value['targets']))
+    && (value['status'] === undefined || value['status'] === 'ok' || value['status'] === 'pending' || value['status'] === 'failed')
+    && isGroupBoardDetailRef(value['detailRef'])
+}
+
+function isGroupBoardFlow(value: unknown): value is GroupBoardFlow {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && isFlowKind(value['kind'])
+    && typeof value['fromSessionId'] === 'string'
+    && typeof value['toSessionId'] === 'string'
+    && typeof value['fromEntryId'] === 'string'
+    && typeof value['toEntryId'] === 'string'
+    && isFiniteNumber(value['at'])
+    && (value['ok'] === undefined || typeof value['ok'] === 'boolean')
+}
+
+function isGroupBoardSchedule(value: unknown): value is GroupBoardSchedule {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && (value['kind'] === 'timer' || value['kind'] === 'rule' || value['kind'] === 'absence')
+    && typeof value['name'] === 'string'
+    && typeof value['scheduleText'] === 'string'
+    && typeof value['enabled'] === 'boolean'
+    && (value['dueAt'] === undefined || isFiniteNumber(value['dueAt']))
+    && isOptionalString(value['contentPreview'])
+}
+
+function isGroupBoardTriggerSubscription(value: unknown): value is GroupBoardTriggerSubscription {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && (value['kind'] === 'context' || value['kind'] === 'rule' || value['kind'] === 'turn')
+    && typeof value['name'] === 'string'
+    && typeof value['enabled'] === 'boolean'
+    && isOptionalString(value['description'])
+    && (value['delivery'] === undefined || value['delivery'] === 'direct' || value['delivery'] === 'queue')
+    && (value['wake'] === undefined || typeof value['wake'] === 'boolean')
+    && (value['sources'] === undefined || isBoardPeers(value['sources']))
+}
+
+function isGroupBoardTrigger(value: unknown): value is GroupBoardTrigger {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['kind'] === 'string'
+    && typeof value['name'] === 'string'
+    && typeof value['summary'] === 'string'
+    && isFiniteNumber(value['at'])
+    && (value['source'] === undefined || isBoardPeer(value['source']))
+    && (value['status'] === undefined || value['status'] === 'ok' || value['status'] === 'failed')
+}
+
+function isGroupBoardColumn(value: unknown): value is GroupBoardColumn {
+  return isRecord(value)
+    && typeof value['sessionId'] === 'string'
+    && typeof value['title'] === 'string'
+    && typeof value['running'] === 'boolean'
+    && isFiniteNumber(value['latestActivityAt'])
+    && Array.isArray(value['entries']) && value['entries'].every(isGroupBoardEntry)
+    && typeof value['hasMore'] === 'boolean'
+    && (value['context'] === undefined
+      || (isRecord(value['context']) && isFiniteNumber(value['context']['subscribed']) && isFiniteNumber(value['context']['backlog'])))
+    && (value['nextTimeEvent'] === undefined || isGroupBoardSchedule(value['nextTimeEvent']))
+    && (value['lastTriggerEvent'] === undefined || isGroupBoardTrigger(value['lastTriggerEvent']))
+    && Array.isArray(value['triggerEvents']) && value['triggerEvents'].every(isGroupBoardTriggerSubscription)
+    && Array.isArray(value['timeEvents']) && value['timeEvents'].every(isGroupBoardSchedule)
+}
+
+function isSessionGroupValue(value: unknown): value is SessionGroup {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['name'] === 'string'
+    && (value['ownerSessionId'] === undefined || typeof value['ownerSessionId'] === 'string')
+    && Array.isArray(value['memberSessionIds']) && value['memberSessionIds'].every(sessionId => typeof sessionId === 'string')
+    && isFiniteNumber(value['createdAt'])
+    && isFiniteNumber(value['updatedAt'])
+}
+
+function isGroupBoardSnapshot(value: unknown): value is GroupBoardSnapshot {
+  return isRecord(value)
+    && Array.isArray(value['groups']) && value['groups'].every(isGroupOption)
+    && (value['group'] === undefined || isSessionGroupValue(value['group']))
+    && Array.isArray(value['columns']) && value['columns'].every(isGroupBoardColumn)
+    && Array.isArray(value['flows']) && value['flows'].every(isGroupBoardFlow)
+    && isFiniteNumber(value['revision'])
+    && isFiniteNumber(value['serverNow'])
+}
+
+function isGroupBoardColumnPage(value: unknown): value is GroupBoardColumnPage {
+  return isRecord(value)
+    && typeof value['sessionId'] === 'string'
+    && Array.isArray(value['entries']) && value['entries'].every(isGroupBoardEntry)
+    && typeof value['hasMore'] === 'boolean'
+    && isOptionalString(value['next'])
+}
+
+function isSessionInfo(value: unknown): value is SessionInfo {
+  return isRecord(value)
+    && typeof value['sessionId'] === 'string'
+    && typeof value['running'] === 'boolean'
+    && typeof value['blank'] === 'boolean'
+    && isFiniteNumber(value['updatedAt'])
+    && isOptionalString(value['title'])
+    && isOptionalString(value['cwd'])
+    && isOptionalString(value['groupId'])
+    && isOptionalString(value['groupName'])
+    && isOptionalString(value['createdBySessionId'])
+}
+
+function isGroupBoardCandidates(value: unknown): value is GroupBoardCandidates {
+  return isRecord(value)
+    && typeof value['groupId'] === 'string'
+    && Array.isArray(value['sessions']) && value['sessions'].every(isSessionInfo)
+}
+
+function isGroupBoardJson(value: unknown): value is GroupBoardJson {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isGroupBoardJson)
+  return isRecord(value) && Object.values(value).every(isGroupBoardJson)
+}
+
+function isGroupBoardEntryDetail(value: unknown): value is GroupBoardEntryDetail {
+  return isRecord(value)
+    && isGroupBoardEntry(value['entry'])
+    && isOptionalString(value['text'])
+    && (value['raw'] === undefined || isGroupBoardJson(value['raw']))
 }
 
 function isTurnListSnapshot(value: unknown): value is TurnListSnapshot {
@@ -631,4 +853,73 @@ export function createGroupApi(rpc: Pick<ClientConnectionRpc, 'call'>): GroupApi
       await invoke(ENDPOINTS.assignSessionGroup, { sessionId, groupId }, signal)
     },
   }
+}
+
+/** One board adapter per Connection RPC handle; the board is not session-bound. */
+const boardApiCache = new WeakMap<object, GroupBoardApi>()
+
+/**
+ * Bind the global session-group board to one Connection RPC caller.
+ * @param rpc - the Connection handle's RPC face.
+ * @returns the board adapter.
+ */
+export function createGroupBoardApi(rpc: Pick<ClientConnectionRpc, 'call'>): GroupBoardApi {
+  const cached = boardApiCache.get(rpc as object)
+  if (cached !== undefined) return cached
+  async function invoke(endpoint: string, args: object, signal?: AbortSignal): Promise<unknown> {
+    const result = await rpc.call('/api', endpoint, { args }, signal)
+    signal?.throwIfAborted()
+    if (!result.ok) throw new ContextGateRemoteError(result.error.code, result.error.message)
+    return result.value
+  }
+  function snapshot(value: unknown): GroupBoardSnapshot {
+    if (!isGroupBoardSnapshot(value)) throw new Error('context-gate/invalid-board-response')
+    return value
+  }
+  const api: GroupBoardApi = {
+    async board(groupId, signal) {
+      return snapshot(await invoke(ENDPOINTS.groupBoard, groupId === undefined ? {} : { groupId }, signal))
+    },
+    async candidates(groupId, signal) {
+      const value = await invoke(ENDPOINTS.groupBoardCandidates, { groupId }, signal)
+      if (!isGroupBoardCandidates(value)) throw new Error('context-gate/invalid-board-candidates-response')
+      return value
+    },
+    async entry(groupId, sessionId, entryId, signal) {
+      const value = await invoke(ENDPOINTS.groupBoardEntry, { groupId, sessionId, entryId }, signal)
+      if (!isGroupBoardEntryDetail(value)) throw new Error('context-gate/invalid-board-entry-response')
+      return value
+    },
+    async column(groupId, sessionId, before, signal) {
+      const value = await invoke(
+        ENDPOINTS.groupBoardColumn,
+        before === undefined ? { groupId, sessionId } : { groupId, sessionId, before },
+        signal,
+      )
+      if (!isGroupBoardColumnPage(value)) throw new Error('context-gate/invalid-board-column-response')
+      return value
+    },
+    async wait(revision, signal) {
+      const value = await invoke(ENDPOINTS.groupBoardWait, { revision }, signal)
+      if (!isFiniteNumber(value)) throw new Error('context-gate/invalid-board-wait-response')
+      return value
+    },
+    async createGroup(name, signal) {
+      return snapshot(await invoke(ENDPOINTS.boardCreateGroup, { name }, signal))
+    },
+    async renameGroup(groupId, name, signal) {
+      return snapshot(await invoke(ENDPOINTS.boardRenameGroup, { groupId, name }, signal))
+    },
+    async deleteGroup(groupId, signal) {
+      return snapshot(await invoke(ENDPOINTS.boardDeleteGroup, { groupId }, signal))
+    },
+    async addMembers(groupId, sessionIds, signal) {
+      return snapshot(await invoke(ENDPOINTS.boardAddMembers, { groupId, sessionIds }, signal))
+    },
+    async removeMember(groupId, sessionId, signal) {
+      return snapshot(await invoke(ENDPOINTS.boardRemoveMember, { groupId, sessionId }, signal))
+    },
+  }
+  boardApiCache.set(rpc as object, api)
+  return api
 }

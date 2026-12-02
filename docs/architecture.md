@@ -262,6 +262,7 @@ ElyH 的时间事件不使用原生 schedule；它由 Context Gate 自己的 tim
 - [扩展组件架构](architecture/elyh-plugin-architecture.zh.md) / [PNG](architecture/elyh-plugin-architecture.png)
 - [上下文事件门](architecture/elyh-context-gate.zh.md)
 - [ElyH 会话群组](architecture/elyh-session-groups.zh.md)
+- [ElyH 会话群组看板](architecture/elyh-session-group-board.zh.md)
 - [插件文档索引](plugins/README.md)
 - [能力关系](architecture/elyh-capability-relationships.html) / [PNG](architecture/elyh-capability-relationships.png)
 - [用例图](architecture/elyh-usecase.html) / [PNG](architecture/elyh-usecase.png)

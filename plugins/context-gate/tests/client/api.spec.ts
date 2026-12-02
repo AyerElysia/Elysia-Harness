@@ -141,4 +141,22 @@ describe('group Remote adapter', () => {
     const api = createGroupApi(rpc)
     await expect(api.picker('s1')).rejects.toThrow('context-gate/invalid-group-picker-response')
   })
+
+  it('accepts ownerless group and picker payloads', async () => {
+    const picker = { options: [{ id: 'g1', name: '团队' }], selectedGroupId: 'g1' }
+    const groups = {
+      groups: [{
+        id: 'g1', name: '团队', memberSessionIds: ['s1'], createdAt: 1, updatedAt: 2,
+        members: [{ sessionId: 's1', running: false, blank: false, updatedAt: 2 }],
+      }],
+      sessionGroup: { s1: 'g1' },
+    }
+    const { rpc } = fakeRpc(call => ({
+      ok: true,
+      value: call.endpoint === 'contextGate/groupPicker' ? picker : groups,
+    }))
+    const api = createGroupApi(rpc)
+    expect(await api.picker('s1')).toEqual(picker)
+    expect((await api.groups('s1')).groups[0]?.name).toBe('团队')
+  })
 })

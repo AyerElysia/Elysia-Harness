@@ -1,6 +1,6 @@
 # ElyH 插件文档索引
 
-> 状态：2026-11-29。每个 ElyH 插件一份独立文档；开发约束见
+> 状态：2026-12-02。每个 ElyH 插件一份独立文档；开发约束见
 > [插件开发规范](../architecture/elyh-plugin-spec.zh.md)。
 >
 > 本文解决两个问题：
@@ -12,7 +12,7 @@
 | 插件 | 包名 | 当前状态 | 角色 | 管理插件 | 支持 standalone |
 |---|---|---|---|---|---|
 | [VillV-Helix](villv-helix.zh.md) | `@elysia/villv-helix` | 当前启用 | 工具面 / 门禁 / 工具面板 | 无 | 否 |
-| [Context-Gate](context-gate.zh.md) | `@elysia/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组 | 自身是 manager | 作为 manager 独立可用 |
+| [Context-Gate](context-gate.zh.md) | `@elysia/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
 | [Mobius-Infinity](mobius-infinity.zh.md) | `@elysia/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
 | [Channel-IM](channel-im.zh.md) | `@elysia/channel-im` | 规划 | QQ / KOOK / 飞书入站与出站 | Context-Gate | 是 |
 | [Ayla-Channel](ayla-channel.zh.md) | `@elysia/ayla-channel` | 规划 | Ayla 入站与出站 | Context-Gate | 是 |
@@ -147,7 +147,7 @@ Channel-IM / Ayla-Channel
 ```
 
 Session-Communication 和 Event-Scripts 已合并进 Context-Gate，不再是独立包。
-完整的群组模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)。
+完整的会话群组模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)。
 
 ## 6. 每插件文档模板
 

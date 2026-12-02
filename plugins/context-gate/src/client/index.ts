@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import { createContextGateApi, createGroupApi, type GroupApi } from './api.ts'
+import { createContextGateApi, createGroupApi, createGroupBoardApi, type GroupApi } from './api.ts'
 import { NS, en, zh, type ContextGateLocaleKey } from './locales.ts'
 import { ContextGatePage, type ContextGatePageInjected } from './ContextGatePage.tsx'
 import type { PanelTab } from './ContextGateView.tsx'
@@ -65,13 +65,58 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'context-gate: dictionaries')
   const t = ctx.locale.bind(NS)
   const groupApi = createGroupApi(rpc)
+  const boardApi = createGroupBoardApi(rpc)
   const panelId = 'session-groups' as MainPanelId
+
+  /** Open one session's conversation from the column header. */
+  const openSession = (sessionId: string): void => {
+    const workspace = ctx.get('uiWorkspace', false) as { openSession?(target: string): void } | undefined
+    workspace?.openSession?.(sessionId)
+  }
+
+  // Best-effort manage navigation: retain/open the session, activate the
+  // ContextGate target on its Conversation binding, then click the visible tab
+  // because the shell's tab selection lives in its own store and is not a
+  // public service method. Missing services leave the board fully usable and
+  // simply omit the manage buttons.
+  const manageSession = (sessionId: string, tab: 'events' | 'timers'): void => {
+    const workspace = ctx.get('uiWorkspace', false) as { openSession?(target: string): void } | undefined
+    workspace?.openSession?.(sessionId)
+    const conversation = ctx.get('uiConversation', false) as {
+      binding?(target: string): { activate?(viewId: string): unknown } | undefined
+    } | undefined
+    try {
+      conversation?.binding?.(sessionId)?.activate?.(tab === 'events' ? 'context-gate-events' : 'context-gate-timers')
+    } catch (error: unknown) {
+      // A missing conversation binding is not fatal to the board; the session
+      // still opens and the user can pick the tab manually.
+    }
+    const label = tab === 'events' ? t('tabEvents') : t('tabTimers')
+    const clickTab = (attempt: number): void => {
+      const targetTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find(element => element.textContent?.trim() === label)
+      if (targetTab !== undefined) {
+        targetTab.click()
+        return
+      }
+      if (attempt < 20) setTimeout(() => { clickTab(attempt + 1) }, 50)
+    }
+    setTimeout(() => { clickTab(0) }, 0)
+  }
 
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
     key: panelId,
     locale: NS,
-    inject: (): { readonly api: GroupApi } => ({ api: groupApi }),
+    inject: (): {
+      readonly api: ReturnType<typeof createGroupBoardApi>
+      readonly manageSession: (sessionId: string, tab: 'events' | 'timers') => void
+      readonly openSession: (sessionId: string) => void
+    } => ({
+      api: boardApi,
+      manageSession,
+      openSession,
+    }),
   }, GroupPage))
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',

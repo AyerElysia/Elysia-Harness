@@ -1,6 +1,11 @@
 /**
- * ElyH session groups: one group per session, owner-managed membership, and
- * the cross-session boundary every session tool and targeted definition uses.
+ * ElyH session groups: ownerless global collections of sessions, the
+ * membership boundary every session tool and targeted definition uses.
+ *
+ * A group has no owner or administrator. Any board action may manage any
+ * group; a session belongs to at most one group and may be moved between them.
+ * Existing persisted documents may still carry an `ownerSessionId`; it is
+ * ignored on read and never written again.
  *
  * @module @elysia/context-gate/groups
  */
@@ -26,7 +31,7 @@ export class GroupService {
   /** @param store - the shared gate document. */
   constructor(private readonly store: ContextGateStore) {}
 
-  /** Every group the session owns or belongs to. */
+  /** Every group the session belongs to (at most one). */
   forSession(sessionId: string): readonly SessionGroup[] {
     return this.store.groupsFor(sessionId)
   }
@@ -79,25 +84,15 @@ export class GroupService {
   /** Picker payload for one session: every joinable group plus its current membership. */
   picker(sessionId: string): GroupPickerSnapshot {
     const selectedGroupId = this.store.groupOf(sessionId)
-    const selectedGroup = selectedGroupId === undefined ? undefined : this.store.group(selectedGroupId)
-    const ownedGroupId = selectedGroup?.ownerSessionId === sessionId ? selectedGroupId : undefined
     return {
       options: this.options(),
       ...(selectedGroupId === undefined ? {} : { selectedGroupId }),
-      ...(ownedGroupId === undefined ? {} : { ownedGroupId }),
     }
   }
 
-  /** Snapshot limited to groups the caller owns or belongs to. */
-  snapshotFor(sessionId: string): GroupSnapshot {
-    const visible = new Set(this.store.groupsFor(sessionId).map(group => group.id))
-    const all = this.snapshot()
-    return {
-      groups: all.groups.filter(group => visible.has(group.id)),
-      sessionGroup: Object.fromEntries(
-        Object.entries(this.store.groupMap()).filter(([, groupId]) => visible.has(groupId)),
-      ),
-    }
+  /** Snapshot for the management page: every global group and its members. */
+  snapshotFor(_sessionId: string): GroupSnapshot {
+    return this.snapshot()
   }
 
   /** Snapshot used by the management page; includes every group. */
@@ -118,79 +113,47 @@ export class GroupService {
     }
   }
 
-  /** Create one group owned by the caller. */
-  async create(ownerSessionId: string, name: string): Promise<SessionGroup> {
-    const existing = this.store.groupOf(ownerSessionId)
-    if (existing !== undefined) {
-      throw new ContextGateError('GROUP_INVALID', 'a session may belong to at most one session group', {
-        sessionId: ownerSessionId,
-        groupId: existing,
-      })
-    }
-    // A session that owns a group it no longer belongs to (a document written by
-    // an older build) still counts as associated: it must delete that group
-    // first, otherwise it would own two groups at once.
-    const owned = this.store.groups().find(group => group.ownerSessionId === ownerSessionId)
-    if (owned !== undefined) {
-      throw new ContextGateError('GROUP_INVALID', 'the session still owns a session group; delete it before creating another', {
-        sessionId: ownerSessionId,
-        groupId: owned.id,
-      })
-    }
-    return await this.store.createGroup(ownerSessionId, normalizeGroupName(name), Date.now())
+  /**
+   * Create one global group and join the caller to it. A caller already in
+   * another group is moved out of it, preserving the one-group invariant.
+   */
+  async create(sessionId: string, name: string): Promise<SessionGroup> {
+    const group = await this.store.createGroup(normalizeGroupName(name), Date.now())
+    return await this.store.addGroupMember(group.id, sessionId, Date.now())
   }
 
-  /** Rename one group; owner only. */
-  async rename(actorSessionId: string, groupId: string, name: string): Promise<SessionGroup> {
-    this.requireOwner(actorSessionId, groupId)
+  /** Rename one group. Every board caller may rename any group. */
+  async rename(_actorSessionId: string, groupId: string, name: string): Promise<SessionGroup> {
+    this.requireGroup(groupId)
     return await this.store.renameGroup(groupId, normalizeGroupName(name), Date.now())
   }
 
-  /** Add one member; owner only. A session may belong to at most one group. */
-  async addMember(actorSessionId: string, groupId: string, targetSessionId: string): Promise<SessionGroup> {
-    this.requireOwner(actorSessionId, groupId)
-    if (targetSessionId === '') throw new ContextGateError('GROUP_INVALID', 'target session id must not be blank')
-    const current = this.store.groupOf(targetSessionId)
-    if (current !== undefined && current !== groupId) {
-      throw new ContextGateError('GROUP_INVALID', 'a session may belong to at most one session group', {
-        sessionId: targetSessionId,
-        groupId: current,
-      })
+  /** Add one member, moving it out of any previous group and into the target group. */
+  async addMember(_actorSessionId: string, groupId: string, targetSessionId: string): Promise<SessionGroup> {
+    this.requireGroup(groupId)
+    if (typeof targetSessionId !== 'string' || targetSessionId.trim() === '') {
+      throw new ContextGateError('GROUP_INVALID', 'target session id must not be blank')
     }
     return await this.store.addGroupMember(groupId, targetSessionId, Date.now())
   }
 
-  /** Remove one member; owner only. The owner leaves by deleting the group. */
-  async removeMember(actorSessionId: string, groupId: string, targetSessionId: string): Promise<void> {
-    const group = this.requireOwner(actorSessionId, groupId)
-    if (targetSessionId === group.ownerSessionId) {
-      throw new ContextGateError('GROUP_INVALID', 'the group owner cannot be removed; delete the group instead', {
-        sessionId: targetSessionId,
-        groupId,
-      })
-    }
+  /** Remove one member from a group; the session becomes ungrouped. */
+  async removeMember(_actorSessionId: string, groupId: string, targetSessionId: string): Promise<void> {
+    this.requireGroup(groupId)
     await this.store.removeGroupMember(groupId, targetSessionId, Date.now())
   }
 
-  /** Delete one group; members become ungrouped. Owner only. */
-  async deleteGroup(actorSessionId: string, groupId: string): Promise<void> {
-    this.requireOwner(actorSessionId, groupId)
+  /** Delete one group; every member becomes ungrouped and keeps its own data. */
+  async deleteGroup(_actorSessionId: string, groupId: string): Promise<void> {
+    this.requireGroup(groupId)
     await this.store.deleteGroup(groupId)
   }
 
   /**
-   * Move the caller's own session directly into a group it may join, or clear
-   * its membership.
-   *
-   * Membership rule: only a session may change its own group, and it may switch
-   * straight from one existing group to another without clearing to 无群组
-   * first. Joining never requires ownership of the target group.
-   *
-   * Group-owner leave rule: when the caller owns its current group, leaving
-   * hands ownership to the earliest-joined remaining member, so the group stays
-   * manageable and is never left ownerless. A group the caller alone belonged to
-   * is deleted, exactly as if its last member had deleted it. Management of
-   * *other* members stays owner-only; this method never moves another session.
+   * Move the caller's own session directly into a group, or clear its
+   * membership. Joined groups need no ownership: any existing group is
+   * joinable, and switching straight between groups needs no intermediate
+   * ungrouped state.
    * @param sessionId - the session changing its own membership.
    * @param groupId - target group identity, or null to leave every group.
    * @throws `GROUP_UNKNOWN` when the target group does not exist.
@@ -199,23 +162,12 @@ export class GroupService {
     const current = this.store.groupOf(sessionId)
     if (groupId === null) {
       if (current === undefined) return
-      await this.store.assignSessionGroup(sessionId, null, Date.now())
+      await this.store.removeSessionFromAnyGroup(sessionId, Date.now())
       return
     }
     if (current === groupId) return
     // Validate before writing so an unknown target leaves the current membership intact.
     this.requireGroup(groupId)
-    await this.store.assignSessionGroup(sessionId, groupId, Date.now())
-  }
-
-  /** Owner-only group mutation guard. */
-  private requireOwner(actorSessionId: string, groupId: string): SessionGroup {
-    const group = this.requireGroup(groupId)
-    if (group.ownerSessionId !== actorSessionId) {
-      throw new ContextGateError('GROUP_FORBIDDEN', 'only the group owner may manage it', {
-        sessionId: actorSessionId, groupId,
-      })
-    }
-    return group
+    await this.store.addGroupMember(groupId, sessionId, Date.now())
   }
 }

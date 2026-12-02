@@ -1,7 +1,9 @@
 /**
- * Session-group management page and the compact new-conversation group
- * picker. The picker mirrors the official workspace chip: one row-height
- * control, a menu for the groups, and creation only after an explicit choice.
+ * Session-group surfaces. `GroupPage` is the global, ownerless board: it reads
+ * one group snapshot at a time, long-polls for revisions, and owns every
+ * mutation and dialog. It never reads a current session or a session store.
+ * `GroupPicker` and `GroupTracker` remain for the new-conversation hero and
+ * the conversation header, where membership of the creating session matters.
  *
  * @module @elysia/context-gate/client/GroupPage
  */
@@ -12,18 +14,71 @@ import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconPlusOutlineRegular, Menu,
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { GroupApi } from './api.ts'
-import type { GroupPickerSnapshot, GroupSnapshot } from '../types.ts'
+import type { GroupApi, GroupBoardApi } from './api.ts'
+import type { GroupPickerSnapshot } from '../types.ts'
+import type {
+  GroupBoardColumn, GroupBoardEntry, GroupBoardEntryDetail, GroupBoardSnapshot,
+} from '../group-board-types.ts'
+import type { SessionInfo } from '../types.ts'
 import type { ContextGateTranslate } from './ContextGateView.tsx'
 import { describeFailure } from './errors.ts'
 import { currentSession, groupedSession, refreshSessionGroup, setGroupRefresher } from './session-state.ts'
 import { SessionGroupIcon } from './SessionGroupIcon.tsx'
+import {
+  AddMemberDialog, CreateGroupDialog, DeleteGroupDialog, GroupBoard, RenameGroupDialog, type BoardMember,
+} from './GroupBoard.tsx'
+import { GroupBoardDetail } from './GroupBoardDetail.tsx'
 import css from './ContextGatePage.module.css'
 
 /** Menu id for the explicit "no group" row. */
 const NO_GROUP = '::no-group'
 /** Menu id for the creation row pinned below the list. */
 const CREATE_GROUP = '::create-group'
+/** The exclusive older-page cursor is an event entry's seq, when one exists. */
+function oldestEntrySeq(entries: readonly GroupBoardEntry[]): string | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const ref = entries[index]?.detailRef
+    if (ref?.kind === 'session-event') return String(ref.seq)
+  }
+  return undefined
+}
+/** Local key that remembers the last viewed board. */
+const STORAGE_KEY = 'elyh.context-gate.board.group'
+/** Local key for system-prompt card visibility; hidden by default. */
+const SHOW_SYSTEM_KEY = 'elyh.context-gate.board.showSystem'
+
+function readStoredGroup(): string | undefined {
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+function writeStoredGroup(groupId: string | undefined): void {
+  try {
+    if (groupId === undefined) window.localStorage.removeItem(STORAGE_KEY)
+    else window.localStorage.setItem(STORAGE_KEY, groupId)
+  } catch {
+    // Private mode or a blocked storage partition keeps the in-memory choice.
+  }
+}
+
+function readStoredShowSystem(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_SYSTEM_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeStoredShowSystem(show: boolean): void {
+  try {
+    window.localStorage.setItem(SHOW_SYSTEM_KEY, show ? '1' : '0')
+  } catch {
+    // Private mode or a blocked storage partition keeps the in-memory choice.
+  }
+}
 
 /** Renderless tracker that feeds the active Session and its group membership. */
 export function GroupTracker({ api, sessionId, t, useSessions }: {
@@ -59,8 +114,8 @@ export function GroupTracker({ api, sessionId, t, useSessions }: {
     return () => {
       alive = false
       setGroupRefresher(() => {})
-      // Keep currentSession for the group page: opening the sidebar panel
-      // unmounts this tracker, but the panel still manages this session.
+      // Keep currentSession for conversation tabs: opening the sidebar panel
+      // unmounts this tracker, while the board reads no session identity.
     }
   }, [api, sessionId, activeMain])
   return (
@@ -70,8 +125,7 @@ export function GroupTracker({ api, sessionId, t, useSessions }: {
   )
 }
 
-/** New-conversation and management-page group picker: one compact chip, menu,
- * and one-line creation. */
+/** New-conversation group picker: one compact chip and one-line creation. */
 export function GroupPicker({ api, sessionId, t, onChange }: {
   readonly api: GroupApi
   readonly sessionId: string
@@ -135,19 +189,12 @@ export function GroupPicker({ api, sessionId, t, onChange }: {
 
   const items: MenuEntry[] = [
     { type: 'label', id: 'context-gate-group-label', text: t('groupPickerLabel') },
+    { id: NO_GROUP, label: t('groupNone') },
   ]
-  if (snapshot?.ownedGroupId !== undefined) {
-    items.push({ type: 'label', id: 'context-gate-group-owner-hint', text: t('groupOwnerLeaveHint') })
-  }
-  items.push({ id: NO_GROUP, label: t('groupNone') })
   if (options.length > 0) {
     items.push({ type: 'separator', id: 'context-gate-group-separator' })
     for (const option of options) {
-      items.push({
-        id: option.id,
-        label: option.name,
-        icon: <SessionGroupIcon />,
-      })
+      items.push({ id: option.id, label: option.name, icon: <SessionGroupIcon /> })
     }
   }
 
@@ -239,7 +286,7 @@ export function GroupPicker({ api, sessionId, t, onChange }: {
             id: CREATE_GROUP,
             label: t('groupCreate'),
             icon: <IconPlusOutlineRegular size={16} />,
-            disabled: busy || selectedGroupId !== undefined,
+            disabled: busy,
           }]}
           selectedId={selectedGroupId ?? NO_GROUP}
           onSelect={(id) => {
@@ -268,158 +315,358 @@ export function GroupPicker({ api, sessionId, t, onChange }: {
   )
 }
 
-/** Sidebar main panel that manages session groups. */
-export function GroupPage({ api, t, useSessions }: {
-  readonly api: GroupApi
-  readonly t: ContextGateTranslate
-  readonly useSessions: PropsRuntime<'main'>['useSessions']
-}): ReactNode {
-  // `retainedBy.mainView` names the Session while the Conversation is mounted.
-  // Opening this panel unmounts it, so fall back to the tracker's retained id.
-  const retainedSessionId = useSessions(state => Object.values(state.byId)
-    .find(session => (session.retainedBy.mainView ?? 0) > 0)?.id) as string | undefined
-  const sessionId = retainedSessionId ?? currentSession.getSnapshot()
-  const [snapshot, setSnapshot] = useState<GroupSnapshot | undefined>(undefined)
-  const [member, setMember] = useState('')
-  const [failure, setFailure] = useState<string | undefined>(undefined)
-  const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState<string | undefined>(undefined)
-  const [renaming, setRenaming] = useState<{ readonly id: string; readonly value: string } | undefined>(undefined)
+type BoardDialog = 'create' | 'rename' | 'delete' | 'add'
 
-  // `surface` keeps the first read silent: a brand-new Conversation may not be
-  // Catalogue-visible yet, and an empty group list is not a failure. A real
-  // refusal is shown only after a gesture.
-  const load = useCallback(async (surface = false): Promise<void> => {
-    if (sessionId === undefined) return
+/** Global session-group board panel. */
+export function GroupPage({ api, t, manageSession, openSession }: {
+  readonly api: GroupBoardApi
+  readonly t: ContextGateTranslate
+  readonly manageSession?: ((sessionId: string, tab: 'events' | 'timers') => void) | undefined
+  readonly openSession?: ((sessionId: string) => void) | undefined
+}): ReactNode {
+  const [snapshot, setSnapshot] = useState<GroupBoardSnapshot | undefined>(undefined)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(() => readStoredGroup())
+  const [showSystem, setShowSystem] = useState<boolean>(() => readStoredShowSystem())
+  const [dialog, setDialog] = useState<BoardDialog | undefined>(undefined)
+  const [candidates, setCandidates] = useState<readonly SessionInfo[] | undefined>(undefined)
+  const [candidatesLoading, setCandidatesLoading] = useState(false)
+  const [candidatesError, setCandidatesError] = useState<string | undefined>(undefined)
+  const [activeEntry, setActiveEntry] = useState<GroupBoardEntry | undefined>(undefined)
+  const [detail, setDetail] = useState<GroupBoardEntryDetail | undefined>(undefined)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState<string | undefined>(undefined)
+  const [loadingOlder, setLoadingOlder] = useState<Readonly<Record<string, boolean>>>({})
+  const [cursors, setCursors] = useState<Readonly<Record<string, string | undefined>>>({})
+  const detailSeq = useRef(0)
+  const previousGroupId = useRef<string | undefined>(undefined)
+
+  const groupId = snapshot?.group?.id
+
+  const load = useCallback(async (requested: string | undefined, signal?: AbortSignal, surface = false): Promise<void> => {
     try {
-      setSnapshot(await api.groups(sessionId))
-    } catch (error: unknown) {
-      if (surface) setFailure(describeFailure(error, t))
+      const next = await api.board(requested, signal)
+      if (signal?.aborted === true) return
+      if (previousGroupId.current !== next.group?.id) {
+        previousGroupId.current = next.group?.id
+        setCursors({})
+      }
+      // Silent revision refreshes must not drop pages the user already loaded:
+      // keep entries older than the refreshed window, deduplicated by id.
+      setSnapshot(previous => {
+        if (previous === undefined || previous.group?.id !== next.group?.id) return next
+        return {
+          ...next,
+          columns: next.columns.map(column => {
+            const before = previous.columns.find(item => item.sessionId === column.sessionId)
+            if (before === undefined) return column
+            const nextIds = new Set(column.entries.map(item => item.id))
+            const oldestNext = column.entries[column.entries.length - 1]?.at ?? Number.POSITIVE_INFINITY
+            const older = before.entries.filter(item => !nextIds.has(item.id) && item.at < oldestNext)
+            if (older.length === 0) return column
+            return {
+              ...column,
+              entries: [...column.entries, ...older],
+              hasMore: column.hasMore || before.hasMore,
+            }
+          }),
+        }
+      })
+      setLoading(false)
+      setError(undefined)
+      if (next.group !== undefined) {
+        setSelectedGroupId(next.group.id)
+        writeStoredGroup(next.group.id)
+      }
+    } catch (caught: unknown) {
+      if (signal?.aborted === true) return
+      setLoading(false)
+      if (surface) setError(describeFailure(caught, t))
     }
-  }, [api, sessionId, t])
+  }, [api, t])
+
   useEffect(() => {
-    setSnapshot(undefined)
-    setFailure(undefined)
-    void load()
+    const controller = new AbortController()
+    void load(readStoredGroup(), controller.signal, true)
+    return () => { controller.abort() }
   }, [load])
 
-  const run = async (action: () => Promise<unknown>): Promise<void> => {
-    setBusy(true)
-    setFailure(undefined)
+  // Long poll the Host's revision so activity appears without a timer sweep.
+  useEffect(() => {
+    if (snapshot === undefined) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const revision = snapshot.revision
+    const tick = async (): Promise<void> => {
+      try {
+        const next = await api.wait(revision, controller.signal)
+        if (controller.signal.aborted) return
+        if (next === revision) {
+          timer = setTimeout(() => { void tick() }, 1000)
+          return
+        }
+        await load(snapshot.group?.id, controller.signal, false)
+      } catch {
+        if (controller.signal.aborted) return
+        timer = setTimeout(() => { void tick() }, 1500)
+      }
+    }
+    void tick()
+    return () => {
+      controller.abort()
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [api, load, snapshot])
+
+  const refreshCandidates = useCallback(async (id: string): Promise<void> => {
+    setCandidatesLoading(true)
+    setCandidatesError(undefined)
     try {
-      await action()
-      await load(true)
-      if (sessionId !== undefined) refreshSessionGroup(sessionId)
-    } catch (error: unknown) {
-      setFailure(describeFailure(error, t))
+      const result = await api.candidates(id)
+      setCandidates(result.sessions)
+    } catch (caught: unknown) {
+      setCandidatesError(describeFailure(caught, t))
+    } finally {
+      setCandidatesLoading(false)
+    }
+  }, [api, t])
+
+  const selectGroup = (id: string): void => {
+    setSelectedGroupId(id)
+    writeStoredGroup(id)
+    void load(id, undefined, true)
+  }
+
+  const createGroup = async (name: string): Promise<void> => {
+    const before = new Set(snapshot?.groups.map(group => group.id) ?? [])
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await api.createGroup(name)
+      setSnapshot(next)
+      setLoading(false)
+      // The Host selects the created group in its reply; fall back to diffing
+      // group ids so a newer Host that keeps the old selection still lands on it.
+      const created = next.group ?? next.groups.find(group => !before.has(group.id))
+      if (created !== undefined) {
+        setSelectedGroupId(created.id)
+        writeStoredGroup(created.id)
+        if (next.group?.id !== created.id) setSnapshot(await api.board(created.id))
+      }
+      setDialog(undefined)
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
     } finally {
       setBusy(false)
     }
   }
 
-  if (sessionId === undefined) {
-    return <div className={css.page} data-context-gate-groups><p className={css.hint}>{t('groupNoCurrent')}</p></div>
+  const renameGroup = async (name: string): Promise<void> => {
+    if (groupId === undefined) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await api.renameGroup(groupId, name)
+      setSnapshot(next)
+      setDialog(undefined)
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
+    } finally {
+      setBusy(false)
+    }
   }
 
-  const groups = snapshot?.groups ?? []
-  const ownedGroup = groups.find(group => group.ownerSessionId === sessionId)
+  const deleteGroup = async (): Promise<void> => {
+    if (groupId === undefined) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await api.deleteGroup(groupId)
+      if (readStoredGroup() === groupId) writeStoredGroup(undefined)
+      setSelectedGroupId(next.group?.id)
+      writeStoredGroup(next.group?.id)
+      setSnapshot(next)
+      setDialog(undefined)
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const addMembers = async (sessionIds: readonly string[]): Promise<void> => {
+    if (groupId === undefined) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await api.addMembers(groupId, sessionIds)
+      setSnapshot(next)
+      setDialog(undefined)
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeMember = async (sessionId: string): Promise<void> => {
+    if (groupId === undefined) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = await api.removeMember(groupId, sessionId)
+      setSnapshot(next)
+      await refreshCandidates(groupId)
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openAddMember = (): void => {
+    if (groupId === undefined) return
+    setCandidates(undefined)
+    setCandidatesError(undefined)
+    setDialog('add')
+    void refreshCandidates(groupId)
+  }
+
+  const openEntry = async (entry: GroupBoardEntry): Promise<void> => {
+    if (groupId === undefined) return
+    const seq = ++detailSeq.current
+    setActiveEntry(entry)
+    setDetail(undefined)
+    setDetailError(undefined)
+    setDetailLoading(true)
+    try {
+      const result = await api.entry(groupId, entry.sessionId, entry.id)
+      if (seq !== detailSeq.current) return
+      setDetail(result)
+    } catch (caught: unknown) {
+      if (seq === detailSeq.current) setDetailError(describeFailure(caught, t))
+    } finally {
+      if (seq === detailSeq.current) setDetailLoading(false)
+    }
+  }
+
+  const closeEntry = (): void => {
+    detailSeq.current += 1
+    setActiveEntry(undefined)
+    setDetail(undefined)
+    setDetailError(undefined)
+    setDetailLoading(false)
+  }
+
+  const loadOlder = async (column: GroupBoardColumn): Promise<void> => {
+    if (groupId === undefined) return
+    setLoadingOlder(previous => ({ ...previous, [column.sessionId]: true }))
+    try {
+      // The Host cursor is exclusive: the seq of the oldest loaded event entry.
+      // Seed it on the first click from the column itself, then reuse the next
+      // cursor the Host returns.
+      const before = cursors[column.sessionId] ?? oldestEntrySeq(column.entries)
+      const page = await api.column(groupId, column.sessionId, before)
+      setSnapshot(current => {
+        if (current === undefined) return current
+        return {
+          ...current,
+          columns: current.columns.map(item => {
+            if (item.sessionId !== column.sessionId) return item
+            const existing = new Set(item.entries.map(entry => entry.id))
+            return {
+              ...item,
+              entries: [...item.entries, ...page.entries.filter(entry => !existing.has(entry.id))],
+              hasMore: page.hasMore,
+            }
+          }),
+        }
+      })
+      setCursors(previous => ({ ...previous, [column.sessionId]: page.next }))
+    } catch (caught: unknown) {
+      setError(describeFailure(caught, t))
+    } finally {
+      setLoadingOlder(previous => {
+        const next = { ...previous }
+        delete next[column.sessionId]
+        return next
+      })
+    }
+  }
+
+  const members: readonly BoardMember[] = (snapshot?.group?.memberSessionIds ?? []).map((sessionId) => ({
+    sessionId,
+    title: snapshot?.columns.find(column => column.sessionId === sessionId)?.title,
+  }))
 
   return (
-    <div className={css.page} data-context-gate-groups>
-      <section className={css.section}>
-        <h2 className={css.sectionTitle}>{t('groupsTitle')}</h2>
-        <p className={css.hint}>{t('groupsHint')}</p>
-        {failure === undefined ? null : <p className={css.failure} role="alert">{failure}</p>}
-        <div className={css.inline} data-context-gate-group-switch>
-          <span className={css.inlineLabel}>{t('groupCurrentLabel')}</span>
-          <GroupPicker
-            api={api}
-            sessionId={sessionId}
-            t={t}
-            onChange={() => { void load(true) }}
-          />
-        </div>
-        <p className={css.hint}>{t('groupSwitchHint')}</p>
-        {groups.length === 0 ? <p className={css.hint}>{t('groupEmpty')}</p> : null}
-        <ul className={css.contextList}>
-          {groups.map(group => (
-            <li key={group.id} className={css.contextRow} data-group-id={group.id}>
-              <span className={css.badgeRow}>
-                {renaming?.id === group.id ? (
-                  <input
-                    className={css.input}
-                    value={renaming.value}
-                    onChange={(event) => { setRenaming({ id: group.id, value: event.currentTarget.value }) }}
-                  />
-                ) : <span className={css.contextName}>{group.name}</span>}
-                <span className={css.badgeMuted}>{group.ownerSessionId === sessionId ? t('groupOwner') : t('groupMember')}</span>
-              </span>
-              <p className={css.contextDescription}>{t('groupMembers')}</p>
-              <ul>
-                {group.members.map(memberInfo => (
-                  <li key={memberInfo.sessionId}>
-                    <code className={css.contextId}>{memberInfo.title ?? memberInfo.sessionId}</code>
-                    {group.ownerSessionId === sessionId && memberInfo.sessionId !== sessionId ? (
-                      <button
-                        type="button"
-                        className={css.secondary}
-                        disabled={busy}
-                        onClick={() => { void run(() => api.removeMember(sessionId, group.id, memberInfo.sessionId)) }}
-                      >{t('groupRemoveMember')}</button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-              <span className={css.formActions}>
-                {group.ownerSessionId !== sessionId ? null : renaming?.id === group.id ? (
-                  <>
-                    <button
-                      type="button"
-                      className={css.secondary}
-                      onClick={() => {
-                        if (renaming.value.trim() === '') return
-                        void run(async () => {
-                          await api.rename(sessionId, group.id, renaming.value.trim())
-                          setRenaming(undefined)
-                        })
-                      }}
-                    >{t('save')}</button>
-                    <button type="button" className={css.secondary} onClick={() => { setRenaming(undefined) }}>{t('cancel')}</button>
-                  </>
-                ) : (
-                  <button type="button" className={css.secondary} disabled={busy} onClick={() => { setRenaming({ id: group.id, value: group.name }) }}>{t('groupRename')}</button>
-                )}
-                <button
-                  type="button"
-                  className={css.secondary}
-                  disabled={busy}
-                  onClick={() => {
-                    if (confirming !== group.id) { setConfirming(group.id); return }
-                    setConfirming(undefined)
-                    void run(() => api.remove(sessionId, group.id))
-                  }}
-                >{confirming === group.id ? t('confirmDelete') : t('groupDelete')}</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section className={css.section}>
-        <h2 className={css.sectionTitle}>{t('groupAddMember')}</h2>
-        <div className={css.groupCreate}>
-          <input className={css.input} value={member} placeholder={t('groupMemberId')} onChange={(event) => { setMember(event.currentTarget.value) }} />
-          <button
-            type="button"
-            className={css.secondary}
-            disabled={busy || member.trim() === '' || ownedGroup === undefined}
-            onClick={() => {
-              if (ownedGroup === undefined) return
-              void run(async () => { await api.addMember(sessionId, ownedGroup.id, member.trim()); setMember('') })
-            }}
-          >{t('groupAddMember')}</button>
-        </div>
-        <p className={css.hint}>{t('groupAddHint')}</p>
-      </section>
+    <div className={css.groupPageHost} data-context-gate-groups>
+      <GroupBoard
+        snapshot={snapshot}
+        loading={loading}
+        error={error}
+        selectedGroupId={groupId ?? selectedGroupId}
+        busy={busy}
+        onSelectGroup={selectGroup}
+        onCreateGroup={() => { setDialog('create') }}
+        onRenameGroup={() => { setDialog('rename') }}
+        onDeleteGroup={() => { setDialog('delete') }}
+        onAddMember={openAddMember}
+        onOpenEntry={(entry) => { void openEntry(entry) }}
+        onOpenSession={openSession}
+        showSystem={showSystem}
+        onShowSystemChange={(next) => { setShowSystem(next); writeStoredShowSystem(next) }}
+        onLoadOlder={(column) => { void loadOlder(column) }}
+        loadingOlder={loadingOlder}
+        manageSession={manageSession}
+        t={t}
+      />
+      <CreateGroupDialog
+        open={dialog === 'create'}
+        busy={busy}
+        onClose={() => { setDialog(undefined) }}
+        onSubmit={createGroup}
+        t={t}
+      />
+      <RenameGroupDialog
+        open={dialog === 'rename'}
+        initialName={snapshot?.group?.name ?? ''}
+        busy={busy}
+        onClose={() => { setDialog(undefined) }}
+        onSubmit={renameGroup}
+        t={t}
+      />
+      <DeleteGroupDialog
+        open={dialog === 'delete'}
+        groupName={snapshot?.group?.name ?? ''}
+        busy={busy}
+        onClose={() => { setDialog(undefined) }}
+        onConfirm={deleteGroup}
+        t={t}
+      />
+      <AddMemberDialog
+        open={dialog === 'add'}
+        candidates={candidates ?? []}
+        members={members}
+        busy={busy}
+        loading={candidatesLoading}
+        error={candidatesError}
+        onClose={() => { setDialog(undefined) }}
+        onAdd={addMembers}
+        onRemove={removeMember}
+        t={t}
+      />
+      <GroupBoardDetail
+        open={activeEntry !== undefined}
+        entry={activeEntry}
+        detail={detail}
+        loading={detailLoading}
+        error={detailError}
+        onClose={closeEntry}
+        t={t}
+      />
     </div>
   )
 }

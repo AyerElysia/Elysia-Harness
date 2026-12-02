@@ -633,10 +633,10 @@ function parseGroups(value: unknown, file: string): GroupDocument {
     if (!Array.isArray(rawGroups)) throw invalid(file, 'groups.groups must be an array')
     for (const [index, entry] of rawGroups.entries()) {
       if (!isRecord(entry)) throw invalid(file, `groups.groups[${String(index)}] is not an object`)
+      // `ownerSessionId` from documents written by an older build is ignored.
       groups.push({
         id: requiredString(entry['id'], `groups.groups[${String(index)}].id`, file),
         name: requiredString(entry['name'], `groups.groups[${String(index)}].name`, file),
-        ownerSessionId: requiredString(entry['ownerSessionId'], `groups.groups[${String(index)}].ownerSessionId`, file),
         memberSessionIds: stringArray(entry['memberSessionIds'], `groups.groups[${String(index)}].memberSessionIds`, file),
         createdAt: requiredNumber(entry['createdAt'], `groups.groups[${String(index)}].createdAt`, file),
         updatedAt: requiredNumber(entry['updatedAt'], `groups.groups[${String(index)}].updatedAt`, file),
@@ -798,6 +798,7 @@ export class ContextGateStore {
   private document: GateDocument
   private writing: Promise<void> = Promise.resolve()
   private readonly file: string
+  private readonly changeListeners = new Set<() => void>()
 
   private constructor(file: string, document: GateDocument) {
     this.file = file
@@ -847,6 +848,16 @@ export class ContextGateStore {
   /** ISO timestamp of the last committed write. */
   get updatedAt(): string {
     return this.document.updatedAt
+  }
+
+  /**
+   * Observe every durable document write.
+   * @param listener - called after a write commits; it must not mutate the store.
+   * @returns a disposer that removes the listener.
+   */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
   }
 
   /** Every session id the document knows. */
@@ -1131,18 +1142,17 @@ export class ContextGateStore {
     return this.document.groups?.sessionGroup ?? {}
   }
 
-  /** Groups one session owns or belongs to. */
+  /** Groups one session belongs to. */
   groupsFor(sessionId: string): readonly SessionGroup[] {
-    return this.groups().filter(group => group.ownerSessionId === sessionId || group.memberSessionIds.includes(sessionId))
+    return this.groups().filter(group => group.memberSessionIds.includes(sessionId))
   }
 
-  /** Create one group with the caller as owner and member. */
-  async createGroup(ownerSessionId: string, name: string, at: number): Promise<SessionGroup> {
+  /** Create one empty global group. Joining a session is a separate membership write. */
+  async createGroup(name: string, at: number): Promise<SessionGroup> {
     const group: SessionGroup = {
       id: randomUUID(),
       name,
-      ownerSessionId,
-      memberSessionIds: [ownerSessionId],
+      memberSessionIds: [],
       createdAt: at,
       updatedAt: at,
     }
@@ -1150,7 +1160,7 @@ export class ContextGateStore {
       ...document,
       groups: {
         groups: [...(document.groups?.groups ?? []), group],
-        sessionGroup: { ...(document.groups?.sessionGroup ?? {}), [ownerSessionId]: group.id },
+        sessionGroup: { ...(document.groups?.sessionGroup ?? {}) },
       },
     }))
     return group
@@ -1209,9 +1219,8 @@ export class ContextGateStore {
 
   /**
    * Assign one session to a target group, or clear its membership, in one
-   * durable write. A session that leaves a group it owns hands ownership to the
-   * earliest-joined remaining member; a group left with no members is deleted.
-   * This keeps the one-group invariant without ever leaving an ownerless group.
+   * durable write. Groups are ownerless, so leaving never transfers ownership
+   * and an empty group stays available for later members.
    * @param sessionId - session changing its own membership.
    * @param groupId - target group, or null to leave every group.
    * @param at - mutation time.
@@ -1221,35 +1230,16 @@ export class ContextGateStore {
       throw new ContextGateError('GROUP_UNKNOWN', `session group ${JSON.stringify(groupId)} does not exist`, { groupId })
     }
     await this.change((document) => {
-      const current = document.groups?.groups ?? []
-      const sessionGroup: Record<string, string> = { ...(document.groups?.sessionGroup ?? {}) }
-      delete sessionGroup[sessionId]
-      const groups: SessionGroup[] = []
-      for (const entry of current) {
+      const groups = (document.groups?.groups ?? []).map((entry) => {
         if (groupId !== null && entry.id === groupId) {
-          groups.push({
-            ...entry,
-            memberSessionIds: [...new Set([...entry.memberSessionIds, sessionId])],
-            updatedAt: at,
-          })
-          continue
+          return { ...entry, memberSessionIds: [...new Set([...entry.memberSessionIds, sessionId])], updatedAt: at }
         }
-        if (!entry.memberSessionIds.includes(sessionId)) {
-          groups.push(entry)
-          continue
-        }
-        const members = entry.memberSessionIds.filter(member => member !== sessionId)
-        const heir = members[0]
-        if (heir === undefined) continue
-        groups.push(entry.ownerSessionId === sessionId
-          ? { ...entry, ownerSessionId: heir, memberSessionIds: members, updatedAt: at }
-          : { ...entry, memberSessionIds: members, updatedAt: at })
-      }
-      const kept = new Set(groups.map(entry => entry.id))
-      for (const [memberId, memberGroupId] of Object.entries(sessionGroup)) {
-        if (!kept.has(memberGroupId)) delete sessionGroup[memberId]
-      }
-      if (groupId !== null) sessionGroup[sessionId] = groupId
+        if (!entry.memberSessionIds.includes(sessionId)) return entry
+        return { ...entry, memberSessionIds: entry.memberSessionIds.filter(member => member !== sessionId), updatedAt: at }
+      })
+      const sessionGroup = { ...(document.groups?.sessionGroup ?? {}) }
+      if (groupId === null) delete sessionGroup[sessionId]
+      else sessionGroup[sessionId] = groupId
       return { ...document, groups: { groups, sessionGroup } }
     })
   }
@@ -1692,6 +1682,13 @@ export class ContextGateStore {
         })
       }
       this.document = document
+      for (const listener of this.changeListeners) {
+        try {
+          listener()
+        } catch {
+          // A board observer must never turn a committed write into a failure.
+        }
+      }
     })
     this.writing = write.then(() => undefined, () => undefined)
     await write

@@ -798,11 +798,10 @@ export interface RuleTriggerContext {
   readonly turn?: number
 }
 
-/** One ElyH session group; a session belongs to at most one. */
+/** One ElyH session group; a session belongs to at most one. Groups are global and ownerless. */
 export interface SessionGroup {
   readonly id: string
   readonly name: string
-  readonly ownerSessionId: string
   readonly memberSessionIds: readonly string[]
   readonly createdAt: number
   readonly updatedAt: number
@@ -840,12 +839,6 @@ export interface GroupOption {
 export interface GroupPickerSnapshot {
   readonly options: readonly GroupOption[]
   readonly selectedGroupId?: string
-  /**
-   * The caller's current group when the caller owns it. Leaving then transfers
-   * ownership to the earliest-joined remaining member instead of creating an
-   * ownerless group.
-   */
-  readonly ownedGroupId?: string
 }
 
 /** One member shown by the session tools. */

@@ -29,6 +29,10 @@ import { TimeEngine } from './time-engine.ts'
 import { RuleEngine } from './rules.ts'
 import { ruleKind } from './rules.ts'
 import { GroupService, normalizeGroupName } from './groups.ts'
+import { GroupBoard, type BoardCatalogSession, type BoardEventRecord, type GroupBoardBuild } from './group-board.ts'
+import type {
+  GroupBoardCandidates, GroupBoardColumnPage, GroupBoardEntryDetail, GroupBoardSnapshot,
+} from './group-board-types.ts'
 import { SessionTools, type SessionDeliveryRequest } from './session-tools.ts'
 import { TurnSubscriptions, TurnSubscriptionError, extractCompletedTurn } from './turn-subscriptions.ts'
 import type {
@@ -41,12 +45,29 @@ import {
 } from './constants.ts'
 import { ContextGateError, describeError } from './errors.ts'
 
-/** Minimal Session Controller face for resuming a cold queue target. */
+/** Minimal Session Controller face for resuming a cold queue target and cold reads. */
 interface SessionControllerLike {
   resolveAgent?(sessionId: SessionId): Promise<
     | { readonly agent: Agent; readonly error?: undefined }
     | { readonly agent?: undefined; readonly error: { readonly message?: string; readonly code?: string } }
   >
+  list?(request: { readonly cursor?: string }, signal: AbortSignal): Promise<{
+    readonly items: readonly {
+      readonly sessionId: string
+      readonly updatedAt: number
+      readonly running: boolean
+      readonly blank: boolean
+      readonly cwd?: string
+    }[]
+  }>
+  events?(request: {
+    readonly address: { readonly kind: 'session'; readonly sessionId: string }
+    readonly maxMessages?: number
+    readonly throughSeq?: number
+  }, signal: AbortSignal): Promise<{
+    readonly records: readonly { readonly type: 'event'; readonly event: { readonly type: string; readonly seq: number; readonly time: number; readonly data: unknown } }[]
+    readonly hasMore: boolean
+  }>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -118,6 +139,9 @@ export class ContextGate extends TypertRemoteService {
   private engine: TimeEngine | undefined
   private rules: RuleEngine | undefined
   private groups: GroupService | undefined
+  private board: GroupBoard | undefined
+  private boardRevision = 0
+  private readonly boardWaiters = new Set<(revision: number) => void>()
   private sessionTools: SessionTools | undefined
   /** Scoped Session Controller captured from the async injection below. */
   private sessionController: SessionControllerLike | undefined
@@ -728,7 +752,7 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
-  /** Create one session group owned by the caller. */
+  /** Create one global session group and join the caller. */
   @Remote('createGroup')
   async createGroup(sessionId: string, name: string): Promise<GroupSnapshot> {
     try {
@@ -741,7 +765,7 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
-  /** Rename one group owned by the caller. */
+  /** Rename one global session group. */
   @Remote('renameGroup')
   async renameGroup(sessionId: string, groupId: string, name: string): Promise<GroupSnapshot> {
     try {
@@ -754,7 +778,7 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
-  /** Delete one group owned by the caller. */
+  /** Delete one global session group. */
   @Remote('deleteGroup')
   async deleteGroup(sessionId: string, groupId: string): Promise<GroupSnapshot> {
     try {
@@ -767,7 +791,7 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
-  /** Add one member to a group owned by the caller. */
+  /** Add one member to a global session group. */
   @Remote('addGroupMember')
   async addGroupMember(sessionId: string, groupId: string, targetSessionId: string): Promise<GroupSnapshot> {
     try {
@@ -781,7 +805,7 @@ export class ContextGate extends TypertRemoteService {
     }
   }
 
-  /** Remove one member from a group owned by the caller. */
+  /** Remove one member from a global session group. */
   @Remote('removeGroupMember')
   async removeGroupMember(sessionId: string, groupId: string, targetSessionId: string): Promise<GroupSnapshot> {
     try {
@@ -801,6 +825,156 @@ export class ContextGate extends TypertRemoteService {
       await this.ready
       await this.requireKnownSession(sessionId)
       await this.requireGroups().assignSelf(sessionId, groupId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+
+  /**
+   * Read the read-only board of one global session group.
+   * @param groupId - selected group; omitted selects the first group by creation order.
+   * @returns columns, flows, revision, and server clock.
+   */
+  @Remote('groupBoard')
+  async groupBoard(groupId?: string): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      return this.finishBoard(await this.requireBoard().snapshot(groupId, new AbortController().signal))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Candidate sessions for the add-member dialog. */
+  @Remote('groupBoardCandidates')
+  async groupBoardCandidates(groupId: string): Promise<GroupBoardCandidates> {
+    try {
+      await this.ready
+      return await this.requireBoard().candidates(groupId)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Re-read one board entry and its raw detail. */
+  @Remote('groupBoardEntry')
+  async groupBoardEntry(groupId: string, sessionId: string, entryId: string): Promise<GroupBoardEntryDetail> {
+    try {
+      await this.ready
+      return await this.requireBoard().entryDetail(groupId, sessionId, entryId, new AbortController().signal)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Read one older page of a single board column. */
+  @Remote('groupBoardColumn')
+  async groupBoardColumn(groupId: string, sessionId: string, before?: string): Promise<GroupBoardColumnPage> {
+    try {
+      await this.ready
+      return await this.requireBoard().columnPage(groupId, sessionId, before, new AbortController().signal)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
+   * Hold one long poll until the board revision changes or about 15 seconds pass.
+   * @param revision - revision the caller already rendered.
+   * @returns the current revision, changed or timed out.
+   */
+  @Remote('groupBoardWait')
+  async groupBoardWait(revision: number): Promise<number> {
+    try {
+      await this.ready
+    } catch (error: unknown) {
+      fail(error)
+    }
+    if (revision !== this.boardRevision) return this.boardRevision
+    return await new Promise<number>((resolve) => {
+      let settled = false
+      const done = (next: number): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(next)
+      }
+      const timer = setTimeout(() => {
+        this.boardWaiters.delete(done)
+        done(this.boardRevision)
+      }, 15_000)
+      this.boardWaiters.add(done)
+    })
+  }
+
+  /** Create one empty global group and return the board with it selected. */
+  @Remote('boardCreateGroup')
+  async boardCreateGroup(name: string): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      const group = await this.requireStore().createGroup(normalizeGroupName(name), Date.now())
+      this.bumpBoardRevision()
+      return this.finishBoard(await this.requireBoard().snapshot(group.id, new AbortController().signal))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Rename one global group. */
+  @Remote('boardRenameGroup')
+  async boardRenameGroup(groupId: string, name: string): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      await this.requireStore().renameGroup(groupId, normalizeGroupName(name), Date.now())
+      this.bumpBoardRevision()
+      return this.finishBoard(await this.requireBoard().snapshot(groupId, new AbortController().signal))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Delete one global group; its members become ungrouped. */
+  @Remote('boardDeleteGroup')
+  async boardDeleteGroup(groupId: string): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      await this.requireStore().deleteGroup(groupId)
+      this.bumpBoardRevision()
+      return this.finishBoard(await this.requireBoard().snapshot(undefined, new AbortController().signal))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Add one or more sessions to a group, moving each out of any previous group. */
+  @Remote('boardAddMembers')
+  async boardAddMembers(groupId: string, sessionIds: readonly string[]): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      await this.requireGroups().requireGroup(groupId)
+      const unique = [...new Set(sessionIds)]
+      for (const sessionId of unique) {
+        await this.requireKnownSession(sessionId)
+      }
+      for (const sessionId of unique) {
+        await this.requireStore().addGroupMember(groupId, sessionId, Date.now())
+      }
+      this.bumpBoardRevision()
+      return this.finishBoard(await this.requireBoard().snapshot(groupId, new AbortController().signal))
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /** Remove one member from a group; the session becomes ungrouped. */
+  @Remote('boardRemoveMember')
+  async boardRemoveMember(groupId: string, sessionId: string): Promise<GroupBoardSnapshot> {
+    try {
+      await this.ready
+      await this.requireStore().removeGroupMember(groupId, sessionId, Date.now())
+      this.bumpBoardRevision()
+      return this.finishBoard(await this.requireBoard().snapshot(groupId, new AbortController().signal))
     } catch (error: unknown) {
       fail(error)
     }
@@ -1043,11 +1217,8 @@ export class ContextGate extends TypertRemoteService {
     }
     const owner = record.ownerSessionId
     const createdBy = record.createdBySessionId
-    const groupId = store.groupOf(owner)
-    const groupOwner = groupId === undefined ? undefined : store.group(groupId)?.ownerSessionId
     const allowed = owner === sessionId
       || (createdBy === sessionId && this.requireGroups().sameGroup(sessionId, owner))
-      || groupOwner === sessionId
     if (!allowed) {
       throw new ContextGateError('TARGET_OUT_OF_GROUP', `session ${JSON.stringify(sessionId)} may not cancel ${normalized} ${JSON.stringify(id)}`, {
         sessionId, ownerSessionId: owner, kind: normalized, id,
@@ -1093,6 +1264,7 @@ export class ContextGate extends TypertRemoteService {
           await bus.deliver(request.targetSessionId, {
             kind: SESSION_MESSAGE_KIND,
             source: SESSION_MESSAGE_SOURCE,
+            origin: { plugin: 'context-gate.session', sessionId: request.envelope.senderSessionId },
             summary: `跨会话消息 ${request.envelope.messageId}`,
             params: { envelope: request.envelope, text: request.text },
             content: [{ type: 'text', text: request.text }],
@@ -1160,6 +1332,37 @@ export class ContextGate extends TypertRemoteService {
     this.rules = rules
     this.groups = groups
     this.turns = turns
+    this.board = new GroupBoard({
+      groups: () => this.requireStore().groups(),
+      group: id => this.requireStore().group(id),
+      readEvents: async (sessionId, maxMessages, signal) => await this.readBoardEvents(sessionId, maxMessages, signal),
+      sessionCreatedBy: id => this.requireStore().sessionCreatedBy(id),
+      titleOf: async id => await this.titleOfSession(id),
+      runningOf: id => this.agentOf(id)?.status === 'running',
+      timers: () => this.requireStore().timers(),
+      absences: () => this.requireStore().absences(),
+      rules: () => this.requireStore().rules(),
+      contextKinds: () => this.requireBus().listKinds(),
+      isSubscribed: (sessionId, kind) => this.requireStore().subscription(sessionId, kind).enabled,
+      queueBacklog: sessionId => this.requireStore().queue(sessionId).events.length,
+      ruleSubscriptions: sessionId => this.requireRules().listSubscriptions(sessionId),
+      turnSubscriptions: sessionId => this.requireTurns().list(sessionId).map(record => ({
+        id: record.id,
+        ...(record.name === undefined ? {} : { name: record.name }),
+        enabled: record.enabled,
+        ...(record.delivery === undefined ? {} : { delivery: record.delivery }),
+        wake: record.wake,
+        sources: record.sources.map(source => ({ sessionId: source.sessionId })),
+      })),
+      eventLog: sessionId => this.requireStore().events(sessionId),
+      catalog: async () => await this.boardCatalog(),
+    })
+    const unobserveBoard = store.onChange(() => { this.bumpBoardRevision() })
+    this.ctx.effect(() => unobserveBoard, 'context-gate.board-store')
+    this.ctx.effect(
+      () => this.ctx.on('session/event', () => { this.bumpBoardRevision() }),
+      'context-gate.board-events',
+    )
     bus.attach()
     rules.start()
     // Persisted queues outlive the process: re-arm them once the Session
@@ -1212,6 +1415,11 @@ export class ContextGate extends TypertRemoteService {
         this.bus = undefined
         this.store = undefined
         this.groups = undefined
+        this.board = undefined
+        for (const waiter of [...this.boardWaiters]) {
+          this.boardWaiters.delete(waiter)
+          try { waiter(this.boardRevision) } catch { /* already settled */ }
+        }
         this.turns = undefined
         this.sessionController = undefined
       }, () => {
@@ -1222,6 +1430,11 @@ export class ContextGate extends TypertRemoteService {
         this.bus = undefined
         this.store = undefined
         this.groups = undefined
+        this.board = undefined
+        for (const waiter of [...this.boardWaiters]) {
+          this.boardWaiters.delete(waiter)
+          try { waiter(this.boardRevision) } catch { /* already settled */ }
+        }
         this.turns = undefined
         this.sessionController = undefined
       })
@@ -1345,15 +1558,17 @@ export class ContextGate extends TypertRemoteService {
       .map(record => ({ type: record.event.type, seq: record.event.seq, data: record.event.data }))
   }
 
-  /** Queue one completed-turn assistant message for its subscriber. */
+  /** Queue one completed-turn transcript message for its subscriber. */
   private async deliverTurn(delivery: TurnDelivery): Promise<{
     readonly accepted: boolean
     readonly duplicate?: boolean
   }> {
+    const sourceTitle = await this.titleOfSession(delivery.sourceSessionId)
     const eventId = await this.requireBus().deliver(delivery.subscriberSessionId, {
       kind: TURN_MESSAGE_KIND,
       source: TURN_MESSAGE_SOURCE,
-      summary: `来自会话 ${delivery.sourceSessionId} 的 turn ${String(delivery.turn)} 消息`,
+      origin: { plugin: 'context-gate.turn', sessionId: delivery.sourceSessionId },
+      summary: `来自会话 ${sourceTitle ?? delivery.sourceSessionId} 的 turn ${String(delivery.turn)} 消息`,
       params: {
         envelope: delivery.envelope,
         turn: delivery.turn,
@@ -1552,7 +1767,6 @@ export class ContextGate extends TypertRemoteService {
     const groupId = this.requireGroups().groupIdOf(callerSessionId)
     if (groupId === undefined) return scope
     const group = this.requireGroups().requireGroup(groupId)
-    scope.add(group.ownerSessionId)
     for (const memberId of group.memberSessionIds) scope.add(memberId)
     return scope
   }
@@ -1706,6 +1920,117 @@ export class ContextGate extends TypertRemoteService {
         }),
       })),
     }
+  }
+
+
+  /** Add revision and server clock to one board projection. */
+  private finishBoard(build: GroupBoardBuild): GroupBoardSnapshot {
+    return { ...build, revision: this.boardRevision, serverNow: Date.now() }
+  }
+
+  /** Advance the board revision and release every held long poll. */
+  private bumpBoardRevision(): void {
+    this.boardRevision += 1
+    for (const waiter of [...this.boardWaiters]) {
+      this.boardWaiters.delete(waiter)
+      try {
+        waiter(this.boardRevision)
+      } catch {
+        // A released waiter is already settled; ignore it.
+      }
+    }
+  }
+
+  /** Optional Session Controller used for cold and live board reads. */
+  private boardController(): SessionControllerLike | undefined {
+    if (this.sessionController?.events !== undefined) return this.sessionController
+    try {
+      return this.ctx.get('sessionController') as SessionControllerLike | undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Read one Session log through the Session Controller, live or cold. */
+  private async readBoardEvents(sessionId: string, maxMessages: number, signal: AbortSignal, throughSeq?: number): Promise<{
+    readonly records: readonly BoardEventRecord[]
+    readonly hasMore: boolean
+  }> {
+    const controller = this.boardController()
+    if (controller?.events === undefined) return { records: [], hasMore: false }
+    try {
+      const page = await controller.events({
+        address: { kind: 'session', sessionId },
+        maxMessages,
+        ...(throughSeq === undefined ? {} : { throughSeq }),
+      }, signal)
+      return {
+        records: page.records
+          .filter(record => record.type === 'event')
+          .map(record => ({
+            seq: record.event.seq,
+            time: record.event.time,
+            type: record.event.type,
+            data: record.event.data,
+          })),
+        hasMore: page.hasMore,
+      }
+    } catch (error: unknown) {
+      this.ctx.logger.warn('context-gate board: cannot read ' + sessionId + ': ' + describeError(error))
+      return { records: [], hasMore: false }
+    }
+  }
+
+  /** Known session catalog for the add-member dialog, live and cold. */
+  private async boardCatalog(): Promise<readonly BoardCatalogSession[]> {
+    const rows = new Map<string, BoardCatalogSession>()
+    for (const agent of this.ctx.agents.list()) {
+      rows.set(agent.session.id, {
+        sessionId: agent.session.id,
+        running: agent.status === 'running',
+        blank: false,
+        updatedAt: 0,
+      })
+    }
+    for (const sessionId of this.requireStore().sessionIds()) {
+      if (rows.has(sessionId)) continue
+      rows.set(sessionId, { sessionId, running: false, blank: false, updatedAt: 0 })
+    }
+    const controller = this.boardController()
+    if (controller?.list !== undefined) {
+      try {
+        const listed = await controller.list({}, new AbortController().signal)
+        for (const item of listed.items) {
+          const existing = rows.get(item.sessionId)
+          rows.set(item.sessionId, {
+            sessionId: item.sessionId,
+            ...(existing?.title === undefined ? {} : { title: existing.title }),
+            ...(item.cwd === undefined ? {} : { cwd: item.cwd }),
+            running: item.running || existing?.running === true,
+            blank: item.blank,
+            updatedAt: item.updatedAt,
+          })
+        }
+      } catch {
+        // A missing catalog leaves live Agents and persisted sessions visible.
+      }
+    }
+    const result: BoardCatalogSession[] = []
+    for (const row of rows.values()) {
+      const title = await this.titleOfSession(row.sessionId)
+      const createdBySessionId = this.requireStore().sessionCreatedBy(row.sessionId)
+      result.push({
+        ...row,
+        ...(title === undefined ? {} : { title }),
+        ...(createdBySessionId === undefined ? {} : { createdBySessionId }),
+      })
+    }
+    return result
+  }
+
+  private requireBoard(): GroupBoard {
+    if (this.board === undefined) throw new Error('context-gate is not ready')
+    return this.board
   }
 
   private requireGroups(): GroupService {
