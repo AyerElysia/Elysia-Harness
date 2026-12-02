@@ -336,7 +336,7 @@ ContextGate 不注册工具页、预设页或健康页。
 - `session_list` 返回群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
 - Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；
 - Turn 消息和规则生成事件都支持同一事件创建多个命名订阅（Subscription）；每个实例独立保存名称、投递方式、唤醒策略和配置；
-- Turn 消息以 `turn/end` 为完成边界，只投递该轮 `turn/start` 与 `turn/end` 之间的 assistant 文本；用户消息、工具输出和空回答不投递；
+- Turn 消息以 `turn/end` 为完成边界，每轮合并为一条完整 transcript：包含开轮用户消息、轮内全部上下文输入（事件上下文、session_send、turn 消息、DSH 原生消息、插话）与 assistant 输出；系统提示片段排除，工具输出和空回答不投递；
 - Turn 订阅每个来源有独立 `{turn, seq}` cursor；持久化 cursor 防止重启重复；暂停保留 cursor；
 - 规则生成事件的命名订阅保存在 `ruleSubscriptions`，规则定义（Definition）与订阅实例分离；右侧「编辑定义」只改定义，左侧只改实例；
 - 创建 timer/absence/rule 可传 `targetSession`，目标只要求当前群组内且会话已知；

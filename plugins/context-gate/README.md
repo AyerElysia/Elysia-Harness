@@ -171,8 +171,12 @@ the left column. An event definition may have several named subscriptions; each
 instance keeps its own name, delivery path, wake policy, and (for Turn events)
 its own source cursors. Turn sources are checkbox rows with a selectable set of
 same-group sessions. On `turn/end` each matching subscription delivers its own
-copy with a `TurnEnvelope`; a restart resumes from persisted cursors, pause keeps
-them, and a group change disables the stale subscription. Rule-generated events
+copy with a `TurnEnvelope`: one transcript containing the opening user message,
+every in-turn user input (event context, cross-session messages, turn
+messages, native input, and interjections), and the assistant output. System
+prompt fragments and tool output are excluded. A restart resumes from persisted
+cursors, pause keeps them, and a group change disables the stale subscription.
+Rule-generated events
 use the same named-subscription model, while the right-side edit button changes
 only the rule definition itself.
 
