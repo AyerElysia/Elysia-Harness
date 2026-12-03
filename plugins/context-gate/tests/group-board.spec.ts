@@ -74,6 +74,44 @@ function relayMessage(seq: number, time: number, text: string, envelope: Record<
   }
 }
 
+function queuedRelay(seq: number, time: number, text: string, envelopes: readonly Record<string, unknown>[]): BoardEventRecord {
+  return {
+    seq,
+    time,
+    type: 'user/message',
+    data: {
+      content: [{ type: 'text', text }],
+      source: {
+        kind: RELAY_SOURCE,
+        form: 'snapshot',
+        sections: [
+          { name: RELAY_SECTION + ':agent.turn.message', text },
+          ...envelopes.map(envelope => ({ name: TURN_ENVELOPE_SECTION, text: JSON.stringify(envelope) })),
+        ],
+      },
+    },
+  }
+}
+
+function mixedQueueRelay(seq: number, time: number, text: string, envelopes: readonly { readonly section: string; readonly envelope: Record<string, unknown> }[]): BoardEventRecord {
+  return {
+    seq,
+    time,
+    type: 'user/message',
+    data: {
+      content: [{ type: 'text', text }],
+      source: {
+        kind: RELAY_SOURCE,
+        form: 'snapshot',
+        sections: [
+          { name: RELAY_SECTION + ':agent.turn.message', text },
+          ...envelopes.map(entry => ({ name: entry.section, text: JSON.stringify(entry.envelope) })),
+        ],
+      },
+    },
+  }
+}
+
 function contextRelay(seq: number, time: number, kind: string, text: string): BoardEventRecord {
   return {
     seq,
@@ -185,6 +223,49 @@ describe('group board snapshot', () => {
     }))
   })
 
+  it('flows every queued turn envelope to one merged input', async () => {
+    const board = makeBoard({
+      groups: [group('g1', ['s1', 's2', 's3'])],
+      events: {
+        s1: [turnEnd(1, 100, 1)],
+        s3: [turnEnd(1, 200, 1)],
+        s2: [queuedRelay(1, 300, '[context] 2 context event(s) for this step.', [
+          { kind: 'turn', senderSessionId: 's1', targetSessionId: 's2', messageId: 'q1', conversationId: 'q1', turn: 1 },
+          { kind: 'turn', senderSessionId: 's3', targetSessionId: 's2', messageId: 'q2', conversationId: 'q2', turn: 1 },
+        ])],
+      },
+    })
+    const snapshot = await board.snapshot('g1', SIGNAL)
+    const receiver = snapshot.columns.find(column => column.sessionId === 's2')
+    const input = receiver?.entries.find(entry => entry.kind === 'turn-input')
+    expect(input).toBeDefined()
+    expect(input?.sources?.map(peer => peer.sessionId)).toEqual(expect.arrayContaining(['s1', 's3']))
+    const turnFlows = snapshot.flows.filter(flow => flow.kind === 'turn' && flow.toEntryId === input?.id)
+    expect(turnFlows).toHaveLength(2)
+    expect(new Set(turnFlows.map(flow => flow.fromSessionId))).toEqual(new Set(['s1', 's3']))
+  })
+
+  it('flows mixed queued turn and session envelopes into one input', async () => {
+    const board = makeBoard({
+      groups: [group('g1', ['s1', 's2'])],
+      events: {
+        s1: [
+          turnEnd(1, 100, 1),
+          toolCall(2, 110, 'c1', 'session_send', { targets: ['s2'], text: 'hello' }),
+          toolResult(3, 115, 'c1'),
+        ],
+        s2: [mixedQueueRelay(1, 300, '[context] 2 context event(s) for this step.', [
+          { section: TURN_ENVELOPE_SECTION, envelope: { kind: 'turn', senderSessionId: 's1', targetSessionId: 's2', messageId: 'q1', conversationId: 'q1', turn: 1 } },
+          { section: SESSION_ENVELOPE_SECTION, envelope: { senderSessionId: 's1', targetSessionId: 's2', messageId: 'q2', conversationId: 'q2' } },
+        ])],
+      },
+    })
+    const snapshot = await board.snapshot('g1', SIGNAL)
+    const input = snapshot.columns.find(column => column.sessionId === 's2')?.entries.find(entry => entry.kind === 'turn-input')
+    const incoming = snapshot.flows.filter(flow => flow.toEntryId === input?.id)
+    expect(incoming.map(flow => flow.kind).sort()).toEqual(['session-send', 'turn'])
+  })
+
   it('projects a cross-session definition creation and its event-created row', async () => {
     const timer: TimerInstance = {
       id: 't1', ownerSessionId: 's2', createdBySessionId: 's1', name: '提醒', content: '喝水',
@@ -208,6 +289,25 @@ describe('group board snapshot', () => {
     expect(snapshot.flows).toContainEqual(expect.objectContaining({
       kind: 'event-create', fromSessionId: 's1', toSessionId: 's2',
       fromEntryId: 'evt:s1:1', toEntryId: 'definition:t1:event',
+    }))
+  })
+
+  it('keeps event-created rows and arrows after the live definition is deleted', async () => {
+    const board = makeBoard({
+      groups: [group('g1', ['s1', 's2'])],
+      events: {
+        s1: [
+          toolCall(1, 290, 'c1', 'timer_create', { name: '一次性提醒', targetSession: 's2', afterSeconds: 60 }),
+          toolResult(2, 295, 'c1'),
+        ],
+      },
+    })
+    const snapshot = await board.snapshot('g1', SIGNAL)
+    const owner = snapshot.columns.find(column => column.sessionId === 's2')
+    const created = owner?.entries.find(entry => entry.kind === 'event-created')
+    expect(created).toBeDefined()
+    expect(snapshot.flows).toContainEqual(expect.objectContaining({
+      kind: 'event-create', fromSessionId: 's1', toSessionId: 's2', toEntryId: created?.id,
     }))
   })
 

@@ -139,6 +139,9 @@ describe('group board presentation', () => {
     expect(markup).toContain('data-column-session="s2"')
     expect(markup).toContain('data-open-session="s1"')
     expect(markup).toContain('data-open-session="s2"')
+    expect(markup).toContain('data-entry-kind="assistant-output"')
+    expect(markup).toContain('--column-accent')
+    expect(markup).toContain('选择列颜色')
     expect(markup).toContain('最新回复')
     expect(markup.indexOf('data-column-session="s2"')).toBeLessThan(markup.indexOf('data-column-session="s1"'))
   })
@@ -155,6 +158,28 @@ describe('group board presentation', () => {
       onLoadOlder: () => {}, loadingOlder: {}, t,
     }))
     expect(shown).toContain('[prompt-files] System prompt loaded')
+  })
+
+  it('shows only flow-connected entries when the linked-only switch is on', () => {
+    const linked = entry('e-linked', 's1', 10, 'human-input', '有连线的输入')
+    const target = entry('e-target', 's1', 20, 'assistant-output', '有连线的输出')
+    const loose = entry('e-loose', 's1', 30, 'assistant-output', '孤立输出')
+    const markup = renderToStaticMarkup(createElement(GroupBoard, {
+      snapshot: snapshot({
+        columns: [column('s1', '一号', 30, [loose, target, linked])],
+        flows: [{
+          id: 'f1', kind: 'turn', fromSessionId: 's1', toSessionId: 's1',
+          fromEntryId: linked.id, toEntryId: target.id, at: 20,
+        }],
+      }),
+      loading: false, linkedOnly: true, onLinkedOnlyChange: () => {},
+      onSelectGroup: () => {}, onCreateGroup: () => {}, onRenameGroup: () => {},
+      onDeleteGroup: () => {}, onAddMember: () => {}, onOpenEntry: () => {},
+      onLoadOlder: () => {}, loadingOlder: {}, t,
+    }))
+    expect(markup).toContain('有连线的输入')
+    expect(markup).toContain('有连线的输出')
+    expect(markup).not.toContain('孤立输出')
   })
 
   it('keeps the expand control when a column has nothing to summarise', () => {

@@ -463,6 +463,7 @@ function isGroupBoardEntry(value: unknown): value is GroupBoardEntry {
     && isEntryKind(value['kind'])
     && typeof value['preview'] === 'string'
     && (value['source'] === undefined || isBoardPeer(value['source']))
+    && (value['sources'] === undefined || isBoardPeers(value['sources']))
     && (value['targets'] === undefined || isBoardPeers(value['targets']))
     && (value['status'] === undefined || value['status'] === 'ok' || value['status'] === 'pending' || value['status'] === 'failed')
     && isGroupBoardDetailRef(value['detailRef'])

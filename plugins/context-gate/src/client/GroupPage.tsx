@@ -46,6 +46,8 @@ function oldestEntrySeq(entries: readonly GroupBoardEntry[]): string | undefined
 const STORAGE_KEY = 'elyh.context-gate.board.group'
 /** Local key for system-prompt card visibility; hidden by default. */
 const SHOW_SYSTEM_KEY = 'elyh.context-gate.board.showSystem'
+/** Local key for the linked-only entry filter; off by default. */
+const LINKED_ONLY_KEY = 'elyh.context-gate.board.linkedOnly'
 
 function readStoredGroup(): string | undefined {
   try {
@@ -75,6 +77,22 @@ function readStoredShowSystem(): boolean {
 function writeStoredShowSystem(show: boolean): void {
   try {
     window.localStorage.setItem(SHOW_SYSTEM_KEY, show ? '1' : '0')
+  } catch {
+    // Private mode or a blocked storage partition keeps the in-memory choice.
+  }
+}
+
+function readStoredLinkedOnly(): boolean {
+  try {
+    return window.localStorage.getItem(LINKED_ONLY_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeStoredLinkedOnly(linkedOnly: boolean): void {
+  try {
+    window.localStorage.setItem(LINKED_ONLY_KEY, linkedOnly ? '1' : '0')
   } catch {
     // Private mode or a blocked storage partition keeps the in-memory choice.
   }
@@ -330,6 +348,7 @@ export function GroupPage({ api, t, manageSession, openSession }: {
   const [busy, setBusy] = useState(false)
   const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(() => readStoredGroup())
   const [showSystem, setShowSystem] = useState<boolean>(() => readStoredShowSystem())
+  const [linkedOnly, setLinkedOnly] = useState<boolean>(() => readStoredLinkedOnly())
   const [dialog, setDialog] = useState<BoardDialog | undefined>(undefined)
   const [candidates, setCandidates] = useState<readonly SessionInfo[] | undefined>(undefined)
   const [candidatesLoading, setCandidatesLoading] = useState(false)
@@ -618,6 +637,8 @@ export function GroupPage({ api, t, manageSession, openSession }: {
         onOpenSession={openSession}
         showSystem={showSystem}
         onShowSystemChange={(next) => { setShowSystem(next); writeStoredShowSystem(next) }}
+        linkedOnly={linkedOnly}
+        onLinkedOnlyChange={(next) => { setLinkedOnly(next); writeStoredLinkedOnly(next) }}
         onLoadOlder={(column) => { void loadOlder(column) }}
         loadingOlder={loadingOlder}
         manageSession={manageSession}

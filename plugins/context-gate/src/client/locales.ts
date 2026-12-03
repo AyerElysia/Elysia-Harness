@@ -398,6 +398,9 @@ export const zh = {
   boardKindTurnEnd: 'Turn 结束',
   boardKindEventCreated: '收到事件定义',
   boardShowSystem: '显示系统提示',
+  boardShowLinkedOnly: '只显示有连线',
+  boardChooseColor: '选择列颜色',
+  boardColorOption: '颜色 {n}',
 } satisfies Record<string, string>
 
 /** Context view locale key union. */
@@ -793,6 +796,9 @@ export const en = {
   boardKindTurnEnd: 'Turn end',
   boardKindEventCreated: 'Event definition received',
   boardShowSystem: 'Show system prompts',
+  boardShowLinkedOnly: 'Show linked only',
+  boardChooseColor: 'Choose column color',
+  boardColorOption: 'Color {n}',
 } satisfies Record<ContextGateLocaleKey, string>
 
 /** Localized label of each board entry kind. */

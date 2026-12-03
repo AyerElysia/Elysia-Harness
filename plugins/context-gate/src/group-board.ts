@@ -99,6 +99,12 @@ export interface GroupBoardDeps {
   readonly catalog: () => Promise<readonly BoardCatalogSession[]>
 }
 
+/** One envelope merged into a single queue input. */
+interface InboundLink {
+  readonly envelope: SessionMessageEnvelope
+  readonly turn?: number
+}
+
 /** One mutable row while the projection is assembled. */
 interface EntryBox {
   readonly id: string
@@ -114,6 +120,7 @@ interface EntryBox {
   readonly text?: string
   readonly raw?: GroupBoardJson
   readonly envelope?: SessionMessageEnvelope
+  readonly links?: readonly InboundLink[]
   readonly tool?: string
   readonly contextKind?: string
   readonly turn?: number
@@ -308,6 +315,7 @@ export class GroupBoard {
           detailRef: { kind: 'session-event', sessionId, seq: record.seq },
           ...(classified.source === undefined ? {} : { source: classified.source }),
           ...(classified.envelope === undefined ? {} : { envelope: classified.envelope }),
+          ...(classified.links === undefined ? {} : { links: classified.links }),
           ...(classified.contextKind === undefined ? {} : { contextKind: classified.contextKind }),
           ...(classified.turn === undefined ? {} : { turn: classified.turn }),
           seq: record.seq, text, raw: jsonValue(record.data),
@@ -418,6 +426,7 @@ export class GroupBoard {
     const byId = new Map(boxes.map(box => [box.sessionId, box]))
     const members = new Set(group.memberSessionIds)
     const flows: GroupBoardFlow[] = []
+    const pairedSources = new Set<string>()
     const rows: { kind: 'timer' | 'absence' | 'rule'; id: string; name: string; owner: string; createdBy?: string; createdAt: number }[] = []
     for (const timer of this.deps.timers()) {
       rows.push({ kind: 'timer', id: timer.id, name: timer.name, owner: timer.ownerSessionId, ...(timer.createdBySessionId === undefined ? {} : { createdBy: timer.createdBySessionId }), createdAt: timer.createdAt })
@@ -453,6 +462,7 @@ export class GroupBoard {
           creatorBox.latestActivityAt = Math.max(creatorBox.latestActivityAt, sourceEntry.at)
         }
         setTargets(sourceEntry, [{ sessionId: row.owner }])
+        pairedSources.add(sourceEntry.id)
         const targetEntry: EntryBox = {
           id: 'definition:' + row.id + ':event',
           sessionId: row.owner,
@@ -495,6 +505,45 @@ export class GroupBoard {
         ownerBox.latestActivityAt = Math.max(ownerBox.latestActivityAt, synthetic.at)
       }
     }
+    // A definition that already fired and auto-deleted is gone from the live
+    // store, but its creation call remains in the source transcript. Keep the
+    // historical target row and edge instead of dropping the whole arrow.
+    for (const box of boxes) {
+      for (const create of box.creates) {
+        if (create.entry.status !== 'ok' || pairedSources.has(create.entry.id)) continue
+        for (const target of create.entry.targets ?? []) {
+          if (target.sessionId === box.sessionId || !members.has(target.sessionId)) continue
+          const ownerBox = byId.get(target.sessionId)
+          if (ownerBox === undefined) continue
+          const targetId = 'definition-tool:' + create.entry.id + ':event'
+          if (ownerBox.entries.some(entry => entry.id === targetId)) continue
+          const sourceTitle = this.titleCache.get(box.sessionId)
+          const targetEntry: EntryBox = {
+            id: targetId,
+            sessionId: target.sessionId,
+            at: create.entry.at,
+            kind: 'event-created',
+            preview: create.entry.preview,
+            detailRef: create.entry.detailRef,
+            source: { sessionId: box.sessionId, ...(sourceTitle === undefined ? {} : { title: sourceTitle }) },
+            status: 'ok',
+            ...(create.entry.raw === undefined ? {} : { raw: create.entry.raw }),
+          }
+          ownerBox.entries.push(targetEntry)
+          ownerBox.latestActivityAt = Math.max(ownerBox.latestActivityAt, targetEntry.at)
+          flows.push({
+            id: 'flow:event-create:' + create.entry.id + ':' + targetEntry.id,
+            kind: 'event-create',
+            fromSessionId: box.sessionId,
+            toSessionId: target.sessionId,
+            fromEntryId: create.entry.id,
+            toEntryId: targetEntry.id,
+            at: create.entry.at,
+            ok: true,
+          })
+        }
+      }
+    }
     return flows
   }
 
@@ -532,40 +581,43 @@ export class GroupBoard {
     }
     for (const box of boxes) {
       for (const input of box.inputs) {
-        const envelope = input.envelope
-        if (envelope === undefined) continue
-        if (envelope.kind === 'turn') {
-          const sender = byId.get(envelope.senderSessionId)
-          const end = sender === undefined ? undefined : latestTurnEnd(sender, input.at, input.turn)
-          if (end !== undefined) {
-            flows.push({
-              id: 'flow:turn:' + end.entry.id + ':' + input.id,
-              kind: 'turn',
-              fromSessionId: envelope.senderSessionId,
-              toSessionId: box.sessionId,
-              fromEntryId: end.entry.id,
-              toEntryId: input.id,
-              at: input.at,
-              ok: true,
-            })
-          }
-          continue
-        }
         if (claimed.has(input.id)) continue
-        const sender = byId.get(envelope.senderSessionId)
-        const send = sender === undefined ? undefined : latestSend(sender, input.at)
-        if (send === undefined) continue
-        setTargets(send, [...(send.targets ?? []), { sessionId: box.sessionId }])
-        flows.push({
-          id: 'flow:session-send:' + send.id + ':' + input.id,
-          kind: 'session-send',
-          fromSessionId: envelope.senderSessionId,
-          toSessionId: box.sessionId,
-          fromEntryId: send.id,
-          toEntryId: input.id,
-          at: input.at,
-          ok: send.status !== 'failed',
-        })
+        // A merged queue can carry several envelopes. Every source gets its own
+        // edge to the same visible input row.
+        for (const link of inputLinks(input)) {
+          const envelope = link.envelope
+          if (envelope.kind === 'turn') {
+            const sender = byId.get(envelope.senderSessionId)
+            const end = sender === undefined ? undefined : latestTurnEnd(sender, input.at, link.turn)
+            if (end !== undefined) {
+              flows.push({
+                id: 'flow:turn:' + end.entry.id + ':' + input.id + ':' + envelope.messageId,
+                kind: 'turn',
+                fromSessionId: envelope.senderSessionId,
+                toSessionId: box.sessionId,
+                fromEntryId: end.entry.id,
+                toEntryId: input.id,
+                at: input.at,
+                ok: true,
+              })
+            }
+            continue
+          }
+          const sender = byId.get(envelope.senderSessionId)
+          const send = sender === undefined ? undefined : latestSend(sender, input.at)
+          if (send === undefined) continue
+          setTargets(send, [...(send.targets ?? []), { sessionId: box.sessionId }])
+          flows.push({
+            id: 'flow:session-send:' + send.id + ':' + input.id + ':' + envelope.messageId,
+            kind: 'session-send',
+            fromSessionId: envelope.senderSessionId,
+            toSessionId: box.sessionId,
+            fromEntryId: send.id,
+            toEntryId: input.id,
+            at: input.at,
+            ok: send.status !== 'failed',
+          })
+        }
       }
     }
     return flows
@@ -770,6 +822,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Convert one assembled row to the immutable wire type. */
 function toEntry(box: EntryBox): GroupBoardEntry {
+  const peers = new Map<string, GroupBoardPeer>()
+  if (box.source !== undefined) peers.set(box.source.sessionId, box.source)
+  for (const link of box.links ?? []) {
+    const envelope = link.envelope
+    peers.set(envelope.senderSessionId, {
+      sessionId: envelope.senderSessionId,
+      ...(envelope.senderTitle === undefined ? {} : { title: envelope.senderTitle }),
+    })
+  }
+  const sources = [...peers.values()]
   return {
     id: box.id,
     sessionId: box.sessionId,
@@ -777,6 +839,7 @@ function toEntry(box: EntryBox): GroupBoardEntry {
     kind: box.kind,
     preview: box.preview,
     ...(box.source === undefined ? {} : { source: box.source }),
+    ...(sources.length <= 1 ? {} : { sources }),
     ...(box.targets === undefined || box.targets.length === 0 ? {} : { targets: box.targets }),
     ...(box.status === undefined ? {} : { status: box.status }),
     detailRef: box.detailRef,
@@ -834,6 +897,13 @@ function findCreateEntry(box: ColumnBox, tool: string, at: number): EntryBox | u
     if (best === undefined || candidate.at > best.at) best = candidate.entry
   }
   return best
+}
+
+/** Every envelope represented by one visible input row. */
+function inputLinks(entry: EntryBox): readonly InboundLink[] {
+  if (entry.links !== undefined) return entry.links
+  if (entry.envelope === undefined) return []
+  return [{ envelope: entry.envelope, ...(entry.turn === undefined ? {} : { turn: entry.turn }) }]
 }
 
 /** The earliest message input in one column. */
@@ -924,6 +994,7 @@ function classifyUserMessage(data: unknown): {
   readonly kind: GroupBoardEntryKind
   readonly source?: GroupBoardPeer
   readonly envelope?: SessionMessageEnvelope
+  readonly links?: readonly InboundLink[]
   readonly contextKind?: string
   readonly turn?: number
 } {
@@ -931,24 +1002,26 @@ function classifyUserMessage(data: unknown): {
   const source = data['source']
   const sourceKind = source['kind']
   if (sourceKind === RELAY_SOURCE) {
-    const envelope = envelopeFromSource(source)
-    if (envelope === undefined) {
+    const links = envelopesFromSource(source)
+    const first = links[0]
+    if (first === undefined) {
       const contextKind = relayContextKind(source)
       return {
         kind: 'trigger-event',
         ...(contextKind === undefined ? {} : { contextKind }),
       }
     }
+    const envelope = first.envelope
     const peer: GroupBoardPeer = {
       sessionId: envelope.senderSessionId,
       ...(envelope.senderTitle === undefined ? {} : { title: envelope.senderTitle }),
     }
-    const turn = envelope.kind === 'turn' ? turnFromSource(source) : undefined
     return {
       kind: envelope.kind === 'turn' ? 'turn-input' : 'cross-session-input',
       source: peer,
       envelope,
-      ...(turn === undefined ? {} : { turn }),
+      links,
+      ...(first.turn === undefined ? {} : { turn: first.turn }),
     }
   }
   if (typeof sourceKind === 'string' && INTERNAL_CONTEXT_SOURCES.has(sourceKind)) return { kind: 'system-input' }
@@ -970,48 +1043,40 @@ function relayContextKind(source: Readonly<Record<string, unknown>>): string | u
   return undefined
 }
 
-/** Turn number carried by one turn envelope section. */
-function turnFromSource(source: Readonly<Record<string, unknown>>): number | undefined {
+/** Read every cross-session or turn envelope carried by one relay message. */
+function envelopesFromSource(source: Readonly<Record<string, unknown>>): readonly InboundLink[] {
   const sections = source['sections']
-  if (!Array.isArray(sections)) return undefined
-  for (const section of sections) {
-    if (!isRecord(section) || section['name'] !== TURN_ENVELOPE_SECTION || typeof section['text'] !== 'string') continue
-    const parsed = parseJsonObject(section['text'])
-    const turn = parsed?.['turn']
-    if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0) return turn
-  }
-  return undefined
-}
-
-/** Read the cross-session envelope a relay message carries in its source sections. */
-function envelopeFromSource(source: Readonly<Record<string, unknown>>): SessionMessageEnvelope | undefined {
-  const sections = source['sections']
-  if (!Array.isArray(sections)) return undefined
+  if (!Array.isArray(sections)) return []
+  const links: InboundLink[] = []
   for (const section of sections) {
     if (!isRecord(section) || (section['name'] !== SESSION_ENVELOPE_SECTION && section['name'] !== TURN_ENVELOPE_SECTION)
       || typeof section['text'] !== 'string') continue
     const parsed = parseJsonObject(section['text'])
-    if (parsed === undefined) return undefined
+    if (parsed === undefined) continue
     const senderSessionId = parsed['senderSessionId']
     const targetSessionId = parsed['targetSessionId']
     const messageId = parsed['messageId']
     const conversationId = parsed['conversationId']
     if (typeof senderSessionId !== 'string' || typeof targetSessionId !== 'string'
-      || typeof messageId !== 'string' || typeof conversationId !== 'string') return undefined
+      || typeof messageId !== 'string' || typeof conversationId !== 'string') continue
     const senderTitle = parsed['senderTitle']
     const replyTo = parsed['replyTo']
-    const kind = parsed['kind']
-    return {
-      ...(kind === 'turn' ? { kind } : {}),
-      senderSessionId,
-      ...(typeof senderTitle === 'string' ? { senderTitle } : {}),
-      targetSessionId,
-      messageId,
-      conversationId,
-      ...(typeof replyTo === 'string' ? { replyTo } : {}),
-    }
+    const turn = parsed['turn']
+    const kind = parsed['kind'] === 'turn' || section['name'] === TURN_ENVELOPE_SECTION ? 'turn' as const : undefined
+    links.push({
+      envelope: {
+        ...(kind === undefined ? {} : { kind }),
+        senderSessionId,
+        ...(typeof senderTitle === 'string' ? { senderTitle } : {}),
+        targetSessionId,
+        messageId,
+        conversationId,
+        ...(typeof replyTo === 'string' ? { replyTo } : {}),
+      },
+      ...(typeof turn === 'number' && Number.isSafeInteger(turn) && turn >= 0 ? { turn } : {}),
+    })
   }
-  return undefined
+  return links
 }
 
 /** Parse a JSON object from a raw argument string or an already-parsed value. */

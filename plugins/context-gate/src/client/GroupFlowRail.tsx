@@ -8,12 +8,16 @@
  * @module @elysia/context-gate/client/GroupFlowRail
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { GroupBoardFlow } from '../group-board-types.ts'
 import css from './GroupBoard.module.css'
 
 /** Geometry exists only in the browser; SSR keeps the effect inert. */
 const useFlowLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+/** Constant distance between moving chevrons, and constant pixel speed. */
+const ARROW_SPACING = 180
+const ARROW_SPEED = 90
 
 /** One point in the flow layer's coordinate space. */
 export interface FlowPoint {
@@ -34,6 +38,11 @@ interface EntryAnchor {
 interface ColumnBounds {
   readonly left: number
   readonly right: number
+}
+
+interface CanvasSize {
+  readonly width: number
+  readonly height: number
 }
 
 function round(value: number): number {
@@ -57,13 +66,29 @@ function shortArrow(from: FlowPoint, to: FlowPoint): string {
 }
 
 /** Evaluate the curve near its target to derive the local arrival angle. */
-function endAngle(from: FlowPoint, to: FlowPoint): number {
+function curvePointAt(from: FlowPoint, to: FlowPoint, t: number): FlowPoint {
   const midX = (from.x + to.x) / 2
-  const t = 0.88
   const inverse = 1 - t
-  const nearX = inverse ** 3 * from.x + 3 * inverse ** 2 * t * midX + 3 * inverse * t ** 2 * midX + t ** 3 * to.x
-  const nearY = inverse ** 3 * from.y + 3 * inverse ** 2 * t * from.y + 3 * inverse * t ** 2 * to.y + t ** 3 * to.y
-  return Math.atan2(to.y - nearY, to.x - nearX)
+  return {
+    x: inverse ** 3 * from.x + 3 * inverse ** 2 * t * midX + 3 * inverse * t ** 2 * midX + t ** 3 * to.x,
+    y: inverse ** 3 * from.y + 3 * inverse ** 2 * t * from.y + 3 * inverse * t ** 2 * to.y + t ** 3 * to.y,
+  }
+}
+
+function endAngle(from: FlowPoint, to: FlowPoint): number {
+  const near = curvePointAt(from, to, 0.88)
+  return Math.atan2(to.y - near.y, to.x - near.x)
+}
+
+function curveLength(from: FlowPoint, to: FlowPoint): number {
+  let length = 0
+  let previous = from
+  for (let step = 1; step <= 16; step += 1) {
+    const point = curvePointAt(from, to, step / 16)
+    length += Math.hypot(point.x - previous.x, point.y - previous.y)
+    previous = point
+  }
+  return length
 }
 
 interface PathRow {
@@ -71,8 +96,10 @@ interface PathRow {
   readonly kind: GroupBoardFlow['kind']
   readonly d: string
   readonly short: boolean
+  readonly from: FlowPoint
   readonly end: FlowPoint
   readonly angle: number
+  readonly length: number
 }
 
 /** Props of the flow overlay. */
@@ -97,16 +124,19 @@ export interface GroupFlowRailProps {
 export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, onHoverFlow }: GroupFlowRailProps): ReactNode {
   const svgRef = useRef<SVGSVGElement>(null)
   const [paths, setPaths] = useState<readonly PathRow[]>([])
+  const [maskPath, setMaskPath] = useState('')
+  const [canvas, setCanvas] = useState<CanvasSize>({ width: 0, height: 0 })
+  const maskId = useId().replaceAll(':', '')
 
   useFlowLayoutEffect(() => {
     const svg = svgRef.current
     const host = svg?.parentElement
     if (svg === null || host === null || host === undefined) return
+    const scrollHost = host.parentElement
 
     let frame = 0
     const measure = (): void => {
       const hostRect = host.getBoundingClientRect()
-      const viewportRect = host.parentElement?.getBoundingClientRect() ?? hostRect
       const columns = new Map<string, ColumnBounds>()
       for (const element of host.querySelectorAll<HTMLElement>('[data-column-session]')) {
         const id = element.dataset['columnSession']
@@ -116,13 +146,13 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
       }
 
       const anchors = new Map<string, EntryAnchor>()
+      let cardMask = ''
       for (const element of host.querySelectorAll<HTMLElement>('[data-entry-id]')) {
         const id = element.dataset['entryId']
         if (id === undefined) continue
         const rect = element.getBoundingClientRect()
-        // A column outside the horizontal board viewport cannot be connected to
-        // a visible card; the caller falls back to a short directional arrow.
-        if (rect.right <= viewportRect.left || rect.left >= viewportRect.right) continue
+        cardMask += 'M' + String(round(rect.left - hostRect.left)) + ' ' + String(round(rect.top - hostRect.top))
+          + 'h' + String(round(rect.width)) + 'v' + String(round(rect.height)) + 'h-' + String(round(rect.width)) + 'Z '
         // Each feed scrolls independently. An anchor scrolled outside its feed
         // would otherwise draw a curve across the header, dock, or another
         // column, so hide it and clamp a partially visible anchor to the feed
@@ -157,8 +187,10 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
             kind: flow.kind,
             d: flowCurve(fromPoint, toPoint),
             short: false,
+            from: fromPoint,
             end: toPoint,
             angle: endAngle(fromPoint, toPoint),
+            length: curveLength(fromPoint, toPoint),
           })
           continue
         }
@@ -177,8 +209,10 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
             kind: flow.kind,
             d: shortArrow({ x: startX, y: from.centreY }, end),
             short: true,
+            from: { x: startX, y: from.centreY },
             end,
             angle: direction > 0 ? 0 : Math.PI,
+            length: 18,
           })
         } else if (to !== undefined) {
           const endX = direction > 0 ? to.left : to.right
@@ -188,12 +222,19 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
             kind: flow.kind,
             d: shortArrow({ x: endX - direction * 18, y: to.centreY }, end),
             short: true,
+            from: { x: endX - direction * 18, y: to.centreY },
             end,
             angle: direction > 0 ? 0 : Math.PI,
+            length: 18,
           })
         }
       }
       setPaths(next)
+      setMaskPath(cardMask)
+      setCanvas({
+        width: Math.max(hostRect.width, scrollHost?.scrollWidth ?? 0),
+        height: hostRect.height,
+      })
     }
     const schedule = (): void => {
       cancelAnimationFrame(frame)
@@ -209,6 +250,7 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
     const mutations = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(schedule)
     mutations?.observe(host, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-entry-id'] })
     host.addEventListener('scroll', schedule, true)
+    scrollHost?.addEventListener('scroll', schedule, true)
     window.addEventListener('resize', schedule)
     // Column reorder animates transforms; a settle pass keeps curves on the
     // final positions after the short glide.
@@ -218,6 +260,7 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
       observer?.disconnect()
       mutations?.disconnect()
       host.removeEventListener('scroll', schedule, true)
+      scrollHost?.removeEventListener('scroll', schedule, true)
       window.removeEventListener('resize', schedule)
       clearTimeout(settle)
     }
@@ -226,9 +269,33 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
   const entryFlowIds = activeEntryId === undefined
     ? undefined
     : new Set(flows.filter(flow => flow.fromEntryId === activeEntryId || flow.toEntryId === activeEntryId).map(flow => flow.id))
+  const [travel, setTravel] = useState(0)
+
+  useEffect(() => {
+    if (activeEntryId === undefined && activeFlowId === undefined) {
+      setTravel(0)
+      return
+    }
+    let frame = 0
+    let previous = performance.now()
+    const tick = (now: number): void => {
+      const elapsed = Math.min(64, now - previous)
+      previous = now
+      setTravel(value => (value + elapsed * ARROW_SPEED / 1000) % 1_000_000)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => { cancelAnimationFrame(frame) }
+  }, [activeEntryId, activeFlowId])
 
   return (
     <svg ref={svgRef} className={css.flowLayer} aria-hidden="true" data-context-gate-flows>
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width={canvas.width} height={canvas.height}>
+          <rect width={canvas.width} height={canvas.height} fill="white" />
+          {maskPath === '' ? null : <path d={maskPath} fill="black" opacity="0.28" />}
+        </mask>
+      </defs>
       {paths.map(path => {
         const active = path.id === activeFlowId || entryFlowIds?.has(path.id) === true
         const className = [
@@ -236,12 +303,23 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
           path.short ? css.flowShort : '',
           active ? css.flowActive : '',
         ].filter(Boolean).join(' ')
+        const count = active && !path.short ? Math.max(1, Math.floor(path.length / ARROW_SPACING)) : 0
+        const moving = count === 0 ? [] : Array.from({ length: count }, (_, index) => {
+          // Constant pixel speed and spacing: every path advances by the same
+          // distance per frame, and longer paths simply carry more chevrons.
+          const distance = (travel + index * ARROW_SPACING) % path.length
+          const t = distance / path.length
+          const point = curvePointAt(path.from, path.end, t)
+          const near = curvePointAt(path.from, path.end, Math.min(1, t + 0.02))
+          return { point, angle: Math.atan2(near.y - point.y, near.x - point.x) }
+        })
         return (
           <g key={path.id}>
             <path
               className={className}
               data-flow-kind={path.kind}
               d={path.d}
+              mask={'url(#' + maskId + ')'}
             />
             <path
               className={css.flowHit}
@@ -249,8 +327,28 @@ export function GroupFlowRail({ flows, layoutKey, activeEntryId, activeFlowId, o
               onPointerEnter={() => { onHoverFlow(path.id) }}
               onPointerLeave={() => { onHoverFlow(undefined) }}
             />
-            <g transform={'translate(' + String(path.end.x) + ' ' + String(path.end.y) + ') rotate(' + String(path.angle * 180 / Math.PI) + ')'}>
-              <path className={css.flowArrow} data-flow-kind={path.kind} d="M0,0 L-8,-4 L-8,4 Z" />
+            {moving.map((chevron, index) => (
+              <g
+                key={index}
+                transform={'translate(' + String(chevron.point.x) + ' ' + String(chevron.point.y) + ') rotate(' + String(chevron.angle * 180 / Math.PI) + ') scale(0.9)'}
+              >
+                <path
+                  className={css.flowArrow}
+                  data-flow-kind={path.kind}
+                  data-active={active ? 'true' : 'false'}
+                  d="M0,0 L-10,-5 M0,0 L-10,5"
+                />
+              </g>
+            ))}
+            <g
+              transform={'translate(' + String(path.end.x) + ' ' + String(path.end.y) + ') rotate(' + String(path.angle * 180 / Math.PI) + ')'}
+            >
+              <path
+                className={css.flowArrow}
+                data-flow-kind={path.kind}
+                data-active={active ? 'true' : 'false'}
+                d="M0,0 L-10,-5 M0,0 L-10,5"
+              />
             </g>
           </g>
         )

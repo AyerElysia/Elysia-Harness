@@ -10,7 +10,7 @@
  * @module @elysia/context-gate/client/GroupBoard
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   AnimatedRows, Button, IconAlarmClockOutlineRegular, IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular, IconContextInjectionOutlineRegular, IconEditOutlineRegular,
@@ -87,6 +87,65 @@ function statusTone(status: 'ok' | 'pending' | 'failed'): 'success' | 'warning' 
   return status === 'ok' ? 'success' : status === 'failed' ? 'danger' : 'warning'
 }
 
+/** Per-session accent palette; the same palette drives column and quick-pick dots. */
+const SESSION_ACCENTS = [
+  { value: '#4f7cff' },
+  { value: '#14b8a6' },
+  { value: '#22c55e' },
+  { value: '#eab308' },
+  { value: '#f97316' },
+  { value: '#ef4444' },
+  { value: '#ec4899' },
+  { value: '#8b5cf6' },
+  { value: '#6366f1' },
+  { value: '#64748b' },
+] as const
+
+/** Four quick-pick accents shown directly in each column header. */
+const QUICK_ACCENTS = [5, 3, 2, 0] as const
+
+const COLORS_STORAGE_KEY = 'elyh.context-gate.board.columnColors'
+
+function hashAccent(sessionId: string): number {
+  let hash = 0
+  for (let index = 0; index < sessionId.length; index += 1) {
+    hash = (hash * 31 + sessionId.charCodeAt(index)) >>> 0
+  }
+  return hash % SESSION_ACCENTS.length
+}
+
+function readStoredColors(): Record<string, number> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(COLORS_STORAGE_KEY)
+    if (raw === null) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {}
+    const result: Record<string, number> = {}
+    for (const [sessionId, value] of Object.entries(parsed)) {
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < SESSION_ACCENTS.length) {
+        result[sessionId] = value
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function writeStoredColors(colors: Record<string, number>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(COLORS_STORAGE_KEY, JSON.stringify(colors))
+  } catch {
+    // Private mode or a blocked storage partition keeps the in-memory choice.
+  }
+}
+
+function accentFor(colors: Record<string, number>, sessionId: string): number {
+  return colors[sessionId] ?? hashAccent(sessionId)
+}
+
 /** Props of the board presentation. */
 export interface GroupBoardProps {
   /** The loaded snapshot, or undefined before the first read. */
@@ -117,6 +176,10 @@ export interface GroupBoardProps {
   readonly showSystem?: boolean | undefined
   /** Toggle internal system-prompt cards. */
   readonly onShowSystemChange?: ((show: boolean) => void) | undefined
+  /** Whether to show only entries participating in a data-flow edge. */
+  readonly linkedOnly?: boolean | undefined
+  /** Toggle the linked-only filter. */
+  readonly onLinkedOnlyChange?: ((linkedOnly: boolean) => void) | undefined
   /** Load one older page into a column. */
   readonly onLoadOlder: (column: GroupBoardColumn) => void
   /** Per-column older-page requests in flight. */
@@ -181,6 +244,7 @@ function EntryRow({ entry, active, onHover, onOpen, t }: {
       type="button"
       className={active ? `${css.entry} ${css.entryActive}` : css.entry}
       data-entry-id={entry.id}
+      data-entry-kind={entry.kind}
       onPointerEnter={() => { onHover(entry.id) }}
       onPointerLeave={() => { onHover(undefined) }}
       onFocus={() => { onHover(entry.id) }}
@@ -311,7 +375,58 @@ export function ColumnDock({ column, manageSession, t, expanded, onExpandedChang
   )
 }
 
-function BoardColumn({ column, activeEntryId, relatedEntryIds, loadingOlder, onHoverEntry, onOpenEntry, onOpenSession, onLoadOlder, manageSession, t }: {
+/** Four quick accents plus a full palette for one session column. */
+function ColumnColorPicker({ colorIndex, onSelect, t }: {
+  readonly colorIndex: number
+  readonly onSelect: (index: number) => void
+  readonly t: ContextGateTranslate
+}): ReactNode {
+  const [open, setOpen] = useState(false)
+  const choose = (index: number): void => {
+    onSelect(index)
+    setOpen(false)
+  }
+  return (
+    <div className={css.colorPicker}>
+      {QUICK_ACCENTS.map(index => (
+        <button
+          key={index}
+          type="button"
+          className={css.colorDot}
+          style={{ backgroundColor: SESSION_ACCENTS[index]?.value }}
+          aria-label={t('boardColorOption', { n: String(index + 1) })}
+          onClick={() => { choose(index) }}
+        />
+      ))}
+      <button
+        type="button"
+        className={css.colorRainbow}
+        aria-label={t('boardChooseColor')}
+        title={t('boardChooseColor')}
+        aria-expanded={open}
+        onClick={() => { setOpen(value => !value) }}
+      />
+      {open ? (
+        <div className={css.colorMenu} role="menu" aria-label={t('boardChooseColor')}>
+          {SESSION_ACCENTS.map((accent, index) => (
+            <button
+              key={index}
+              type="button"
+              role="menuitemradio"
+              aria-checked={index === colorIndex}
+              aria-label={t('boardColorOption', { n: String(index + 1) })}
+              className={index === colorIndex ? `${css.colorOption} ${css.colorOptionActive}` : css.colorOption}
+              style={{ backgroundColor: accent.value }}
+              onClick={() => { choose(index) }}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function BoardColumn({ column, activeEntryId, relatedEntryIds, loadingOlder, onHoverEntry, onOpenEntry, onOpenSession, accentIndex, onAccentChange, onLoadOlder, manageSession, t }: {
   readonly column: GroupBoardColumn
   readonly activeEntryId: string | undefined
   readonly relatedEntryIds: ReadonlySet<string> | undefined
@@ -319,6 +434,8 @@ function BoardColumn({ column, activeEntryId, relatedEntryIds, loadingOlder, onH
   readonly onHoverEntry: (entryId: string | undefined) => void
   readonly onOpenEntry: (entry: GroupBoardEntry) => void
   readonly onOpenSession?: ((sessionId: string) => void) | undefined
+  readonly accentIndex: number
+  readonly onAccentChange: (index: number) => void
   readonly onLoadOlder: (column: GroupBoardColumn) => void
   readonly manageSession?: ((sessionId: string, tab: 'events' | 'timers') => void) | undefined
   readonly t: ContextGateTranslate
@@ -367,28 +484,37 @@ function BoardColumn({ column, activeEntryId, relatedEntryIds, loadingOlder, onH
   }
 
   return (
-    <section className={css.column} data-column-session={column.sessionId} data-row-key={column.sessionId} role="listitem">
-      <button
-        type="button"
-        className={css.columnHeader}
-        onClick={() => { onOpenSession?.(column.sessionId) }}
-        disabled={onOpenSession === undefined}
-        data-open-session={column.sessionId}
-        aria-label={t('boardOpenSession', { title: column.title })}
-      >
-        <div className={css.columnTitleRow}>
-          <StateDot state={column.running ? 'ongoing' : 'idle'} size={column.running ? 12 : 8} />
-          <h2 className={css.columnTitle} title={column.title}>{column.title}</h2>
-        </div>
-        {column.context === undefined ? null : (
-          <span className={css.columnMetaText}>
-            {t('boardContextSummary', {
-              subscribed: String(column.context.subscribed),
-              backlog: String(column.context.backlog),
-            })}
-          </span>
-        )}
-      </button>
+    <section
+      className={css.column}
+      data-column-session={column.sessionId}
+      data-row-key={column.sessionId}
+      role="listitem"
+      style={{ '--column-accent': SESSION_ACCENTS[accentIndex]?.value } as CSSProperties}
+    >
+      <div className={css.columnHeaderWrap}>
+        <button
+          type="button"
+          className={css.columnHeader}
+          onClick={() => { onOpenSession?.(column.sessionId) }}
+          disabled={onOpenSession === undefined}
+          data-open-session={column.sessionId}
+          aria-label={t('boardOpenSession', { title: column.title })}
+        >
+          <div className={css.columnTitleRow}>
+            <StateDot state={column.running ? 'ongoing' : 'idle'} size={column.running ? 12 : 8} />
+            <h2 className={css.columnTitle} title={column.title}>{column.title}</h2>
+          </div>
+          {column.context === undefined ? null : (
+            <span className={css.columnMetaText}>
+              {t('boardContextSummary', {
+                subscribed: String(column.context.subscribed),
+                backlog: String(column.context.backlog),
+              })}
+            </span>
+          )}
+        </button>
+        <ColumnColorPicker colorIndex={accentIndex} onSelect={onAccentChange} t={t} />
+      </div>
       {dockExpanded ? (
         <ColumnDock
           column={column}
@@ -449,18 +575,50 @@ function BoardColumn({ column, activeEntryId, relatedEntryIds, loadingOlder, onH
 export function GroupBoard({
   snapshot, loading, error, selectedGroupId, busy = false, onSelectGroup, onCreateGroup, onRenameGroup,
   onDeleteGroup, onAddMember, onOpenEntry, onOpenSession, showSystem = false, onShowSystemChange,
-  onLoadOlder, loadingOlder, manageSession, t,
+  linkedOnly = false, onLinkedOnlyChange, onLoadOlder, loadingOlder, manageSession, t,
 }: GroupBoardProps): ReactNode {
   const [activeEntryId, setActiveEntryId] = useState<string | undefined>(undefined)
   const [activeFlowId, setActiveFlowId] = useState<string | undefined>(undefined)
+  const [sessionColors, setSessionColors] = useState<Record<string, number>>(() => readStoredColors())
   const group = snapshot?.group
+  const linkedEntryIds = new Set(snapshot?.flows.flatMap(flow => [flow.fromEntryId, flow.toEntryId]) ?? [])
   const columns = snapshot === undefined ? [] : sortColumnsByActivity(snapshot.columns.map(column => {
-    if (showSystem) return column
-    const entries = column.entries.filter(entry => entry.kind !== 'system-input')
+    const entries = column.entries.filter(entry =>
+      (showSystem || entry.kind !== 'system-input') && (!linkedOnly || linkedEntryIds.has(entry.id)))
     if (entries.length === column.entries.length) return column
     return { ...column, entries, latestActivityAt: entries.reduce((latest, entry) => Math.max(latest, entry.at), 0) }
   }))
   // Entry ids change the anchor geometry even when the column order is stable.
+  const columnKey = columns.map(column => column.sessionId).join('|')
+  useEffect(() => {
+    const ids = columns.map(column => column.sessionId)
+    setSessionColors(current => {
+      const used = new Set(ids.map(id => accentFor(current, id)))
+      let changed = false
+      const next = { ...current }
+      for (const id of ids) {
+        if (Object.hasOwn(next, id)) continue
+        const available = SESSION_ACCENTS.map((_, index) => index).filter(index => !used.has(index))
+        const pool = available.length === 0 ? SESSION_ACCENTS.map((_, index) => index) : available
+        const index = pool[Math.floor(Math.random() * pool.length)] ?? 0
+        next[id] = index
+        used.add(index)
+        changed = true
+      }
+      if (!changed) return current
+      writeStoredColors(next)
+      return next
+    })
+  }, [columnKey])
+
+  const changeSessionColor = (sessionId: string, index: number): void => {
+    setSessionColors(current => {
+      const next = { ...current, [sessionId]: index }
+      writeStoredColors(next)
+      return next
+    })
+  }
+
   const layoutKey = columns.map(column => `${column.sessionId}:${column.entries.map(item => item.id).join(',')}`).join('|')
 
   const relatedEntryIds = (() => {
@@ -496,6 +654,28 @@ export function GroupBoard({
           <p className={css.hint}>{t('boardHint')}</p>
         </div>
         <div className={css.toolbar}>
+          <div className={css.boardToggles}>
+            <label className={css.systemToggle} title={t('boardShowSystem')}>
+              <span>{t('boardShowSystem')}</span>
+              <Switch
+                checked={showSystem}
+                onChange={(next) => { onShowSystemChange?.(next) }}
+                label={t('boardShowSystem')}
+                disabled={onShowSystemChange === undefined}
+                className={css.blueSwitch}
+              />
+            </label>
+            <label className={css.systemToggle} title={t('boardShowLinkedOnly')}>
+              <span>{t('boardShowLinkedOnly')}</span>
+              <Switch
+                checked={linkedOnly}
+                onChange={(next) => { onLinkedOnlyChange?.(next) }}
+                label={t('boardShowLinkedOnly')}
+                disabled={onLinkedOnlyChange === undefined}
+                className={css.blueSwitch}
+              />
+            </label>
+          </div>
           {snapshot === undefined || snapshot.groups.length === 0 ? null : (
             <GroupSelector
               groups={snapshot.groups}
@@ -505,15 +685,6 @@ export function GroupBoard({
               t={t}
             />
           )}
-          <label className={css.systemToggle} title={t('boardShowSystem')}>
-            <span>{t('boardShowSystem')}</span>
-            <Switch
-              checked={showSystem}
-              onChange={(next) => { onShowSystemChange?.(next) }}
-              label={t('boardShowSystem')}
-              disabled={onShowSystemChange === undefined}
-            />
-          </label>
           {group === undefined ? null : (
             <Button
               size="sm"
@@ -548,6 +719,7 @@ export function GroupBoard({
           <Button
             size="sm"
             variant="primary"
+            className={css.bluePrimary}
             icon={<IconPlusOutlineRegular size={14} />}
             disabled={busy}
             onClick={onCreateGroup}
@@ -563,7 +735,7 @@ export function GroupBoard({
           <SessionGroupIcon />
           <p className={css.emptyTitle}>{t('boardEmptyTitle')}</p>
           <p className={css.emptyHint}>{t('boardEmptyHint')}</p>
-          <Button variant="primary" size="sm" disabled={busy} onClick={onCreateGroup}>{t('groupCreate')}</Button>
+          <Button variant="primary" size="sm" className={css.bluePrimary} disabled={busy} onClick={onCreateGroup}>{t('groupCreate')}</Button>
         </div>
       ) : (
         <div className={css.boardScroll}>
@@ -588,6 +760,8 @@ export function GroupBoard({
                   onHoverEntry={hoverEntry}
                   onOpenEntry={onOpenEntry}
                   onOpenSession={onOpenSession}
+                  accentIndex={accentFor(sessionColors, column.sessionId)}
+                  onAccentChange={(index) => { changeSessionColor(column.sessionId, index) }}
                   onLoadOlder={onLoadOlder}
                   manageSession={manageSession}
                   t={t}

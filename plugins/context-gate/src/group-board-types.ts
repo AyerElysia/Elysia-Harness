@@ -66,6 +66,8 @@ export interface GroupBoardEntry {
   readonly preview: string
   /** Sender of an inbound event or creator of a definition. */
   readonly source?: GroupBoardPeer
+  /** Every sender merged into this queue input. */
+  readonly sources?: readonly GroupBoardPeer[]
   /** Targets of a session send or a cross-session definition creation. */
   readonly targets?: readonly GroupBoardPeer[]
   /** Delivery or tool-result state. */
