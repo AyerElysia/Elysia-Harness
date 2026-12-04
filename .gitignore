@@ -216,6 +216,7 @@ breeze-realtime-review/results/
 homes/*/villv-helix/
 homes/*/mobius-infinity/
 homes/*/context-gate/
+homes/*/channel-im/
 # Legacy state kept only for migration/reference.
 homes/*/capability-core/
 homes/*/capability-host/

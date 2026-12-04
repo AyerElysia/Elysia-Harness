@@ -14,13 +14,15 @@
 | [VillV-Helix](villv-helix.zh.md) | `@elysia/villv-helix` | 当前启用 | 工具面 / 门禁 / 工具面板 | 无 | 否 |
 | [Context-Gate](context-gate.zh.md) | `@elysia/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
 | [Mobius-Infinity](mobius-infinity.zh.md) | `@elysia/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
-| [Channel-IM](channel-im.zh.md) | `@elysia/channel-im` | 规划 | QQ / KOOK / 飞书入站与出站 | Context-Gate | 是 |
+| [Channel-IM](channel-im.zh.md) | `@elysia/channel-im` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Context-Gate | 是 |
 | [Ayla-Channel](ayla-channel.zh.md) | `@elysia/ayla-channel` | 规划 | Ayla 入站与出站 | Context-Gate | 是 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Context-Gate | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Context-Gate | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
 “规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
 Event-Scripts 不再安装为独立包。
+
+Channel-IM v1 子文档：[需求文档](channel-im-requirements.zh.md)、[开发文档](channel-im-development.zh.md)、[验收文档](channel-im-acceptance.zh.md)。
 
 ## 2. 三层事件模型
 

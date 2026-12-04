@@ -2,6 +2,7 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
+    "@elysia/channel-im": "link:../../../../plugins/channel-im",
     "@elysia/villv-helix": "link:../../../../plugins/villv-helix",
     "@elysia/context-gate": "link:../../../../plugins/context-gate",
     "@elysia/mobius-infinity": "link:../../../../plugins/mobius-infinity",
@@ -23,6 +24,7 @@
         "billion-context",
         "@elysia/villv-helix",
         "@elysia/context-gate",
+        "@elysia/channel-im",
         "@elysia/mobius-infinity",
         "@linxin666/dsh-client-ui-skill-explorer"
       ]
