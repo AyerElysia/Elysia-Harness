@@ -57,4 +57,4 @@ TRUSTED_ARGS+=(--trusted-host 127.0.0.1:3299)
 TRUSTED_ARGS+=(--trusted-host localhost:3299)
 
 cd "$ROOT/dsh"
-exec node_modules/.bin/tsx apps/cli/src/bin.ts --profile web "${TRUSTED_ARGS[@]}" "$@"
+exec node apps/cli/lib/bin.js --profile web "${TRUSTED_ARGS[@]}" "$@"

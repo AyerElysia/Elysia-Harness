@@ -38,7 +38,7 @@
 └──────────────────────────────────────────────────────────────┘
               ▲ Connection RPC / Remote
 ┌─────────────┴────────────── Client ──────────────────────────┐
-│ plugins.bundle.config page                                    │
+│ settings.section page（Settings → 消息入站）              │
 │ 概览 | 飞书 | KOOK | QQ | 独立订阅 | 配置教程                  │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -72,7 +72,7 @@ plugins/channel-im/
       qq.ts                  OneBot WS、sender
       qq-webui.ts            WebUI auth/QR/OB11Config
     client/
-      index.ts               plugins.bundle.config 注册
+      index.ts               settings.section 注册（Settings → 消息入站）
       api.ts                 RPC 适配
       ChannelImPage.tsx      设置页
       sections/...           各 tab
@@ -608,8 +608,10 @@ ctx.inject(['villvHelix'], scope => {
 注册：
 
 ```ts
-ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
-  key: '@elysia/channel-im',
+ctx.slots.inject('settings.section', () => ctx.slots.register({
+  id: 'channel-im',
+  order: 30,
+  label: () => ctx.locale.bind('channelIm')('nav'),
   locale: 'channelIm',
   inject: () => ({ api: createApi(rpc) }),
 }, ChannelImPage))

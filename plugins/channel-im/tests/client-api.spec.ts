@@ -6,6 +6,7 @@ const snapshot: ChannelImSnapshot = {
   mode: 'standalone',
   managerAvailable: false,
   managerStatus: 'missing',
+  managedKindCount: 0,
   accounts: [],
   subscriptions: [],
   backlog: { pending: 0, deliveries: 0 },

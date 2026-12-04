@@ -4,7 +4,7 @@
 
 One ElyH plugin for Feishu, KOOK, and QQ(NapCat) inbound messages, with a single
 `channel_reply` tool, managed ContextGate events, standalone subscriptions, and
-a bundle settings page.
+a Settings → 消息入站 page.
 
 ## What it owns
 
@@ -15,7 +15,7 @@ a bundle settings page.
 | Managed mode | register three ContextGate kinds and publish; no local delivery |
 | Standalone mode | subscriptions, batching, `sessionController.prompt`, retries |
 | `channel_reply` | one unified reply tool with `target` object, validation against recent inbound, DSH approval |
-| Settings page | accounts, credentials, connection status, standalone subscriptions, setup guides |
+| Settings page | Settings → 消息入站: accounts, credentials, connection status, standalone subscriptions, setup guides |
 | NapCat UX | local discovery, WebUI QR login, one-click OB11 client configuration |
 
 ## Composition

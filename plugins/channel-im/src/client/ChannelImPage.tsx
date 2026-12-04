@@ -1,7 +1,7 @@
 /**
  * Channel-IM settings page.
  *
- * Registered under `plugins.bundle.config`; the page talks to the Host only
+ * Registered as the Settings → 消息入站 section; the page talks to the Host only
  * through the Channel-IM Remote namespace.
  *
  * @module @elysia/channel-im/client/ChannelImPage
@@ -22,10 +22,9 @@ export interface ChannelImPageInjected {
 }
 
 /** Page props assembled by the plugin detail page. */
-export type ChannelImPageProps = PropsRuntime<'plugins.bundle.config'>
+export type ChannelImPageProps = PropsRuntime<'settings.section'>
   & PropsLocale<'channelIm'>
   & InjectFace<ChannelImPageInjected>
-  & { readonly view?: 'summary' | 'page' }
 
 type Tab = 'overview' | 'feishu' | 'kook' | 'qq' | 'subscriptions' | 'tutorials'
 
@@ -79,7 +78,7 @@ function patchConfig(draft: AccountDraft, patch: Record<string, unknown>): Accou
 }
 
 /** Render the Channel-IM settings page. */
-export function ChannelImPage({ api, t, view }: ChannelImPageProps): ReactNode {
+export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
   const [tab, setTab] = useState<Tab>('overview')
   const [snapshot, setSnapshot] = useState<ChannelImSnapshot | undefined>(undefined)
   const [sessions, setSessions] = useState<readonly SessionOption[]>([])
@@ -118,8 +117,6 @@ export function ChannelImPage({ api, t, view }: ChannelImPageProps): ReactNode {
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [api])
-
-  if (view === 'summary') return null
 
   const run = async (action: () => Promise<ChannelImSnapshot>): Promise<void> => {
     setBusy(true)
@@ -252,15 +249,25 @@ export function ChannelImPage({ api, t, view }: ChannelImPageProps): ReactNode {
               <strong>{t('modeTitle')}</strong>
               <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeStandalone')}</span>
               <span className={css.muted}>{snapshot.managerAvailable ? t('modeManagerReady') : t('modeManagerMissing')}</span>
+              {snapshot.managerAvailable && (
+                <span className={css.muted}>
+                  {snapshot.mode === 'managed'
+                    ? `${t('modeManagedRegistered')} (${String(snapshot.managedKindCount)}/3)`
+                    : t('modeManagedHint')}
+                </span>
+              )}
               {snapshot.gateDelivery !== undefined && (
                 <span className={css.muted}>{t('modeGateDelivery')}: {snapshot.gateDelivery === 'queue' ? t('modeGateQueue') : t('modeGateDirect')}</span>
               )}
             </div>
             <div className={css.modeActions}>
               {snapshot.managerAvailable ? (
-                <button type="button" role="switch" aria-checked={snapshot.mode === 'managed'} className={snapshot.mode === 'managed' ? css.switchOn : css.switchOff} onClick={() => { void changeMode() }} disabled={busy}>
-                  <span className={css.switchKnob} />
-                </button>
+                <>
+                  <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeSwitchToManaged')}</span>
+                  <button type="button" role="switch" aria-label={snapshot.mode === 'managed' ? t('modeSwitchToStandalone') : t('modeSwitchToManaged')} aria-checked={snapshot.mode === 'managed'} className={snapshot.mode === 'managed' ? css.switchOn : css.switchOff} onClick={() => { void changeMode() }} disabled={busy}>
+                    <span className={css.switchKnob} />
+                  </button>
+                </>
               ) : snapshot.mode === 'managed' ? (
                 <button type="button" className={css.button} onClick={() => { void changeMode() }} disabled={busy}>{t('modeSwitchToStandalone')}</button>
               ) : null}

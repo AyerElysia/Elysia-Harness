@@ -286,6 +286,7 @@ export interface ChannelImSnapshot {
   readonly mode: 'standalone' | 'managed'
   readonly managerAvailable: boolean
   readonly managerStatus: 'missing' | 'starting' | 'ready'
+  readonly managedKindCount: number
   readonly gateDelivery?: DeliveryMode
   readonly accounts: readonly AccountView[]
   readonly subscriptions: readonly StandaloneSubscription[]

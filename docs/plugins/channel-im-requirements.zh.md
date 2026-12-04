@@ -69,7 +69,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 - 统一回复工具 `channel_reply`（文字）；
 - managed 模式三个可订阅事件 kind；
 - standalone 模式订阅、过滤、批处理、投递；
-- `plugins.bundle.config` 设置页；
+- `settings.section` 设置页；
 - NapCat 本机自动发现、二维码登录、一键接入、手动连接；
 - 三平台配置教程；
 - 状态、错误、积压和最近入站展示；
@@ -158,7 +158,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 
 ### 6.7 设置页与教程
 
-- **FR-UI-01**：设置页必须注册在 `plugins.bundle.config`，key 为 `@elysia/channel-im`；不双挂 `settings.section`。
+- **FR-UI-01**：设置页必须注册为 Settings 的 `settings.section`，id 为 `channel-im`，左侧导航显示“消息入站”；不注册 `plugins.bundle.config`。
 - **FR-UI-02**：页面必须包含：概览、飞书、KOOK、QQ、独立订阅、配置教程。
 - **FR-UI-03**：每个平台页必须包含账号列表、添加/编辑/删除、启用/禁用、测试连接、状态。
 - **FR-UI-04**：QQ 页必须包含自动发现、二维码、一键接入、手动连接。
@@ -217,6 +217,6 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 | 2026-12-04 | 回复工具形态 | `channel_reply` + `target` 对象 + `content` |
 | 2026-12-04 | 消息类型 | v1 文字 + 图片入站；回复文字 |
 | 2026-12-04 | 账号数量 | 每平台多账号 |
-| 2026-12-04 | 设置页入口 | `plugins.bundle.config`，不双挂 |
+| 2026-12-04 | 设置页入口 | `settings.section`，左侧导航“消息入站”；不挂 `plugins.bundle.config` |
 | 2026-12-04 | NapCat 易用性 | 自动发现优先；WebUI 可选；一键接入自动写 OB11 配置 |
 | 2026-12-04 | 托管模式限制 | 接受 ContextGate 会话群组限制 |

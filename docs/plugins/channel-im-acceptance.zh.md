@@ -53,7 +53,7 @@
 
 ## 3. 验收前准备
 
-1. 安装并启用 `@elysia/channel-im`；确认 `plugins.bundle.config` 页面可见。
+1. 安装并启用 `@elysia/channel-im`；确认 Settings 左侧出现“消息入站”。
 2. 确认 ContextGate 已启用；准备一个 ElyH 会话群组和至少两个测试 Session。
 3. 准备飞书测试应用：权限、事件订阅、版本发布、机器人入群。
 4. 准备 KOOK 测试 Bot：邀请到测试频道。
@@ -69,7 +69,7 @@
 
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
-| ACC-UI-01 | 插件已安装 | 打开 Settings → Plugins → Channel-IM | 显示概览、飞书、KOOK、QQ、独立订阅、配置教程 |
+| ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | 显示概览、飞书、KOOK、QQ、独立订阅、配置教程 |
 | ACC-UI-02 | 无 ContextGate | 查看概览 | 不显示 managed 开关；显示 standalone |
 | ACC-UI-03 | ContextGate 已启用 | 查看概览 | 显示 managed 开关，默认关 |
 | ACC-ACC-01 | 飞书账号未配置 | 填写 App ID/Secret，保存 | 账号出现，`secretConfigured=true`，页面不回显 secret |
@@ -202,7 +202,7 @@ cd homes/web/profiles/web
 pnpm install
 ```
 
-并在 Web UI 重新构建/刷新后验证 `plugins.bundle.config` 页面。
+并在 Web UI 重新构建/刷新后验证 Settings → 消息入站。
 
 ## 7. 真实平台验收记录
 
@@ -215,7 +215,7 @@ pnpm install
 | Host build | 通过 | `tsc -p tsconfig.build.json` 无输出，生成 `lib/index.js`、`lib/service.js` 等 |
 | Client bundle | 通过 | `tsdown` 生成 `lib/client.js`（约 49.5 kB） |
 | Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysia/channel-im/client.js` |
-| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 插件详情页，出现“消息入站”、模式卡、概览/飞书/KOOK/QQ/独立订阅/配置教程 tabs，账号与最近会话可见 |
+| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后出现模式卡、概览/飞书/KOOK/QQ/独立订阅/配置教程 tabs；托管模式显示已注册事件 3/3 |
 | Host 服务状态 | 通过 | `channelIm/state` 返回 `managerAvailable:true`、`managerStatus:ready`、`gateDelivery:direct` |
 | QQ 反向监听 | 通过 | 本地 `127.0.0.1:8098` 监听；模拟 OneBot 客户端可连接并收到 `get_login_info` |
 | 飞书真实连接（补充） | 已观测 | 使用服务器旧 `feishu_adapter` 的应用凭据创建 `feishu-account`；状态 `connected`，selfId `ou_63737568bf0f781cd3eeb25793aadf1d`；验收后删除账号与凭据 |

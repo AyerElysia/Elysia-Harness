@@ -669,6 +669,7 @@ export class ChannelIm extends TypertRemoteService {
         mode: this.mode,
         managerAvailable: this.gate !== undefined,
         managerStatus: this.managerStatus,
+        managedKindCount: this.kindDisposers.length,
         ...(this.gateDelivery === undefined ? {} : { gateDelivery: this.gateDelivery }),
         accounts,
         subscriptions: state.subscriptions,

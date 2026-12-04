@@ -35,7 +35,7 @@ QQ、KOOK、飞书都是“外部人类消息 ↔ Agent”的同类通道：各�
 - 提供**同一个**统一回复工具，模型填渠道对象和回复内容后回复；
 - 在 standalone 模式下维护自己的订阅、pending、去重、重试和 DSH 会话投递；
 - 在 managed 模式下只注册三个事件 kind 并 publish，不本地投递；
-- 提供 `plugins.bundle.config` 设置页、账号测试和配置教程。
+- 提供 Settings → 消息入站（`settings.section`）设置页、账号测试和配置教程。
 
 ## 4. 非职责
 
@@ -153,7 +153,7 @@ standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 C
 
 ## 8. 设置页
 
-只注册 `plugins.bundle.config`，key 为 `@elysia/channel-im`；不双挂 `settings.section`。
+只注册 `settings.section`，id 为 `channel-im`，左侧导航 label 为“消息入站”；不注册 `plugins.bundle.config`。
 
 页面子标签：
 
