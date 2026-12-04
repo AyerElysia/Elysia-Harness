@@ -205,7 +205,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 - 三平台入站文字/图片可进入指定 Session；
 - `[来源]` 和 `[回复对象]` 在模型上下文可见；
 - `channel_reply` 可在三平台成功回复，审批被拒绝时不发送；
-- managed 注册恰好三个 kind，manager 消失进入 paused，不自动 fallback；
+- managed 注册恰好三个 kind，manager 消失自动切回 standalone；
 - standalone 订阅可匹配、批处理、幂等投递；
 - NapCat 自动发现/二维码/一键接入至少一条路径可用；
 - 不泄露 secret，不重复投递，卸载无残留。

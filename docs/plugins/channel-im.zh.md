@@ -142,12 +142,12 @@ standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 C
 | ContextGate 服务 | 持久化 mode | 有效状态 | 设置页开关 | 行为 |
 |---|---|---|---|---|
 | 不存在 | standalone | standalone | 不显示 | 正常独立投递 |
-| 不存在 | managed | paused/unavailable | 不显示，提供“切回 standalone” | 不投递、不自动降级，消息进入 pending |
+| 不存在 | managed | standalone | 不显示 | 自动切回独立投递，pending 继续由 standalone 处理 |
 | 已挂载且 ready | standalone | standalone | 显示，默认关 | 正常独立投递 |
 | 已挂载且 ready | managed | managed | 显示，开 | 只注册三个 kind + publish |
 
-- manager 消失时 managed 进入 paused；不自动切 standalone。
-- manager 回来时重新注册 kind，但只恢复原 mode；standalone 不会被自动改成 managed。
+- manager 消失时 managed 自动切回 standalone，并持久化 mode；不再显示托管事件状态。
+- manager 回来时不会自动把 standalone 改成 managed；用户通过设置页开关显式切换。
 - 模式切换时如果还有 pending，拒绝切换，避免同一事件双投递。
 - 注册 kind 前必须 `await contextGate.ready`；`registerContextKind()` 未 ready 时会抛错。
 
@@ -224,7 +224,7 @@ NapCat 本身不主动把 OneBot 事件推给插件；**必须有一个 WebSocke
 
 - 平台断开：保留 cursor，指数退避重连；KOOK 从 `sn/session_id` 恢复；
 - 准入失败：不 ack，平台可重投；重复失败记录错误；
-- managed 下 ContextGate 不可用：paused，不假装成功，不自动 fallback；
+- managed 下 ContextGate 不可用：自动切回 standalone，不假装成功；
 - standalone 下目标 Session 不存在：记录失败，不静默丢弃；
 - 发送失败与状态未知分开；未知状态不自动重发；
 - 卸载：关闭 socket、取消监听、清理 pending、timer、kind、slot 和 Remote 注册。

@@ -39,8 +39,9 @@ One bundle row mounts both Host and Web halves. `stateDir` holds
   `channel-im.qq.message`; ContextGate owns subscriptions and delivery.
 - Standalone is the default. The plugin owns subscriptions, pending deliveries,
   dedupe, and batch delivery to a target DSH session.
-- Manager disappearance pauses managed mode; it never auto-falls back to
-  standalone. Mode switching with pending deliveries is refused.
+- When ContextGate disappears, managed mode returns to standalone mode so
+  standalone subscriptions remain usable. Mode switches with pending deliveries
+  are refused.
 
 ## Inbound source
 

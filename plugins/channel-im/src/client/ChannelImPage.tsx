@@ -228,6 +228,11 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
 
   const accounts = snapshot?.accounts ?? []
   const channelAccounts = (channel: 'feishu' | 'kook' | 'qq') => accounts.filter(account => account.channel === channel)
+  const visibleTabs = snapshot?.managerAvailable === true && snapshot.mode === 'managed'
+    ? TABS.filter(id => id !== 'subscriptions')
+    : TABS
+  const activeTab = visibleTabs.includes(tab) ? tab : 'overview'
+  const activeChannel = activeTab === 'feishu' || activeTab === 'kook' || activeTab === 'qq' ? activeTab : undefined
 
   return (
     <div className={css.shell}>
@@ -244,46 +249,40 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
 
       {snapshot !== undefined && (
         <>
-          <section className={css.modeCard}>
-            <div className={css.modeText}>
-              <strong>{t('modeTitle')}</strong>
-              <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeStandalone')}</span>
-              <span className={css.muted}>{snapshot.managerAvailable ? t('modeManagerReady') : t('modeManagerMissing')}</span>
-              {snapshot.managerAvailable && (
+          {snapshot.managerAvailable && (
+            <section className={css.modeCard}>
+              <div className={css.modeText}>
+                <strong>{t('modeTitle')}</strong>
+                <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeStandalone')}</span>
+                <span className={css.muted}>{t('modeManagerReady')}</span>
                 <span className={css.muted}>
                   {snapshot.mode === 'managed'
                     ? `${t('modeManagedRegistered')} (${String(snapshot.managedKindCount)}/3)`
                     : t('modeManagedHint')}
                 </span>
-              )}
-              {snapshot.gateDelivery !== undefined && (
-                <span className={css.muted}>{t('modeGateDelivery')}: {snapshot.gateDelivery === 'queue' ? t('modeGateQueue') : t('modeGateDirect')}</span>
-              )}
-            </div>
-            <div className={css.modeActions}>
-              {snapshot.managerAvailable ? (
-                <>
-                  <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeSwitchToManaged')}</span>
-                  <button type="button" role="switch" aria-label={snapshot.mode === 'managed' ? t('modeSwitchToStandalone') : t('modeSwitchToManaged')} aria-checked={snapshot.mode === 'managed'} className={snapshot.mode === 'managed' ? css.switchOn : css.switchOff} onClick={() => { void changeMode() }} disabled={busy}>
-                    <span className={css.switchKnob} />
-                  </button>
-                </>
-              ) : snapshot.mode === 'managed' ? (
-                <button type="button" className={css.button} onClick={() => { void changeMode() }} disabled={busy}>{t('modeSwitchToStandalone')}</button>
-              ) : null}
-              <span className={css.muted}>{t('backlog')}: {String(snapshot.backlog.pending)} {t('pending')} / {String(snapshot.backlog.deliveries)} {t('deliveries')}</span>
-            </div>
-          </section>
+                {snapshot.gateDelivery !== undefined && (
+                  <span className={css.muted}>{t('modeGateDelivery')}: {snapshot.gateDelivery === 'queue' ? t('modeGateQueue') : t('modeGateDirect')}</span>
+                )}
+              </div>
+              <div className={css.modeActions}>
+                <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeSwitchToManaged')}</span>
+                <button type="button" role="switch" aria-label={snapshot.mode === 'managed' ? t('modeSwitchToStandalone') : t('modeSwitchToManaged')} aria-checked={snapshot.mode === 'managed'} className={snapshot.mode === 'managed' ? css.switchOn : css.switchOff} onClick={() => { void changeMode() }} disabled={busy}>
+                  <span className={css.switchKnob} />
+                </button>
+                <span className={css.muted}>{t('backlog')}: {String(snapshot.backlog.pending)} {t('pending')} / {String(snapshot.backlog.deliveries)} {t('deliveries')}</span>
+              </div>
+            </section>
+          )}
 
           <nav className={css.tabs} role="tablist">
-            {TABS.map(id => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => setTab(id)}>
+            {visibleTabs.map(id => (
+              <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => setTab(id)}>
                 {id === 'overview' ? t('tabOverview') : id === 'feishu' ? t('tabFeishu') : id === 'kook' ? t('tabKook') : id === 'qq' ? t('tabQq') : id === 'subscriptions' ? t('tabSubscriptions') : t('tabTutorials')}
               </button>
             ))}
           </nav>
 
-          {tab === 'overview' && (
+          {activeTab === 'overview' && (
             <section className={css.panel}>
               <h2 className={css.sectionTitle}>{t('recentConversations')}</h2>
               {snapshot.recentConversations.length === 0 ? <p className={css.muted}>{t('noRecent')}</p> : (
@@ -299,14 +298,14 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             </section>
           )}
 
-          {(tab === 'feishu' || tab === 'kook' || tab === 'qq') && (
+          {activeChannel !== undefined && (
             <section className={css.panel}>
               <div className={css.sectionHeader}>
-                <h2 className={css.sectionTitle}>{channelLabel(t, tab)}</h2>
-                <button type="button" className={css.buttonPrimary} onClick={() => setEditing(emptyDraft(tab))} disabled={busy}>{t('addAccount')}</button>
+                <h2 className={css.sectionTitle}>{channelLabel(t, activeChannel)}</h2>
+                <button type="button" className={css.buttonPrimary} onClick={() => setEditing(emptyDraft(activeChannel))} disabled={busy}>{t('addAccount')}</button>
               </div>
 
-              {tab === 'qq' && (
+              {activeChannel === 'qq' && (
                 <div className={css.discovery}>
                   <div className={css.sectionHeader}>
                     <strong>{t('discoverNapCat')}</strong>
@@ -327,9 +326,9 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
                 </div>
               )}
 
-              {channelAccounts(tab).length === 0 && <p className={css.muted}>{t('noAccounts')}</p>}
+              {channelAccounts(activeChannel).length === 0 && <p className={css.muted}>{t('noAccounts')}</p>}
               <div className={css.cards}>
-                {channelAccounts(tab).map(account => (
+                {channelAccounts(activeChannel).map(account => (
                   <article key={account.id} className={css.card}>
                     <div className={css.cardHeader}>
                       <div>
@@ -414,7 +413,7 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             </section>
           )}
 
-          {tab === 'subscriptions' && (
+          {activeTab === 'subscriptions' && (
             <section className={css.panel}>
               <div className={css.sectionHeader}>
                 <div>
@@ -457,7 +456,7 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             </section>
           )}
 
-          {tab === 'tutorials' && (
+          {activeTab === 'tutorials' && (
             <section className={css.panel}>
               <h2 className={css.sectionTitle}>{t('tutorialsTitle')}</h2>
               {([

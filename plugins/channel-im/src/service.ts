@@ -233,6 +233,14 @@ export class ChannelIm extends TypertRemoteService {
       return () => { this.sessionQuery = undefined }
     })
     await this.syncAccounts()
+    const gateFallback = setTimeout(() => {
+      if (this.gate !== undefined || this.mode !== 'managed') return
+      this.mode = 'standalone'
+      void this.store.setMode('standalone').catch((error: unknown) => {
+        this.lastError = error instanceof Error ? error.message : String(error)
+      })
+    }, 0)
+    this.lifetime.signal.addEventListener('abort', () => { clearTimeout(gateFallback) }, { once: true })
     this.tick = setInterval(() => { void this.pump() }, 5_000)
     this.lifetime.signal.addEventListener('abort', () => {
       this.closed = true
@@ -259,6 +267,12 @@ export class ChannelIm extends TypertRemoteService {
     this.gateDelivery = undefined
     this.gateCleanup?.()
     this.gateCleanup = undefined
+    if (this.mode === 'managed') {
+      this.mode = 'standalone'
+      void this.store.setMode('standalone').catch((error: unknown) => {
+        this.lastError = error instanceof Error ? error.message : String(error)
+      })
+    }
   }
 
   private async refreshGateDelivery(): Promise<void> {
