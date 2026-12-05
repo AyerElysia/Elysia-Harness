@@ -69,9 +69,11 @@
 
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
-| ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | 显示概览、飞书、KOOK、QQ、配置教程；独立订阅仅在 standalone 显示 |
+| ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | standalone tab 顺序：订阅、飞书、KOOK、QQ、概览、配置教程；managed 隐藏订阅 |
 | ACC-UI-02 | 无 ContextGate | 打开消息入站 | 不显示运行模式/托管开关/托管文案，直接显示独立模式页面 |
-| ACC-UI-03 | ContextGate 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；独立订阅隐藏；显示已注册事件 3/3 |
+| ACC-UI-03 | ContextGate 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；订阅隐藏；显示已注册事件 3/3 |
+| ACC-UI-04 | 飞书 tab | 点击飞书 | 直接出现“配置账号”表单，无单独添加账号按钮 |
+| ACC-UI-05 | 飞书表单已打开 | 切换到 KOOK/QQ tab | 表单字段随平台切换，不保留飞书字段 |
 | ACC-ACC-01 | 飞书账号未配置 | 填写 App ID/Secret，保存 | 账号出现，`secretConfigured=true`，页面不回显 secret |
 | ACC-ACC-02 | 飞书账号已配置 | 点“测试连接” | 成功时显示已连接/身份信息；失败显示明确错误 |
 | ACC-ACC-03 | KOOK 账号未配置 | 填写 Bot Token，保存并测试 | 账号出现，测试成功 |
@@ -136,7 +138,7 @@
 | ACC-MAN-02 | managed | 查看 ContextGate 事件页 | 出现 `飞书消息`、`KOOK 消息`、`QQ 消息` |
 | ACC-MAN-03 | managed，会话已订阅 | 发送消息 | ContextGate 收到 publish，按 direct/queue 投递 |
 | ACC-MAN-04 | managed，无订阅 | 发送消息 | publish 成功但 delivered=0；不报错 |
-| ACC-MAN-05 | managed | 卸载/停用 ContextGate | 插件进入 paused；不本地投递；消息 pending |
+| ACC-MAN-05 | managed | 卸载/停用 ContextGate | 插件自动切回 standalone；后续消息交给独立订阅队列 |
 | ACC-MAN-06 | paused | 重新启用 ContextGate | 重新注册三个 kind；不重复注册 |
 | ACC-MAN-07 | managed | 切回 standalone | 若有 pending 拒绝；无 pending 则切换成功 |
 | ACC-MAN-08 | managed | 检查 kind 参数 | 不显示账号/会话过滤参数（当前 ContextGate 限制） |
@@ -215,7 +217,7 @@ pnpm install
 | Host build | 通过 | `tsc -p tsconfig.build.json` 无输出，生成 `lib/index.js`、`lib/service.js` 等 |
 | Client bundle | 通过 | `tsdown` 生成 `lib/client.js`（约 49.5 kB） |
 | Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysia/channel-im/client.js` |
-| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后出现模式卡、概览/飞书/KOOK/QQ/配置教程 tabs；managed 下独立订阅隐藏，显示已注册事件 3/3 |
+| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后 tab 顺序为订阅/飞书/KOOK/QQ/概览/配置教程；managed 下订阅隐藏，显示已注册事件 3/3 |
 | Host 服务状态 | 通过 | `channelIm/state` 返回 `managerAvailable:true`、`managerStatus:ready`、`gateDelivery:direct` |
 | QQ 反向监听 | 通过 | 本地 `127.0.0.1:8098` 监听；模拟 OneBot 客户端可连接并收到 `get_login_info` |
 | 飞书真实连接（补充） | 已观测 | 使用服务器旧 `feishu_adapter` 的应用凭据创建 `feishu-account`；状态 `connected`，selfId `ou_63737568bf0f781cd3eeb25793aadf1d`；验收后删除账号与凭据 |

@@ -39,7 +39,7 @@
               ▲ Connection RPC / Remote
 ┌─────────────┴────────────── Client ──────────────────────────┐
 │ settings.section page（Settings → 消息入站）              │
-│ 概览 | 飞书 | KOOK | QQ | 独立订阅 | 配置教程                  │
+│ 订阅 | 飞书 | KOOK | QQ | 概览 | 配置教程                  │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -620,7 +620,7 @@ ctx.slots.inject('settings.section', () => ctx.slots.register({
 页面：
 
 ```text
-概览 | 飞书 | KOOK | QQ | 独立订阅 | 配置教程
+订阅 | 飞书 | KOOK | QQ | 概览 | 配置教程
 ```
 
 API（Remote）：

@@ -82,20 +82,31 @@
 
 .modeCard {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
 
 .modeText {
   display: flex;
+  flex: 1 1 320px;
+  min-width: 0;
   flex-direction: column;
   gap: 2px;
+  overflow-wrap: anywhere;
 }
 
 .modeActions {
+  flex: 0 1 auto;
+  max-width: 100%;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+.modeActions > .muted {
+  min-width: 6.5em;
+  text-align: right;
 }
 
 .tabs {
@@ -323,6 +334,22 @@
   flex-direction: column;
   gap: 2px;
   padding: 10px 12px;
+}
+
+.tutorial p {
+  white-space: pre-line;
+}
+
+.tutorial .link {
+  align-self: flex-start;
+  color: var(--dsw-alias-link);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+}
+
+.tutorial .link:hover {
+  text-decoration: underline;
 }
 
 .tutorial h3 {

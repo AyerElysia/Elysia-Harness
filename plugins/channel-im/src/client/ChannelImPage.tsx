@@ -28,7 +28,15 @@ export type ChannelImPageProps = PropsRuntime<'settings.section'>
 
 type Tab = 'overview' | 'feishu' | 'kook' | 'qq' | 'subscriptions' | 'tutorials'
 
-const TABS: readonly Tab[] = ['overview', 'feishu', 'kook', 'qq', 'subscriptions', 'tutorials']
+const TABS: readonly Tab[] = ['subscriptions', 'feishu', 'kook', 'qq', 'overview', 'tutorials']
+
+const TUTORIALS = [
+  { heading: 'tutorialFeishu', body: 'tutorialFeishuBody', link: 'tutorialFeishuLink' },
+  { heading: 'tutorialKook', body: 'tutorialKookBody', link: 'tutorialKookLink' },
+  { heading: 'tutorialQq', body: 'tutorialQqBody', link: 'tutorialQqLink' },
+  { heading: 'tutorialStandalone', body: 'tutorialStandaloneBody' },
+  { heading: 'tutorialManaged', body: 'tutorialManagedBody' },
+] as const
 
 function statusLabel(t: ChannelImPageProps['t'], phase: AccountStatus['phase']): string {
   switch (phase) {
@@ -51,6 +59,10 @@ function statusClass(phase: AccountStatus['phase']): string {
 
 function channelLabel(t: ChannelImPageProps['t'], channel: 'feishu' | 'kook' | 'qq'): string {
   return channel === 'feishu' ? t('tabFeishu') : channel === 'kook' ? t('tabKook') : t('tabQq')
+}
+
+function isChannelTab(id: Tab): id is 'feishu' | 'kook' | 'qq' {
+  return id === 'feishu' || id === 'kook' || id === 'qq'
 }
 
 function emptyDraft(channel: 'feishu' | 'kook' | 'qq'): AccountDraft {
@@ -234,6 +246,23 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
   const activeTab = visibleTabs.includes(tab) ? tab : 'overview'
   const activeChannel = activeTab === 'feishu' || activeTab === 'kook' || activeTab === 'qq' ? activeTab : undefined
 
+  useEffect(() => {
+    if (activeChannel === undefined) {
+      setEditing(undefined)
+      return
+    }
+    setEditing(current => current?.channel === activeChannel ? current : emptyDraft(activeChannel))
+  }, [activeChannel])
+
+  const openTab = (id: Tab): void => {
+    setTab(id)
+    if (isChannelTab(id)) {
+      setEditing(emptyDraft(id))
+      return
+    }
+    setEditing(undefined)
+  }
+
   return (
     <div className={css.shell}>
       <header className={css.header}>
@@ -263,20 +292,20 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
                 {snapshot.gateDelivery !== undefined && (
                   <span className={css.muted}>{t('modeGateDelivery')}: {snapshot.gateDelivery === 'queue' ? t('modeGateQueue') : t('modeGateDirect')}</span>
                 )}
+                <span className={css.muted}>{t('backlog')}: {String(snapshot.backlog.pending)} {t('pending')} / {String(snapshot.backlog.deliveries)} {t('deliveries')}</span>
               </div>
               <div className={css.modeActions}>
                 <span className={css.muted}>{snapshot.mode === 'managed' ? t('modeManaged') : t('modeSwitchToManaged')}</span>
                 <button type="button" role="switch" aria-label={snapshot.mode === 'managed' ? t('modeSwitchToStandalone') : t('modeSwitchToManaged')} aria-checked={snapshot.mode === 'managed'} className={snapshot.mode === 'managed' ? css.switchOn : css.switchOff} onClick={() => { void changeMode() }} disabled={busy}>
                   <span className={css.switchKnob} />
                 </button>
-                <span className={css.muted}>{t('backlog')}: {String(snapshot.backlog.pending)} {t('pending')} / {String(snapshot.backlog.deliveries)} {t('deliveries')}</span>
               </div>
             </section>
           )}
 
           <nav className={css.tabs} role="tablist">
             {visibleTabs.map(id => (
-              <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => setTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => openTab(id)}>
                 {id === 'overview' ? t('tabOverview') : id === 'feishu' ? t('tabFeishu') : id === 'kook' ? t('tabKook') : id === 'qq' ? t('tabQq') : id === 'subscriptions' ? t('tabSubscriptions') : t('tabTutorials')}
               </button>
             ))}
@@ -302,7 +331,6 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             <section className={css.panel}>
               <div className={css.sectionHeader}>
                 <h2 className={css.sectionTitle}>{channelLabel(t, activeChannel)}</h2>
-                <button type="button" className={css.buttonPrimary} onClick={() => setEditing(emptyDraft(activeChannel))} disabled={busy}>{t('addAccount')}</button>
               </div>
 
               {activeChannel === 'qq' && (
@@ -459,16 +487,13 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
           {activeTab === 'tutorials' && (
             <section className={css.panel}>
               <h2 className={css.sectionTitle}>{t('tutorialsTitle')}</h2>
-              {([
-                ['tutorialFeishu', 'tutorialFeishuBody'],
-                ['tutorialKook', 'tutorialKookBody'],
-                ['tutorialQq', 'tutorialQqBody'],
-                ['tutorialStandalone', 'tutorialStandaloneBody'],
-                ['tutorialManaged', 'tutorialManagedBody'],
-              ] as const).map(([heading, body]) => (
-                <div key={heading} className={css.tutorial}>
-                  <h3>{t(heading)}</h3>
-                  <p className={css.muted}>{t(body)}</p>
+              {TUTORIALS.map(item => (
+                <div key={item.heading} className={css.tutorial}>
+                  <h3>{t(item.heading)}</h3>
+                  <p className={css.muted}>{t(item.body)}</p>
+                  {'link' in item && (
+                    <a className={css.link} href={t(item.link)} target="_blank" rel="noreferrer">{t('tutorialOpenLink')}</a>
+                  )}
                 </div>
               ))}
             </section>
