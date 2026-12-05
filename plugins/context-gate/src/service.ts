@@ -12,11 +12,13 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { randomUUID } from 'node:crypto'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, CleanupFilter, CleanupKind, CleanupPreviewEntry, CleanupResult, ContextEntry, ContextEvent, ContextEventInput,
   ContextKindRegistration, ContextSnapshot, EventParameterRegistration, EventParameterSchema, EventParameterValues,
+  EventSubscriptionDraft, EventSubscriptionPatch, EventSubscriptionRecord,
   DeliveryMode, EventQueryFilter, EventQueryResult, EventQueryRow, EventRule, EventRuleDraft, EventRulePatch, GateSettings, GroupPickerSnapshot,
   GroupSnapshot, PublishReceipt, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
   RuleTestResult, SessionCreateResult,
@@ -280,6 +282,133 @@ export class ContextGate extends TypertRemoteService {
     } catch (error: unknown) {
       fail(error)
     }
+  }
+
+  /**
+   * Create one named subscription to an external context kind.
+   * @param sessionId - receiving session.
+   * @param draft - kind, name, params, delivery, and wake policy.
+   * @returns the persisted subscription.
+   */
+  @Remote('contextSubscriptionCreate')
+  async contextSubscriptionCreate(sessionId: string, draft: EventSubscriptionDraft): Promise<EventSubscriptionRecord> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      const resolved = this.requireBus().kind(draft.kind)
+      if (resolved === undefined) {
+        throw new ContextGateError('CONTEXT_UNKNOWN', `context kind ${JSON.stringify(draft.kind)} is not registered`, {
+          eventKind: draft.kind, sessionId,
+        })
+      }
+      const name = draft.name.trim()
+      if (name === '') throw new ContextGateError('PARAM_INVALID', 'subscription name must be non-empty', { sessionId, kind: draft.kind })
+      const now = Date.now()
+      const record: EventSubscriptionRecord = {
+        id: randomUUID(),
+        subscriberSessionId: sessionId,
+        kind: draft.kind,
+        name,
+        enabled: true,
+        wake: draft.wake ?? true,
+        delivery: draft.delivery ?? 'direct',
+        params: draft.params === undefined ? {} : validateParameterValues(resolved.parameters, draft.params, sessionId),
+        createdAt: now,
+        updatedAt: now,
+      }
+      await this.requireStore().putContextSubscription(record)
+      return record
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
+   * Change one named external-event subscription.
+   * @param sessionId - owning session.
+   * @param id - subscription identity.
+   * @param patch - fields to change.
+   * @returns the persisted subscription.
+   */
+  @Remote('contextSubscriptionUpdate')
+  async contextSubscriptionUpdate(sessionId: string, id: string, patch: EventSubscriptionPatch): Promise<EventSubscriptionRecord> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      const store = this.requireStore()
+      const stored = store.contextSubscriptions(sessionId).find(entry => entry.id === id)
+      const legacyKind = id.startsWith('legacy:') ? id.slice('legacy:'.length)
+        : id.startsWith('future:') ? id.slice('future:'.length)
+          : undefined
+      const current = stored ?? (legacyKind === undefined
+        ? undefined
+        : store.contextSubscriptionsForKind(sessionId, legacyKind).find(entry => entry.id === id))
+      if (current === undefined) {
+        throw new ContextGateError('RULE_UNKNOWN', `context subscription ${JSON.stringify(id)} does not exist`, { sessionId, subscriptionId: id })
+      }
+      const resolved = this.requireBus().kind(current.kind)
+      if (resolved === undefined) {
+        throw new ContextGateError('CONTEXT_UNKNOWN', `context kind ${JSON.stringify(current.kind)} is not registered`, {
+          eventKind: current.kind, sessionId,
+        })
+      }
+      const next: EventSubscriptionRecord = {
+        ...current,
+        ...(patch.name === undefined ? {} : { name: patch.name.trim() }),
+        ...(patch.delivery === undefined ? {} : { delivery: patch.delivery }),
+        ...(patch.wake === undefined ? {} : { wake: patch.wake }),
+        ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+        ...(patch.params === undefined ? {} : { params: validateParameterValues(resolved.parameters, patch.params, sessionId) }),
+        updatedAt: Date.now(),
+      }
+      if (next.name === '') throw new ContextGateError('PARAM_INVALID', 'subscription name must be non-empty', { sessionId, id })
+      await this.requireStore().putContextSubscription(next)
+      return next
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
+   * Remove one named external-event subscription.
+   * @param sessionId - owning session.
+   * @param id - subscription identity.
+   * @returns after the document write is durable.
+   */
+  @Remote('contextSubscriptionDelete')
+  async contextSubscriptionDelete(sessionId: string, id: string): Promise<void> {
+    try {
+      await this.ready
+      this.requireAgent(sessionId)
+      const store = this.requireStore()
+      const current = store.contextSubscriptions(sessionId).find(entry => entry.id === id)
+      if (current === undefined) {
+        if (id.startsWith('legacy:')) {
+          await store.setContext(sessionId, id.slice('legacy:'.length), false)
+          return
+        }
+        if (id.startsWith('future:')) {
+          await store.setContext(sessionId, id.slice('future:'.length), false)
+          return
+        }
+        throw new ContextGateError('RULE_UNKNOWN', `context subscription ${JSON.stringify(id)} does not exist`, { sessionId, subscriptionId: id })
+      }
+      await store.removeContextSubscription(sessionId, id)
+    } catch (error: unknown) {
+      fail(error)
+    }
+  }
+
+  /**
+   * Pause or resume one named external-event subscription.
+   * @param sessionId - owning session.
+   * @param id - subscription identity.
+   * @param enabled - false pauses; true resumes.
+   * @returns the persisted subscription.
+   */
+  @Remote('contextSubscriptionPause')
+  async contextSubscriptionPause(sessionId: string, id: string, enabled: boolean): Promise<EventSubscriptionRecord> {
+    return await this.contextSubscriptionUpdate(sessionId, id, { enabled })
   }
 
   /**
@@ -1476,17 +1605,20 @@ export class ContextGate extends TypertRemoteService {
     const queue = store.queue(sessionId)
     const contexts: ContextEntry[] = bus.listKinds().map((kind) => {
       const subscription = store.subscription(sessionId, kind.kind)
+      const records = store.contextSubscriptionsForKind(sessionId, kind.kind)
+      const enabled = records.some(record => record.enabled)
       return {
         kind: kind.kind,
         nameZh: kind.nameZh,
         description: kind.description,
         ttlMs: kind.ttlMs,
         backlog: queue.events.filter(event => event.kind === kind.kind).length,
-        enabledBy: { [sessionId]: subscription.enabled },
+        enabledBy: { [sessionId]: enabled },
         parameters: kind.parameters.map(parameter => wireParameter(parameter, sessionId)),
-        params: subscription.params,
-        ...(subscription.delivery === undefined ? {} : { delivery: subscription.delivery }),
-        subscribed: subscription.enabled,
+        params: records[0]?.params ?? subscription.params,
+        ...(records[0]?.delivery === undefined ? {} : { delivery: records[0].delivery }),
+        ...(records.length === 0 ? {} : { contextSubscriptions: records }),
+        subscribed: enabled,
       }
     })
     return {

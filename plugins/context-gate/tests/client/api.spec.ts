@@ -56,7 +56,8 @@ describe('context gate Remote adapter', () => {
     const { rpc } = fakeRpc(() => ({ ok: true, value: snapshot() }))
     const api = createContextGateApi(rpc, 's1')
     expect(Object.keys(api).sort()).toEqual([
-      'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'cleanup', 'createAbsence', 'createRule',
+      'adoptTimerPreset', 'cancelAbsence', 'cancelRule', 'cancelTimer', 'cleanup', 'contextSubscriptionCreate',
+      'contextSubscriptionDelete', 'contextSubscriptionPause', 'contextSubscriptionUpdate', 'createAbsence', 'createRule',
       'createTimer', 'createTimerPreset', 'deleteTimerPreset', 'list', 'pauseRule', 'pauseTimer',
       'ruleSubscriptionCreate', 'ruleSubscriptionDelete', 'ruleSubscriptionUpdate',
       'setContext', 'setRuleSubscribed', 'setSubscriptionDelivery', 'setSubscriptionParams', 'settings', 'subscribeFuture', 'testRule', 'timers',

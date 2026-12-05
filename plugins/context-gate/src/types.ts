@@ -18,6 +18,65 @@ export type ScopeKey = string
 /** How one delivery enters the target session. */
 export type DeliveryMode = 'direct' | 'queue'
 
+/** Input for one named event subscription. */
+export interface EventSubscriptionDraft {
+  /** Event kind this subscription watches. */
+  readonly kind: string
+  /** Operator-facing name. */
+  readonly name: string
+  /** Delivery path; omitted means direct. */
+  readonly delivery?: DeliveryMode
+  /** True wakes the subscriber when the event arrives. */
+  readonly wake?: boolean
+  /** Source-defined parameters for an external context kind. */
+  readonly params?: EventParameterValues
+}
+
+/** Partial change to one named event subscription. */
+export interface EventSubscriptionPatch {
+  readonly name?: string
+  readonly delivery?: DeliveryMode
+  readonly wake?: boolean
+  readonly enabled?: boolean
+  readonly params?: EventParameterValues
+}
+
+/** One event subscription, shared by external kinds, turn messages, and rule events. */
+export interface EventSubscriptionRecord {
+  /** Stable subscription identity. */
+  readonly id: string
+  /** Session that receives the deliveries. */
+  readonly subscriberSessionId: string
+  /** Event kind this subscription watches. */
+  readonly kind: string
+  /** Operator-facing name; several subscriptions may watch one kind. */
+  readonly name?: string
+  /** False pauses delivery without removing the record. */
+  readonly enabled: boolean
+  /** True wakes the subscriber when the event arrives. */
+  readonly wake: boolean
+  /** Delivery path for this subscription. */
+  readonly delivery?: DeliveryMode
+  /** Source-defined subscription parameters. */
+  readonly params?: EventParameterValues
+  /** Rule definition whose generated event is subscribed, for rule-event kinds. */
+  readonly ruleId?: string
+  /** ElyH session group both ends must still share, for turn subscriptions. */
+  readonly groupId?: string
+  /** Watched turn sources and their cursors, for turn-message subscriptions. */
+  readonly sources?: readonly EventSourceCursor[]
+  /** Creation time in epoch milliseconds. */
+  readonly createdAt: number
+  /** Last change in epoch milliseconds. */
+  readonly updatedAt: number
+}
+
+/** One watched turn source and its cursor inside a generic subscription record. */
+export interface EventSourceCursor {
+  readonly sessionId: string
+  readonly cursor: { readonly turn: number; readonly seq: number }
+}
+
 /**
  * What one session sees of a registered context kind.
  *
@@ -44,6 +103,8 @@ export interface ContextEntry {
   readonly params?: EventParameterValues
   /** Delivery path stored on this session's subscription; omitted means the Host default. */
   readonly delivery?: DeliveryMode
+  /** Independent named subscriptions this session has for the kind. */
+  readonly contextSubscriptions?: readonly EventSubscriptionRecord[]
   /** True when the subscription comes from a future-session rule rather than an explicit switch. */
   readonly subscribed?: boolean
 }
@@ -316,6 +377,8 @@ export interface SessionRecord {
   readonly params?: Readonly<Record<string, EventParameterValues>>
   /** Per-kind delivery paths selected for this session's subscriptions. */
   readonly deliveries?: Readonly<Record<string, DeliveryMode>>
+  /** Independent subscriptions to external context kinds. */
+  readonly contextSubscriptions?: readonly EventSubscriptionRecord[]
   /** Session that created this session through ContextGate, when known. */
   readonly createdBySessionId?: string
   /** First time this session was observed by the gate; future rules compare against it. */
@@ -731,7 +794,7 @@ export interface RuleSubscriptionPatch {
 }
 
 /** One named subscription to a custom rule's generated event. */
-export interface RuleSubscriptionRecord {
+export interface RuleSubscriptionRecord extends EventSubscriptionRecord {
   /** Stable subscription identity. */
   readonly id: string
   /** Session that receives the generated events. */

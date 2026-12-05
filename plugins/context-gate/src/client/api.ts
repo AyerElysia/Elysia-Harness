@@ -13,7 +13,8 @@
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'
 import type {
   AbsenceDraft, AbsencePatch, AbsenceTimer, ContextEntry, ContextOrigin, ContextSnapshot, EventLogEntry,
-  EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, RuleSubscriptionDraft,
+  EventOutcome, EventParameterValues, EventRule, EventRuleDraft, EventRulePatch, EventSubscriptionDraft,
+  EventSubscriptionPatch, EventSubscriptionRecord, RuleSubscriptionDraft,
   RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTestResult, TimerDraft,
   TimerInstance, TimerPatch, TimerPreset, TimerSchedule, TimerSnapshot, CleanupFilter, CleanupResult, GateSettings, DeliveryMode,
   GroupOption, GroupPickerSnapshot, GroupSnapshot, SessionGroup, SessionInfo, TurnListSnapshot,
@@ -49,6 +50,14 @@ export interface ContextGateApi {
   setSubscriptionParams(kind: string, params: EventParameterValues, signal: AbortSignal): Promise<void>
   /** Persist the delivery path for one context subscription. */
   setSubscriptionDelivery(kind: string, delivery: DeliveryMode, signal: AbortSignal): Promise<void>
+  /** Create one named external-event subscription. */
+  contextSubscriptionCreate(draft: EventSubscriptionDraft, signal: AbortSignal): Promise<EventSubscriptionRecord>
+  /** Change one named external-event subscription. */
+  contextSubscriptionUpdate(id: string, patch: EventSubscriptionPatch, signal: AbortSignal): Promise<EventSubscriptionRecord>
+  /** Delete one named external-event subscription. */
+  contextSubscriptionDelete(id: string, signal: AbortSignal): Promise<void>
+  /** Pause or resume one named external-event subscription. */
+  contextSubscriptionPause(id: string, enabled: boolean, signal: AbortSignal): Promise<EventSubscriptionRecord>
   /** Subscribe this session and every future session. */
   subscribeFuture(kind: string, params: EventParameterValues, signal: AbortSignal): Promise<void>
   /** Read the persistent Host settings. */
@@ -170,6 +179,10 @@ const ENDPOINTS = {
   setContext: 'contextGate/setContext',
   setSubscriptionParams: 'contextGate/setSubscriptionParams',
   setSubscriptionDelivery: 'contextGate/setSubscriptionDelivery',
+  contextSubscriptionCreate: 'contextGate/contextSubscriptionCreate',
+  contextSubscriptionUpdate: 'contextGate/contextSubscriptionUpdate',
+  contextSubscriptionDelete: 'contextGate/contextSubscriptionDelete',
+  contextSubscriptionPause: 'contextGate/contextSubscriptionPause',
   subscribeFuture: 'contextGate/subscribeFuture',
   timers: 'contextGate/timers',
   createTimer: 'contextGate/createTimer',
@@ -239,6 +252,20 @@ function isBooleanRecord(value: unknown): value is Readonly<Record<string, boole
 
 const EVENT_OUTCOMES: readonly EventOutcome[] = ['published', 'delivered', 'consumed', 'failed', 'dropped']
 
+function isEventSubscriptionRecord(value: unknown): value is EventSubscriptionRecord {
+  return isRecord(value)
+    && typeof value['id'] === 'string'
+    && typeof value['subscriberSessionId'] === 'string'
+    && typeof value['kind'] === 'string'
+    && typeof value['enabled'] === 'boolean'
+    && typeof value['wake'] === 'boolean'
+    && isFiniteNumber(value['createdAt'])
+    && isFiniteNumber(value['updatedAt'])
+    && (value['name'] === undefined || typeof value['name'] === 'string')
+    && (value['delivery'] === undefined || value['delivery'] === 'direct' || value['delivery'] === 'queue')
+    && (value['params'] === undefined || isRecord(value['params']))
+}
+
 function isContextEntry(value: unknown): value is ContextEntry {
   return isRecord(value)
     && typeof value['kind'] === 'string'
@@ -250,6 +277,8 @@ function isContextEntry(value: unknown): value is ContextEntry {
     && (value['parameters'] === undefined || Array.isArray(value['parameters']))
     && (value['params'] === undefined || isRecord(value['params']))
     && (value['delivery'] === undefined || value['delivery'] === 'direct' || value['delivery'] === 'queue')
+    && (value['contextSubscriptions'] === undefined
+      || (Array.isArray(value['contextSubscriptions']) && value['contextSubscriptions'].every(isEventSubscriptionRecord)))
 }
 
 function isOrigin(value: unknown): value is ContextOrigin {
@@ -642,6 +671,24 @@ export function createContextGateApi(
     },
     async setSubscriptionDelivery(kind, delivery, signal) {
       await invoke(ENDPOINTS.setSubscriptionDelivery, { sessionId, kind, delivery }, signal)
+    },
+    async contextSubscriptionCreate(draft, signal) {
+      const value = await invoke(ENDPOINTS.contextSubscriptionCreate, { sessionId, draft }, signal)
+      if (!isEventSubscriptionRecord(value)) throw new Error('context-gate/invalid-context-subscription-response')
+      return value
+    },
+    async contextSubscriptionUpdate(id, patch, signal) {
+      const value = await invoke(ENDPOINTS.contextSubscriptionUpdate, { sessionId, id, patch }, signal)
+      if (!isEventSubscriptionRecord(value)) throw new Error('context-gate/invalid-context-subscription-response')
+      return value
+    },
+    async contextSubscriptionDelete(id, signal) {
+      await invoke(ENDPOINTS.contextSubscriptionDelete, { sessionId, id }, signal)
+    },
+    async contextSubscriptionPause(id, enabled, signal) {
+      const value = await invoke(ENDPOINTS.contextSubscriptionPause, { sessionId, id, enabled }, signal)
+      if (!isEventSubscriptionRecord(value)) throw new Error('context-gate/invalid-context-subscription-response')
+      return value
     },
     async subscribeFuture(kind, params, signal) {
       await invoke(ENDPOINTS.subscribeFuture, { sessionId, kind, params }, signal)

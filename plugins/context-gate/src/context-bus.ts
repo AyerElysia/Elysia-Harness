@@ -399,43 +399,53 @@ export class ContextBus {
     await this.options.store.noteKindsSeen([event.kind], now)
     const candidates = this.options.candidates()
     for (const candidate of candidates) {
-      if (!this.subscribed(candidate, event.kind) || !visibleTo(event.visibility, candidate)) {
+      if (!visibleTo(event.visibility, candidate)) {
         receipt.suppressed += 1
         continue
       }
-      try {
-        const delivery = this.options.store.subscription(candidate, event.kind).delivery ?? mode
-        if (delivery === 'direct') {
-          await this.deliverEventNow(candidate, event)
+      const subscriptions = this.options.store.contextSubscriptionsForKind(candidate, event.kind)
+        .filter(subscription => subscription.enabled)
+      if (subscriptions.length === 0) {
+        receipt.suppressed += 1
+        continue
+      }
+      for (const subscription of subscriptions) {
+        const subscriptionToken = `${token}\u0000${subscription.id}`
+        try {
+          const delivery = subscription.delivery ?? mode
+          if (delivery === 'direct') {
+            await this.deliverEventNow(candidate, event)
+            receipt.delivered += 1
+            continue
+          }
+          const outcome = await this.withQueue(candidate, async () => {
+            const queue = this.options.store.queue(candidate)
+            // A document written before the source-scoped token used the bare
+            // dedupe key; keep that key working during the additive migration.
+            const seenAt = queue.dedupe[subscriptionToken] ?? queue.dedupe[event.dedupeKey]
+            if (seenAt !== undefined && now - seenAt <= this.ttlOf(event)) return 'suppressed' as const
+            const copy = structuredClone(event)
+            const events = [...queue.events, copy]
+            const dedupe = remember(queue.dedupe, subscriptionToken, now)
+            await this.options.store.mutateQueue(candidate, () => ({ events, consumed: queue.consumed, dedupe }))
+            return 'delivered' as const
+          })
+          if (outcome === 'suppressed') {
+            receipt.suppressed += 1
+            continue
+          }
           receipt.delivered += 1
-          continue
+          await this.log(candidate, 'delivered', `queue accepted event ${event.id} for ${subscription.name ?? subscription.kind}`, event)
+          this.schedule(candidate)
+        } catch (error: unknown) {
+          receipt.failed += 1
+          await this.log(candidate, 'failed', `publish failed: ${describeError(error)}`, event)
         }
-        const outcome = await this.withQueue(candidate, async () => {
-          const queue = this.options.store.queue(candidate)
-          // A document written before the source-scoped token used the bare
-          // dedupe key; keep that key working during the additive migration.
-          const seenAt = queue.dedupe[token] ?? queue.dedupe[event.dedupeKey]
-          if (seenAt !== undefined && now - seenAt <= this.ttlOf(event)) return 'suppressed' as const
-          const copy = structuredClone(event)
-          const events = [...queue.events, copy]
-          const dedupe = remember(queue.dedupe, token, now)
-          await this.options.store.mutateQueue(candidate, () => ({ events, consumed: queue.consumed, dedupe }))
-          return 'delivered' as const
-        })
-        if (outcome === 'suppressed') {
-          receipt.suppressed += 1
-          continue
-        }
-        receipt.delivered += 1
-        await this.log(candidate, 'delivered', `queue accepted event ${event.id}`, event)
-        this.schedule(candidate)
-      } catch (error: unknown) {
-        receipt.failed += 1
-        await this.log(candidate, 'failed', `publish failed: ${describeError(error)}`, event)
       }
     }
     for (const candidate of candidates) {
-      if (!this.subscribed(candidate, event.kind) || !visibleTo(event.visibility, candidate)) continue
+      if (!visibleTo(event.visibility, candidate)) continue
+      if (this.options.store.contextSubscriptionsForKind(candidate, event.kind).length === 0) continue
       await this.log(candidate, 'published', `from ${event.source}: ${event.summary}`, event)
     }
     return receipt

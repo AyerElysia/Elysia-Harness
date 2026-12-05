@@ -22,8 +22,8 @@ import { isAbsolute, join } from 'node:path'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type {
   AbsenceTimer, ContextEvent, ContextOrigin, DeliveryMode, EventLogEntry, EventOutcome, EventRule,
-  EventParameterValues, FutureSubscription, GateDocument, GateSettings, GroupDocument, InternalEventName,
-  PendingRetire, QueueRecord,
+  EventParameterValues, EventSubscriptionRecord, FutureSubscription, GateDocument, GateSettings, GroupDocument,
+  InternalEventName, PendingRetire, QueueRecord,
   RuleCondition, RuleScript, RuleSubscriptionRecord, RuleTrigger, SessionGroup, SessionRecord, TimerInstance,
   TimerPreset, TimerSchedule,
 } from './types.ts'
@@ -225,6 +225,29 @@ function parseLogEntry(value: unknown, label: string, file: string): EventLogEnt
   }
 }
 
+function parseContextSubscription(value: unknown, label: string, file: string): EventSubscriptionRecord {
+  if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
+  const params = value['params'] === undefined
+    ? undefined
+    : parseParameterValues(value['params'], `${label}.params`, file)
+  return {
+    id: requiredString(value['id'], `${label}.id`, file),
+    subscriberSessionId: requiredString(value['subscriberSessionId'], `${label}.subscriberSessionId`, file),
+    kind: requiredString(value['kind'], `${label}.kind`, file),
+    ...(optionalString(value['name'], `${label}.name`, file) === undefined
+      ? {}
+      : { name: value['name'] as string }),
+    enabled: value['enabled'] === undefined ? true : value['enabled'] === true,
+    wake: value['wake'] !== false,
+    ...(optionalDelivery(value['delivery'], `${label}.delivery`, file) === undefined
+      ? {}
+      : { delivery: value['delivery'] as DeliveryMode }),
+    ...(params === undefined ? {} : { params }),
+    createdAt: optionalNumber(value['createdAt'], `${label}.createdAt`, file) ?? 0,
+    updatedAt: optionalNumber(value['updatedAt'], `${label}.updatedAt`, file) ?? 0,
+  }
+}
+
 function parseSession(value: unknown, label: string, file: string): SessionRecord {
   if (!isRecord(value)) throw invalid(file, `${label} is not an object`)
   const params = value['params']
@@ -245,6 +268,10 @@ function parseSession(value: unknown, label: string, file: string): SessionRecor
       if (delivery !== undefined) parsedDeliveries[kind] = delivery
     }
   }
+  const contextSubscriptions = Array.isArray(value['contextSubscriptions'])
+    ? value['contextSubscriptions'].map((entry, index) =>
+      parseContextSubscription(entry, `${label}.contextSubscriptions[${String(index)}]`, file))
+    : []
   return {
     contexts: value['contexts'] === undefined ? {} : booleanRecord(value['contexts'], `${label}.contexts`, file),
     events: Array.isArray(value['events'])
@@ -252,6 +279,7 @@ function parseSession(value: unknown, label: string, file: string): SessionRecor
       : [],
     ...(Object.keys(parsedParams).length === 0 ? {} : { params: parsedParams }),
     ...(Object.keys(parsedDeliveries).length === 0 ? {} : { deliveries: parsedDeliveries }),
+    ...(contextSubscriptions.length === 0 ? {} : { contextSubscriptions }),
     ...(optionalString(value['createdBySessionId'], `${label}.createdBySessionId`, file) === undefined
       ? {}
       : { createdBySessionId: value['createdBySessionId'] as string }),
@@ -875,6 +903,67 @@ export class ContextGateStore {
     return this.session(sessionId).contexts
   }
 
+  /** Named external-event subscriptions owned by one session. */
+  contextSubscriptions(sessionId: string): readonly EventSubscriptionRecord[] {
+    return [...(this.session(sessionId).contextSubscriptions ?? [])]
+      .sort((left, right) => left.createdAt - right.createdAt)
+  }
+
+  /** Named subscriptions for one external kind, plus legacy boolean state. */
+  contextSubscriptionsForKind(sessionId: string, kind: string): readonly EventSubscriptionRecord[] {
+    const session = this.session(sessionId)
+    const named = (session.contextSubscriptions ?? []).filter(entry => entry.kind === kind)
+    if (named.length > 0) return [...named].sort((left, right) => left.createdAt - right.createdAt)
+    const legacy = this.subscription(sessionId, kind)
+    if (!legacy.enabled) return []
+    return [{
+      id: legacy.future ? `future:${kind}` : `legacy:${kind}`,
+      subscriberSessionId: sessionId,
+      kind,
+      enabled: true,
+      wake: true,
+      ...(legacy.delivery === undefined ? {} : { delivery: legacy.delivery }),
+      params: legacy.params,
+      createdAt: 0,
+      updatedAt: 0,
+    }]
+  }
+
+  /** Insert or replace one external-event subscription. */
+  async putContextSubscription(record: EventSubscriptionRecord): Promise<void> {
+    await this.change((document) => {
+      const current = document.sessions[record.subscriberSessionId] ?? EMPTY_SESSION
+      const existing = current.contextSubscriptions ?? []
+      const next = existing.some(entry => entry.id === record.id)
+        ? existing.map(entry => entry.id === record.id ? record : entry)
+        : [...existing, record]
+      return {
+        ...document,
+        sessions: {
+          ...document.sessions,
+          [record.subscriberSessionId]: { ...current, contextSubscriptions: next },
+        },
+      }
+    })
+  }
+
+  /** Remove one external-event subscription by id. */
+  async removeContextSubscription(sessionId: string, id: string): Promise<void> {
+    await this.change((document) => {
+      const current = document.sessions[sessionId] ?? EMPTY_SESSION
+      return {
+        ...document,
+        sessions: {
+          ...document.sessions,
+          [sessionId]: {
+            ...current,
+            contextSubscriptions: (current.contextSubscriptions ?? []).filter(entry => entry.id !== id),
+          },
+        },
+      }
+    })
+  }
+
   /**
    * Resolve one session's subscription for a kind, including future rules.
    * @param sessionId - subscriber session.
@@ -921,7 +1010,13 @@ export class ContextGateStore {
         ...document,
         sessions: {
           ...document.sessions,
-          [sessionId]: { ...current, contexts: { ...current.contexts, [kind]: enabled } },
+          [sessionId]: {
+            ...current,
+            contexts: { ...current.contexts, [kind]: enabled },
+            ...(enabled || current.contextSubscriptions === undefined
+              ? {}
+              : { contextSubscriptions: current.contextSubscriptions.filter(entry => entry.kind !== kind) }),
+          },
         },
       }
     })
@@ -1330,11 +1425,15 @@ export class ContextGateStore {
         const deliveries = session.deliveries === undefined
           ? undefined
           : Object.fromEntries(Object.entries(session.deliveries).filter(([key]) => key !== kind))
+        const contextSubscriptions = session.contextSubscriptions === undefined
+          ? undefined
+          : session.contextSubscriptions.filter(entry => entry.kind !== kind)
         sessions[sessionId] = {
           ...session,
           contexts,
           ...(params === undefined ? {} : { params }),
           ...(deliveries === undefined ? {} : { deliveries }),
+          ...(contextSubscriptions === undefined ? {} : { contextSubscriptions }),
         }
       }
       const queues: Record<string, QueueRecord> = {}

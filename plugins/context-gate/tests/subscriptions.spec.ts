@@ -54,6 +54,41 @@ function registerParams(env: Env): () => void {
   })
 }
 
+describe('named context subscriptions', () => {
+  it('keeps multiple independent subscriptions for one kind in one session', async () => {
+    const env = await setup()
+    const dispose = env.ctx.contextGate.registerContextKind({
+      kind: 'demo.named',
+      nameZh: '命名事件',
+      description: 'Named subscription fixture.',
+    })
+    onTestFinished(() => { dispose() })
+
+    const first = await env.ctx.contextGate.contextSubscriptionCreate('s1', {
+      kind: 'demo.named', name: '订阅 A', delivery: 'direct',
+    })
+    const second = await env.ctx.contextGate.contextSubscriptionCreate('s1', {
+      kind: 'demo.named', name: '订阅 B', delivery: 'queue',
+    })
+    const listed = await env.ctx.contextGate.list('s1')
+    const entry = listed.contexts.find(context => context.kind === 'demo.named')
+    expect(entry?.contextSubscriptions?.map(subscription => subscription.name)).toEqual(['订阅 A', '订阅 B'])
+    expect(entry?.contextSubscriptions?.map(subscription => subscription.id)).toEqual([first.id, second.id])
+
+    await env.ctx.contextGate.contextSubscriptionUpdate('s1', first.id, { name: '订阅 A2', delivery: 'queue' })
+    await env.ctx.contextGate.contextSubscriptionPause('s1', second.id, false)
+    const updated = (await env.ctx.contextGate.list('s1')).contexts.find(context => context.kind === 'demo.named')
+    expect(updated?.contextSubscriptions?.find(subscription => subscription.id === first.id)).toMatchObject({
+      name: '订阅 A2', delivery: 'queue', enabled: true,
+    })
+    expect(updated?.contextSubscriptions?.find(subscription => subscription.id === second.id)?.enabled).toBe(false)
+
+    await env.ctx.contextGate.contextSubscriptionDelete('s1', first.id)
+    const remaining = (await env.ctx.contextGate.list('s1')).contexts.find(context => context.kind === 'demo.named')
+    expect(remaining?.contextSubscriptions?.map(subscription => subscription.id)).toEqual([second.id])
+  })
+})
+
 describe('subscription parameters', () => {
   it('stores validated parameter values and renders the schema', async () => {
     const env = await setup()

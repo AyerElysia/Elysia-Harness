@@ -6,12 +6,13 @@
  * @module @elysia/context-gate/client/ContextGateView
  */
 
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AbsenceDraft, AbsenceTimer, ContextEntry, ContextSnapshot, DeliveryMode, EventLogEntry, EventOutcome,
   EventParameterSchema,
-  EventParameterValues, EventRule, EventRuleDraft, GateSettings, InternalEventName, RuleSubscriptionDraft,
+  EventParameterValues, EventRule, EventRuleDraft, EventSubscriptionDraft, EventSubscriptionPatch,
+  EventSubscriptionRecord, GateSettings, InternalEventName, RuleSubscriptionDraft,
   RuleSubscriptionPatch, RuleSubscriptionRecord, RuleTrigger, TimerDraft, TimerInstance,
   TimerPreset, TimerSchedule, TimerSnapshot, CleanupKind, TurnListSnapshot,
 } from '../types.ts'
@@ -123,6 +124,10 @@ export interface EventsViewProps extends ViewShellProps {
   readonly onRuleSubscriptionUpdate: (id: string, patch: RuleSubscriptionPatch) => Promise<RuleSubscriptionRecord | undefined> | RuleSubscriptionRecord | undefined | void
   readonly onRuleSubscriptionDelete: (id: string) => Promise<boolean> | boolean | void
   readonly onRuleSubscriptionPause: (id: string, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onContextSubscriptionCreate: (draft: EventSubscriptionDraft) => Promise<EventSubscriptionRecord | undefined> | EventSubscriptionRecord | undefined | void
+  readonly onContextSubscriptionUpdate: (id: string, patch: EventSubscriptionPatch) => Promise<EventSubscriptionRecord | undefined> | EventSubscriptionRecord | undefined | void
+  readonly onContextSubscriptionDelete: (id: string) => Promise<boolean> | boolean | void
+  readonly onContextSubscriptionPause: (id: string, enabled: boolean) => Promise<boolean> | boolean | void
   readonly ruleResult?: { readonly id: string; readonly detail: string } | undefined
   readonly turnList?: TurnListSnapshot | undefined
   readonly onTurnCreate?: ((draft: TurnSubscriptionDraft) => Promise<TurnSubscriptionRecord | undefined> | TurnSubscriptionRecord | undefined | void) | undefined
@@ -197,13 +202,15 @@ function paramTokens(parameter: EventParameterSchema, values: EventParameterValu
 
 /** Editable subscription parameters of one kind. */
 function ParameterEditor({
-  t, entry, initial, disabled, onSave,
+  t, entry, initial, disabled, onSave, onChange, showSave = true,
 }: {
   readonly t: T
   readonly entry: ContextEntry
   readonly initial: EventParameterValues
   readonly disabled: boolean
-  readonly onSave: (params: EventParameterValues) => void
+  readonly onSave?: (params: EventParameterValues) => void
+  readonly onChange?: (params: EventParameterValues) => void
+  readonly showSave?: boolean
 }): ReactNode {
   const parameters = entry.parameters ?? []
   const [text, setText] = useState<Record<string, string>>(() => {
@@ -217,7 +224,7 @@ function ParameterEditor({
     return draft
   })
   if (parameters.length === 0) return null
-  const save = (): void => {
+  const collect = (): EventParameterValues => {
     const values: Record<string, unknown> = {}
     for (const parameter of parameters) {
       const raw = text[parameter.key] ?? ''
@@ -243,8 +250,13 @@ function ParameterEditor({
       }
       if (raw !== '') values[parameter.key] = raw
     }
-    onSave(values)
+    return values
   }
+  useEffect(() => {
+    onChange?.(collect())
+    // The editor owns the raw strings; the parent only needs normalized values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, checks])
   return (
     <fieldset className={css.params} disabled={disabled}>
       <legend className={css.fieldLabel}>{t('paramsTitle')}</legend>
@@ -320,7 +332,9 @@ function ParameterEditor({
           </div>
         )
       })}
-      <button type="button" className={css.secondary} onClick={save}>{t('paramsSave')}</button>
+      {showSave ? (
+        <button type="button" className={css.secondary} onClick={() => { onSave?.(collect()) }}>{t('paramsSave')}</button>
+      ) : null}
     </fieldset>
   )
 }
@@ -1148,7 +1162,7 @@ function normalizeRuleSchedule(
 type LeftSelection =
   | { readonly kind: 'turn'; readonly subscriptionId: string }
   | { readonly kind: 'rule'; readonly subscriptionId: string }
-  | { readonly kind: 'context'; readonly contextKind: string }
+  | { readonly kind: 'context'; readonly subscriptionId: string }
 
 /** One destination opened in the right creation column. */
 type RightSelection =
@@ -1173,17 +1187,13 @@ function leftSelectionValid(
   contexts: readonly ContextEntry[],
   turnSubscriptions: readonly TurnSubscriptionRecord[],
   ruleSubscriptions: readonly RuleSubscriptionRecord[],
-  draft: Readonly<Record<string, boolean>>,
-  sessionId: string,
 ): boolean {
   if (selection === undefined) return false
   switch (selection.kind) {
     case 'turn': return turnSubscriptions.some(subscription => subscription.id === selection.subscriptionId)
     case 'rule': return ruleSubscriptions.some(subscription => subscription.id === selection.subscriptionId)
-    case 'context': {
-      const entry = contexts.find(candidate => candidate.kind === selection.contextKind)
-      return entry !== undefined && (draft[entry.kind] ?? entry.enabledBy[sessionId] ?? false)
-    }
+    case 'context': return contexts.some(entry =>
+      (entry.contextSubscriptions ?? []).some(subscription => subscription.id === selection.subscriptionId))
   }
 }
 
@@ -1500,31 +1510,45 @@ function TurnEventPanel({
   )
 }
 
-/** One context event kind configuration. */
-function ContextEventPanel({
-  t, entry, checked, busy, onToggle, onParams, onDelivery, onSubscribeFuture, onSubscribed, onUnsubscribed,
+/** Create or edit one named subscription to an external context kind. */
+function ContextSubscriptionPanel({
+  t, entry, subscription, busy, onCreate, onUpdate, onDelete, onPause, onDone,
 }: {
   readonly t: T
   readonly entry: ContextEntry
-  readonly checked: boolean
+  readonly subscription?: EventSubscriptionRecord | undefined
   readonly busy: boolean
-  readonly onToggle: (entry: ContextEntry, enabled: boolean) => Promise<boolean> | boolean | void
-  readonly onParams: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
-  readonly onDelivery: (kind: string, delivery: DeliveryMode) => Promise<boolean> | boolean | void
-  readonly onSubscribeFuture: (kind: string, params: EventParameterValues) => Promise<boolean> | boolean | void
-  readonly onSubscribed: () => void
-  readonly onUnsubscribed: () => void
+  readonly onCreate: (draft: EventSubscriptionDraft) => Promise<EventSubscriptionRecord | undefined> | EventSubscriptionRecord | undefined | void
+  readonly onUpdate: (id: string, patch: EventSubscriptionPatch) => Promise<EventSubscriptionRecord | undefined> | EventSubscriptionRecord | undefined | void
+  readonly onDelete: (id: string) => Promise<boolean> | boolean | void
+  readonly onPause: (id: string, enabled: boolean) => Promise<boolean> | boolean | void
+  readonly onDone: () => void
 }): ReactNode {
-  const [delivery, setDelivery] = useState<DeliveryMode>(entry.delivery ?? 'direct')
+  const fallbackName = t('contextSubscriptionDefaultName', { name: entry.nameZh })
+  const [name, setName] = useState(subscription?.name ?? fallbackName)
+  const [delivery, setDelivery] = useState<DeliveryMode>(subscription?.delivery ?? entry.delivery ?? 'direct')
+  const [params, setParams] = useState<EventParameterValues>(subscription?.params ?? entry.params ?? {})
+  const hasParameters = entry.parameters !== undefined && entry.parameters.length > 0
+  const submit = (): void => {
+    const nextName = name.trim() === '' ? fallbackName : name.trim()
+    if (subscription === undefined) {
+      void onCreate({ kind: entry.kind, name: nextName, delivery, ...(hasParameters ? { params } : {}) })
+    } else {
+      void onUpdate(subscription.id, { name: nextName, delivery, ...(hasParameters ? { params } : {}) })
+    }
+    onDone()
+  }
   return (
     <EventDetailShell
       t={t}
-      title={entry.nameZh}
+      title={subscription?.name ?? t('contextSubscriptionDefaultName', { name: entry.nameZh })}
       subtitle={entry.description}
       badges={(
         <>
-          <span className={checked ? css.badgeOk : css.badgeMuted}>
-            {checked ? t('contextSubscribed') : t('contextUnsubscribed')}
+          <span className={subscription?.enabled === false ? css.badgeMuted : css.badgeOk}>
+            {subscription === undefined
+              ? t('contextUnsubscribed')
+              : subscription.enabled ? t('contextSubscribed') : t('turnPaused')}
           </span>
           <span className={css.badgeMuted}>{ttlText(t, entry.ttlMs)}</span>
           {entry.backlog === 0 ? null : (
@@ -1533,50 +1557,61 @@ function ContextEventPanel({
           <code className={css.contextId}>{entry.kind}</code>
         </>
       )}
-      onBack={() => { onUnsubscribed() }}
+      onBack={onDone}
       footer={(
         <>
           <div className={css.footerActions}>
-            {checked ? (
-              <button
-                type="button"
-                className={css.footerButton}
-                disabled={busy}
-                onClick={() => { void actionOk(onToggle(entry, false)).then(ok => { if (ok) onUnsubscribed() }) }}
-              >
-                {t('unsubscribe')}
-              </button>
-            ) : null}
+            {subscription === undefined ? null : (
+              <>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void onPause(subscription.id, !subscription.enabled) }}
+                >
+                  {subscription.enabled ? t('turnPause') : t('turnResume')}
+                </button>
+                <button
+                  type="button"
+                  className={css.footerButton}
+                  disabled={busy}
+                  onClick={() => { void actionOk(onDelete(subscription.id)).then(ok => { if (ok) onDone() }) }}
+                >
+                  {t('unsubscribe')}
+                </button>
+              </>
+            )}
           </div>
           <div className={css.footerPrimary}>
-            {checked ? null : (
-              <button
-                type="button"
-                className={css.primaryButton}
-                disabled={busy}
-                onClick={() => {
-                  void (async () => {
-                    if (!await actionOk(onDelivery(entry.kind, delivery))) return
-                    if (await actionOk(onToggle(entry, true))) onSubscribed()
-                  })()
-                }}
-              >
-                {t('eventSubscribe')}
-              </button>
-            )}
+            <button type="button" className={css.primaryButton} disabled={busy} onClick={submit}>
+              {subscription === undefined ? t('eventSubscribe') : t('save')}
+            </button>
           </div>
         </>
       )}
     >
       <p className={css.hint}>{t('eventContextConfigHint')}</p>
-      <ParameterEditor
-        key={`${entry.kind}:${JSON.stringify(entry.params ?? {})}`}
-        t={t}
-        entry={entry}
-        initial={entry.params ?? {}}
-        disabled={busy}
-        onSave={(values) => { void onParams(entry.kind, values) }}
-      />
+      <div className={css.field}>
+        <label className={css.fieldLabel} htmlFor={`context-subscription-name-${entry.kind}`}>{t('subscriptionName')}</label>
+        <input
+          id={`context-subscription-name-${entry.kind}`}
+          className={css.input}
+          value={name}
+          placeholder={t('subscriptionNamePlaceholder')}
+          onChange={(event) => { setName(event.currentTarget.value) }}
+        />
+      </div>
+      {entry.parameters === undefined || entry.parameters.length === 0 ? null : (
+        <ParameterEditor
+          key={`${entry.kind}:${JSON.stringify(subscription?.params ?? entry.params ?? {})}`}
+          t={t}
+          entry={entry}
+          initial={subscription?.params ?? entry.params ?? {}}
+          disabled={busy}
+          onChange={setParams}
+          showSave={false}
+        />
+      )}
       <DeliveryField
         t={t}
         value={delivery}
@@ -1586,27 +1621,6 @@ function ContextEventPanel({
         queueLabel={t('contextDeliveryQueue')}
         hint={t('contextDeliveryHint')}
       />
-      <div className={css.formActions}>
-        <button
-          type="button"
-          className={css.secondary}
-          disabled={busy}
-          onClick={() => { void onDelivery(entry.kind, delivery) }}
-        >
-          {t('save')}
-        </button>
-      </div>
-      <div className={css.futureRow}>
-        <button
-          type="button"
-          className={css.footerButton}
-          disabled={busy}
-          onClick={() => { void onSubscribeFuture(entry.kind, entry.params ?? {}) }}
-        >
-          {t('futureSubscribe')}
-        </button>
-        <span className={css.hint}>{t('futureHint')}</span>
-      </div>
     </EventDetailShell>
   )
 }
@@ -1939,10 +1953,11 @@ function SubscriptionList({
 
 /** Render the 事件 view as two equal columns: left edits subscriptions, right creates them. */
 export function EventsView({
-  t, pending, failure, snapshot, sessionId, draft, pendingKind,
-  onToggle, onParams, onDelivery, onSubscribeFuture, settings, onUpdateSettings,
+  t, pending, failure, snapshot, sessionId, pendingKind,
+  settings, onUpdateSettings,
   onRuleCreate, onRuleUpdate, onRuleTest, onRulePause, onRuleCancel,
   onRuleSubscriptionCreate, onRuleSubscriptionUpdate, onRuleSubscriptionDelete, onRuleSubscriptionPause,
+  onContextSubscriptionCreate, onContextSubscriptionUpdate, onContextSubscriptionDelete, onContextSubscriptionPause,
   ruleResult, turnList, onTurnCreate, onTurnUpdate, onTurnUnsubscribe, onTurnPause,
 }: EventsViewProps): ReactNode {
   const [leftSelection, setLeftSelection] = useState<LeftSelection | undefined>(undefined)
@@ -1965,13 +1980,16 @@ export function EventsView({
     })
   })
   for (const entry of contexts) {
-    if (!(draft[entry.kind] ?? entry.enabledBy[sessionId] ?? false)) continue
-    rows.push({
-      key: `context:${entry.kind}`,
-      selection: { kind: 'context', contextKind: entry.kind },
-      title: entry.nameZh,
-      meta: t('contextSubscribed'),
-    })
+    for (const subscription of entry.contextSubscriptions ?? []) {
+      rows.push({
+        key: `context:${subscription.id}`,
+        selection: { kind: 'context', subscriptionId: subscription.id },
+        title: subscription.name ?? entry.nameZh,
+        meta: `${subscription.enabled ? '' : `${t('turnPaused')} · `}${entry.nameZh} · ${
+          subscription.delivery === 'queue' ? t('deliveryQueueShort') : t('deliveryDirectShort')
+        }`,
+      })
+    }
   }
   for (const subscription of ruleSubscriptions) {
     const definition = rules.find(rule => rule.id === subscription.ruleId)
@@ -1985,7 +2003,7 @@ export function EventsView({
     })
   }
   const activeLeft = leftSelection !== undefined
-    && leftSelectionValid(leftSelection, contexts, turnSubscriptions, ruleSubscriptions, draft, sessionId)
+    && leftSelectionValid(leftSelection, contexts, turnSubscriptions, ruleSubscriptions)
     ? leftSelection
     : undefined
   const activeRight = rightSelectionValid(rightSelection, contexts, rules)
@@ -1998,7 +2016,11 @@ export function EventsView({
     ? ruleSubscriptions.find(subscription => subscription.id === activeLeft.subscriptionId)
     : undefined
   const leftContext = activeLeft?.kind === 'context'
-    ? contexts.find(entry => entry.kind === activeLeft.contextKind)
+    ? contexts.find(entry =>
+      (entry.contextSubscriptions ?? []).some(subscription => subscription.id === activeLeft.subscriptionId))
+    : undefined
+  const leftContextSubscription = activeLeft?.kind === 'context'
+    ? leftContext?.contextSubscriptions?.find(subscription => subscription.id === activeLeft.subscriptionId)
     : undefined
   const rightRule = activeRight.kind === 'rule-new' || activeRight.kind === 'edit-rule'
     ? rules.find(rule => rule.id === activeRight.ruleId)
@@ -2064,18 +2086,17 @@ export function EventsView({
               })()
             ) : null}
             {activeLeft?.kind === 'context' && leftContext !== undefined ? (
-              <ContextEventPanel
-                key={leftContext.kind}
+              <ContextSubscriptionPanel
+                key={leftContextSubscription?.id ?? leftContext.kind}
                 t={t}
                 entry={leftContext}
-                checked={draft[leftContext.kind] ?? leftContext.enabledBy[sessionId] ?? false}
+                subscription={leftContextSubscription}
                 busy={busy}
-                onToggle={onToggle}
-                onParams={onParams}
-                onDelivery={onDelivery}
-                onSubscribeFuture={onSubscribeFuture}
-                onSubscribed={() => { /* keep the left editor open after saving parameters */ }}
-                onUnsubscribed={() => { setLeftSelection(undefined) }}
+                onCreate={onContextSubscriptionCreate}
+                onUpdate={onContextSubscriptionUpdate}
+                onDelete={onContextSubscriptionDelete}
+                onPause={onContextSubscriptionPause}
+                onDone={() => { setLeftSelection(undefined) }}
               />
             ) : null}
           </div>
@@ -2144,18 +2165,16 @@ export function EventsView({
               />
             ) : null}
             {activeRight.kind === 'context-new' && rightContext !== undefined ? (
-              <ContextEventPanel
-                key={rightContext.kind}
+              <ContextSubscriptionPanel
+                key={`new:${rightContext.kind}`}
                 t={t}
                 entry={rightContext}
-                checked={draft[rightContext.kind] ?? rightContext.enabledBy[sessionId] ?? false}
                 busy={busy}
-                onToggle={onToggle}
-                onParams={onParams}
-                onDelivery={onDelivery}
-                onSubscribeFuture={onSubscribeFuture}
-                onSubscribed={() => { setRightSelection({ kind: 'list' }) }}
-                onUnsubscribed={() => { setRightSelection({ kind: 'list' }) }}
+                onCreate={onContextSubscriptionCreate}
+                onUpdate={onContextSubscriptionUpdate}
+                onDelete={onContextSubscriptionDelete}
+                onPause={onContextSubscriptionPause}
+                onDone={() => { setRightSelection({ kind: 'list' }) }}
               />
             ) : null}
             {activeRight.kind === 'settings' ? (

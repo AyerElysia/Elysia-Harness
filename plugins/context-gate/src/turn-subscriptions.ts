@@ -43,7 +43,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { describeError } from './errors.ts'
-import type { DeliveryMode } from './types.ts'
+import type { DeliveryMode, EventSubscriptionRecord } from './types.ts'
 
 /** How one source turn closed. */
 export type TurnEndReason = 'completed' | 'aborted' | 'error' | 'blocked' | 'forked' | 'other'
@@ -92,7 +92,9 @@ export interface TurnSource {
 }
 
 /** One persisted subscription. */
-export interface TurnSubscriptionRecord {
+export interface TurnSubscriptionRecord extends Omit<EventSubscriptionRecord, 'kind'> {
+  /** The built-in turn-message kind; omitted on legacy test fixtures. */
+  readonly kind?: string
   /** Stable subscription id, also recorded on every delivery. */
   readonly id: string
   /** Operator-facing name; several subscriptions may watch the same source. */

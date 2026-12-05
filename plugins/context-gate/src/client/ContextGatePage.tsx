@@ -11,7 +11,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
-  AbsenceDraft, AbsencePatch, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues, EventRule,
+  AbsenceDraft, AbsencePatch, ContextEntry, ContextSnapshot, DeliveryMode, EventParameterValues,
+  EventSubscriptionDraft, EventSubscriptionPatch, EventSubscriptionRecord, EventRule,
   EventRuleDraft, EventRulePatch, GateSettings, RuleSubscriptionDraft, RuleSubscriptionPatch, RuleSubscriptionRecord,
   TimerDraft, TimerSnapshot, TurnListSnapshot,
 } from '../types.ts'
@@ -221,6 +222,26 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
     return await run(() => api.setSubscriptionDelivery(kind, delivery, new AbortController().signal))
   }
 
+  const createContextSubscription = async (draft: EventSubscriptionDraft): Promise<EventSubscriptionRecord | undefined> => {
+    let created: EventSubscriptionRecord | undefined
+    if (await run(async () => { created = await api.contextSubscriptionCreate(draft, new AbortController().signal) })) return created
+    return undefined
+  }
+
+  const updateContextSubscription = async (id: string, patch: EventSubscriptionPatch): Promise<EventSubscriptionRecord | undefined> => {
+    let updated: EventSubscriptionRecord | undefined
+    if (await run(async () => { updated = await api.contextSubscriptionUpdate(id, patch, new AbortController().signal) })) return updated
+    return undefined
+  }
+
+  const deleteContextSubscription = async (id: string): Promise<boolean> => {
+    return await run(() => api.contextSubscriptionDelete(id, new AbortController().signal))
+  }
+
+  const pauseContextSubscription = async (id: string, enabled: boolean): Promise<boolean> => {
+    return await run(() => api.contextSubscriptionPause(id, enabled, new AbortController().signal))
+  }
+
   const subscribeFuture = async (kind: string, params: EventParameterValues): Promise<boolean> => {
     return await run(() => api.subscribeFuture(kind, params, new AbortController().signal))
   }
@@ -404,6 +425,10 @@ export function ContextGatePage({ api, t, tab, sessionId }: ContextGatePageProps
           onRuleSubscriptionUpdate={updateRuleSubscription}
           onRuleSubscriptionDelete={deleteRuleSubscription}
           onRuleSubscriptionPause={pauseRuleSubscription}
+          onContextSubscriptionCreate={createContextSubscription}
+          onContextSubscriptionUpdate={updateContextSubscription}
+          onContextSubscriptionDelete={deleteContextSubscription}
+          onContextSubscriptionPause={pauseContextSubscription}
           ruleResult={ruleResult}
           turnList={turnList}
           onTurnCreate={createTurnSubscription}
