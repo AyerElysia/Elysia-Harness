@@ -200,10 +200,39 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
     }
   }
 
+  const waitForAccountSettled = async (accountId: string): Promise<void> => {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await new Promise<void>(resolve => setTimeout(resolve, 500))
+      try {
+        const next = await api.state(new AbortController().signal)
+        setSnapshot(next)
+        const status = next.accounts.find(account => account.id === accountId)?.status
+        if (status !== undefined && status.phase !== 'connecting') return
+      } catch {
+        return
+      }
+    }
+  }
+
   const saveAccount = async (): Promise<void> => {
     if (editing === undefined) return
-    await run(() => api.upsertAccount(editing, new AbortController().signal))
-    setEditing(undefined)
+    const draft = editing
+    setBusy(true)
+    setError(undefined)
+    try {
+      const before = new Set((snapshot?.accounts ?? []).map(account => account.id))
+      const next = await api.upsertAccount(draft, new AbortController().signal)
+      setSnapshot(next)
+      setEditing(undefined)
+      const account = draft.id !== undefined
+        ? next.accounts.find(value => value.id === draft.id)
+        : next.accounts.find(value => value.channel === draft.channel && !before.has(value.id))
+      if (account !== undefined) void waitForAccountSettled(account.id)
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
   }
 
   const testAccount = async (id: string): Promise<void> => {
