@@ -69,9 +69,9 @@
 
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
-| ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | standalone tab 顺序：订阅、飞书、KOOK、QQ、概览、配置教程；managed 隐藏订阅 |
-| ACC-UI-02 | 无 ContextGate | 打开消息入站 | 不显示运行模式/托管开关/托管文案，直接显示独立模式页面 |
-| ACC-UI-03 | ContextGate 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；订阅隐藏；显示已注册事件 3/3 |
+| ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | standalone 默认选中“订阅”，tab 顺序：订阅、概览、飞书、KOOK、QQ、配置教程；managed 隐藏订阅 |
+| ACC-UI-02 | 无 ContextGate | 打开消息入站 | 不显示运行模式/托管开关/托管文案，默认选中“订阅” |
+| ACC-UI-03 | ContextGate 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；默认选中“概览”；订阅隐藏；显示已注册事件 3/3 |
 | ACC-UI-04 | 飞书 tab | 点击飞书 | 直接出现“配置账号”表单，无单独添加账号按钮 |
 | ACC-UI-05 | 飞书表单已打开 | 切换到 KOOK/QQ tab | 表单字段随平台切换，不保留飞书字段 |
 | ACC-ACC-01 | 飞书账号未配置 | 填写 App ID/Secret，保存 | 账号出现，`secretConfigured=true`，页面不回显 secret |
@@ -217,7 +217,7 @@ pnpm install
 | Host build | 通过 | `tsc -p tsconfig.build.json` 无输出，生成 `lib/index.js`、`lib/service.js` 等 |
 | Client bundle | 通过 | `tsdown` 生成 `lib/client.js`（约 49.5 kB） |
 | Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysia/channel-im/client.js` |
-| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后 tab 顺序为订阅/飞书/KOOK/QQ/概览/配置教程；managed 下订阅隐藏，显示已注册事件 3/3 |
+| 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后 tab 顺序为订阅/概览/飞书/KOOK/QQ/配置教程；managed 下订阅隐藏，显示已注册事件 3/3 |
 | Host 服务状态 | 通过 | `channelIm/state` 返回 `managerAvailable:true`、`managerStatus:ready`、`gateDelivery:direct` |
 | QQ 反向监听 | 通过 | 本地 `127.0.0.1:8098` 监听；模拟 OneBot 客户端可连接并收到 `get_login_info` |
 | 飞书真实连接（补充） | 已观测 | 使用服务器旧 `feishu_adapter` 的应用凭据创建 `feishu-account`；状态 `connected`，selfId `ou_63737568bf0f781cd3eeb25793aadf1d`；验收后删除账号与凭据 |

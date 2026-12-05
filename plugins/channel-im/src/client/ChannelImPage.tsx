@@ -28,7 +28,7 @@ export type ChannelImPageProps = PropsRuntime<'settings.section'>
 
 type Tab = 'overview' | 'feishu' | 'kook' | 'qq' | 'subscriptions' | 'tutorials'
 
-const TABS: readonly Tab[] = ['subscriptions', 'feishu', 'kook', 'qq', 'overview', 'tutorials']
+const TABS: readonly Tab[] = ['subscriptions', 'overview', 'feishu', 'kook', 'qq', 'tutorials']
 
 const TUTORIALS = [
   { heading: 'tutorialFeishu', body: 'tutorialFeishuBody', link: 'tutorialFeishuLink' },
@@ -91,7 +91,7 @@ function patchConfig(draft: AccountDraft, patch: Record<string, unknown>): Accou
 
 /** Render the Channel-IM settings page. */
 export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>('subscriptions')
   const [snapshot, setSnapshot] = useState<ChannelImSnapshot | undefined>(undefined)
   const [sessions, setSessions] = useState<readonly SessionOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -243,7 +243,10 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
   const visibleTabs = snapshot?.managerAvailable === true && snapshot.mode === 'managed'
     ? TABS.filter(id => id !== 'subscriptions')
     : TABS
-  const activeTab = visibleTabs.includes(tab) ? tab : 'overview'
+  const defaultTab: Tab = snapshot?.managerAvailable === true && snapshot.mode === 'managed' ? 'overview' : 'subscriptions'
+  const activeTab = visibleTabs.includes(tab)
+    ? tab
+    : visibleTabs.includes(defaultTab) ? defaultTab : visibleTabs[0] ?? 'overview'
   const activeChannel = activeTab === 'feishu' || activeTab === 'kook' || activeTab === 'qq' ? activeTab : undefined
 
   useEffect(() => {

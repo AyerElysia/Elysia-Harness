@@ -159,7 +159,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 ### 6.7 设置页与教程
 
 - **FR-UI-01**：设置页必须注册为 Settings 的 `settings.section`，id 为 `channel-im`，左侧导航显示“消息入站”；不注册 `plugins.bundle.config`。
-- **FR-UI-02**：页面 tab 顺序固定为：standalone 下先是“订阅”，随后飞书、KOOK、QQ、概览、配置教程；managed 下隐藏“订阅”其余顺序不变。
+- **FR-UI-02**：页面 tab 顺序固定为：standalone 下先是“订阅”，随后概览、飞书、KOOK、QQ、配置教程；managed 下隐藏“订阅”，默认选中“概览”；standalone 默认选中“订阅”。
 - **FR-UI-03**：每个平台页必须包含账号列表、配置/编辑/删除、启用/禁用、测试连接、状态；点击平台 tab 直接打开“配置账号”表单，不显示单独的添加账号按钮，切换平台时表单内容必须随平台切换。
 - **FR-UI-04**：QQ 页必须包含自动发现、二维码、一键接入、手动连接。
 - **FR-UI-05**：订阅页必须支持目标 Session 选择（标题 + ID），不能要求用户手填 Session ID。
