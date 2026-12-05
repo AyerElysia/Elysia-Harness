@@ -7,7 +7,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { PresetSummary } from '../types.ts'
+import type { PresetInUseSession, PresetSummary } from '../types.ts'
 import type { PresetManagerApi } from './api.ts'
 import { describeFailure } from './errors.ts'
 import { PresetCreatePage } from './PresetCreatePage.tsx'
@@ -29,6 +29,13 @@ type RosterState =
   | { readonly status: 'error' }
   | { readonly status: 'ready'; readonly rows: readonly PresetSummary[] }
 
+/** Render one in-use session as its recorded title plus its identity. */
+function sessionLabel(session: PresetInUseSession): string {
+  return session.title === undefined || session.title === ''
+    ? session.id
+    : `${session.title} (${session.id})`
+}
+
 /** One roster row with its ownership and live-use badges. */
 function PresetRow({
   row, t, busy, onDelete,
@@ -38,7 +45,10 @@ function PresetRow({
   readonly busy: boolean
   readonly onDelete: (row: PresetSummary) => void
 }): ReactNode {
-  const removable = row.managed && row.inUse.length === 0
+  const sessions = row.inUseSessions ?? row.inUse.map(id => ({ id }))
+  const archived = row.archivedInUse ?? 0
+  const inUse = row.inUse.length > 0 || archived > 0
+  const removable = row.managed && !inUse
   return (
     <li className={css.row} data-preset-id={row.id} data-managed={row.managed ? 'true' : undefined}>
       <div className={css.rowMain}>
@@ -48,13 +58,16 @@ function PresetRow({
         </span>
         <span className={css.badges}>
           <span className={css.badge}>{t(row.managed ? 'badgeManaged' : 'badgeBuiltin')}</span>
-          {row.inUse.length === 0 ? null : <span className={css.badgeInUse}>{t('badgeInUse')}</span>}
+          {inUse ? <span className={css.badgeInUse}>{t('badgeInUse')}</span> : null}
           {row.diagnostic === undefined ? null : <span className={css.badgeBroken}>{t('badgeBroken')}</span>}
         </span>
       </div>
       {row.description === undefined ? null : <p className={css.rowNote}>{row.description}</p>}
-      {row.inUse.length === 0 ? null : (
-        <p className={css.rowNote}>{t('inUseLabel', { sessions: row.inUse.join(', ') })}</p>
+      {sessions.length === 0 ? null : (
+        <p className={css.rowNote}>{t('inUseLabel', { sessions: sessions.map(sessionLabel).join(', ') })}</p>
+      )}
+      {archived === 0 ? null : (
+        <p className={css.rowNote}>{t('archivedInUseLabel', { count: String(archived) })}</p>
       )}
       {row.diagnostic === undefined ? null : (
         <p className={css.failure}>{t('diagnosticLabel', { diagnostic: row.diagnostic })}</p>

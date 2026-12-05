@@ -59,10 +59,13 @@
     "@deepseek-ai/dsh-scope": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-projection": "workspace:*",
+    "@deepseek-ai/dsh-session-projection-cache": "workspace:*",
+    "@deepseek-ai/dsh-session-query": "workspace:*",
     "@deepseek-ai/dsh-system-prompt": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
-    "@deepseek-ai/dsh-user-approval": "workspace:*"
+    "@deepseek-ai/dsh-user-approval": "workspace:*",
+    "@deepseek-ai/dsh-workspace": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "link:../../dsh/vendor/cordis",
@@ -82,10 +85,13 @@
     "@deepseek-ai/dsh-scope": "link:../../dsh/packages/core/scope",
     "@deepseek-ai/dsh-session": "link:../../dsh/packages/core/session",
     "@deepseek-ai/dsh-session-projection": "link:../../dsh/packages/session/session-projection",
+    "@deepseek-ai/dsh-session-projection-cache": "link:../../dsh/packages/session/session-projection-cache",
+    "@deepseek-ai/dsh-session-query": "link:../../dsh/packages/session-query/session-query",
     "@deepseek-ai/dsh-system-prompt": "link:../../dsh/packages/core/system-prompt",
     "@deepseek-ai/dsh-tools": "link:../../dsh/packages/core/tools",
     "@deepseek-ai/dsh-typert-protocol": "link:../../dsh/packages/typert/protocol",
     "@deepseek-ai/dsh-user-approval": "link:../../dsh/packages/interaction/user-approval",
+    "@deepseek-ai/dsh-workspace": "link:../../dsh/packages/workspace/workspace",
     "@types/node": "^22.20.1",
     "@types/react": "~18.3.1",
     "@types/react-dom": "~18.3.0",

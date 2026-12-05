@@ -93,6 +93,14 @@ export interface PresetDraft {
   readonly toolFace?: ToolFaceRef
 }
 
+/** One non-archived session that records a preset. */
+export interface PresetInUseSession {
+  /** Session identity. */
+  readonly id: string
+  /** Latest recorded title, when the log has one. */
+  readonly title?: string
+}
+
 /** One roster row as the page renders it. */
 export interface PresetSummary {
   /** Preset identity saved by sessions. */
@@ -103,8 +111,12 @@ export interface PresetSummary {
   readonly description?: string
   /** Whether this manager owns the definition (and may delete it). */
   readonly managed: boolean
-  /** Live session ids whose agent runs this preset. */
+  /** Non-archived session ids that record this preset, live or stored and offline. */
   readonly inUse: readonly string[]
+  /** The same non-archived sessions with their recorded titles for display. */
+  readonly inUseSessions?: readonly PresetInUseSession[]
+  /** Number of archived sessions that still record this preset and block deletion. */
+  readonly archivedInUse?: number
   /** Why the definition cannot compose a session, when it cannot. */
   readonly diagnostic?: string
   /** Absolute prompt root; manager-owned rows only. */
@@ -131,7 +143,7 @@ export interface CustomToolFaceInput {
 export interface DeletePresetOptions {
   /**
    * Also drop a manager-owned entry whose registration is gone. It never
-   * overrides {@link PresetSummary.inUse}: a preset a live session runs is
+   * overrides {@link PresetSummary.inUse}: a preset any session records is
    * always refused, because the roster entry is what that session resumes on.
    */
   readonly force?: boolean

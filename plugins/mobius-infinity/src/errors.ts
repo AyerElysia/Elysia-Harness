@@ -19,7 +19,7 @@ export type PresetErrorCode =
   | 'PRESET_NOT_FOUND'
   /** The preset belongs to a bundle or profile declaration. */
   | 'PRESET_NOT_MANAGED'
-  /** A live session runs the preset. */
+  /** A live or stored session records the preset. */
   | 'PRESET_IN_USE'
   /** The manager entry exists but its registration is gone. */
   | 'PRESET_UNREGISTERED'
@@ -60,8 +60,10 @@ export type PresetErrorCode =
 export interface PresetErrorDetails {
   /** Preset the refusal is about. */
   readonly presetId?: string
-  /** Live session ids that keep the preset in use. */
+  /** Non-archived session ids that keep the preset in use. */
   readonly sessionIds?: readonly string[]
+  /** Archived session count that also keeps the preset in use. */
+  readonly archivedSessionCount?: number
   /** Filesystem path the refusal is about. */
   readonly path?: string
   /** Tool id the refusal is about. */

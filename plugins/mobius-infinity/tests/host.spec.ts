@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { entryListProblem, type PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import type { AgentPreset } from '@deepseek-ai/dsh-agent-preset-registry'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import * as presetManager from '../src/index.ts'
 import { DOCUMENT_FILE_NAME } from '../src/document.ts'
 import { PROMPT_FILES_PLUGIN, TOOLS_ROW_ID, buildPresetDefinition } from '../src/definition.ts'
@@ -118,10 +119,54 @@ class FakePresets {
   }
 }
 
+/** Stored-session corpus, projection-cache, and workspace-registry seam. */
+class FakeSessionUsage {
+  readonly records: { header: SessionHeader; live: boolean }[] = []
+  readonly cachedPresetBySession = new Map<string, string>()
+  readonly titleBySession = new Map<string, string>()
+  readonly archivedSessionIds: string[] = []
+
+  async listSessions(): Promise<{ header: SessionHeader; live: boolean; persisted: boolean }[]> {
+    return this.records.map(record => ({ ...record, persisted: true }))
+  }
+
+  async inspectSession<T>(sessionId: string, read: (session: Session) => T): Promise<T> {
+    const record = this.records.find(candidate => candidate.header.id === sessionId)
+    if (record === undefined) throw new Error(`session ${sessionId} not found`)
+    return read({ id: record.header.id } as Session)
+  }
+
+  cachedSnapshot(
+    header: SessionHeader,
+  ): { asOfSeq: number; values: { agentPreset?: string; title?: string } } | undefined {
+    const values: { agentPreset?: string; title?: string } = {}
+    const preset = this.cachedPresetBySession.get(header.id)
+    const title = this.titleBySession.get(header.id)
+    if (preset !== undefined) values.agentPreset = preset
+    if (title !== undefined) values.title = title
+    return Object.keys(values).length === 0 ? undefined : { asOfSeq: 0, values }
+  }
+
+  async readTitleSnapshots(sessionIds: readonly string[]): Promise<readonly {
+    sessionId: string
+    status: 'fulfilled' | 'rejected'
+    value?: { title?: { title?: string } }
+    reason?: unknown
+  }[]> {
+    return sessionIds.map(sessionId => {
+      const title = this.titleBySession.get(sessionId)
+      return title === undefined
+        ? { sessionId, status: 'rejected' as const, reason: new Error('no title') }
+        : { sessionId, status: 'fulfilled' as const, value: { title: { title } } }
+    })
+  }
+}
+
 interface Env {
   readonly ctx: Context
   readonly presets: FakePresets
   readonly agents: { session: Session }[]
+  readonly usage: FakeSessionUsage
   readonly stateDir: string
   readonly promptDir: string
   /** Drop the plugin fiber, leaving the state directory in place. */
@@ -144,16 +189,31 @@ async function setup(options: { stateDir?: string; presets?: FakePresets; prompt
   const promptDir = options.promptDir ?? await promptRoot({ 'SOUL.md': 'soul body' })
   const presets = options.presets ?? new FakePresets()
   const agents: { session: Session }[] = []
+  const usage = new FakeSessionUsage()
   const ctx = new Context()
   ctx.provide('agentPresets', presets as never)
   ctx.provide('agents', { list: () => agents, get: () => undefined } as never)
+  ctx.provide('sessionQuery', usage as never)
+  ctx.provide('sessionProjectionCache', usage as never)
+  ctx.provide('workspaceRegistry', usage as never)
   const fiber = await ctx.plugin(presetManager, { stateDir })
   onTestFinished(async () => {
     await fiber.dispose()
     await rm(stateDir, { recursive: true, force: true })
     await rm(promptDir, { recursive: true, force: true })
   })
-  return { ctx, presets, agents, stateDir, promptDir, stop: async () => { await fiber.dispose() } }
+  return { ctx, presets, agents, usage, stateDir, promptDir, stop: async () => { await fiber.dispose() } }
+}
+
+/** A stored-session header with the given creation-time preset. */
+function storedHeader(id: string, agentPreset?: string): SessionHeader {
+  return {
+    version: SESSION_FORMAT_VERSION,
+    id: SessionId(id),
+    createdAt: 1,
+    isSeeded: false,
+    ...(agentPreset === undefined ? {} : { agentPreset }),
+  }
 }
 
 /** A complete draft over one prompt root. */
@@ -383,6 +443,68 @@ describe('list', () => {
     expect(row?.inUse).toEqual(['session-live'])
   })
 
+  it('reports stored offline sessions that record a preset', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const header = storedHeader('session-offline', 'standard')
+    env.usage.records.push({ header, live: false })
+    env.usage.cachedPresetBySession.set(header.id, 'elysia-conscious')
+    env.usage.titleBySession.set(header.id, '主意识')
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUse).toEqual(['session-offline'])
+    expect(row?.inUseSessions).toEqual([{ id: 'session-offline', title: '主意识' }])
+  })
+
+  it('reads a stored session preset from its own log when the cache has no row', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const header = storedHeader('session-uncached', 'standard')
+    env.usage.records.push({ header, live: false })
+    env.presets.presetBySession.set(header.id, 'elysia-conscious')
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUse).toEqual(['session-uncached'])
+    expect(row?.inUseSessions).toEqual([{ id: 'session-uncached' }])
+  })
+
+  it('hides archived sessions from the row but keeps them in the delete guard', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const visible = storedHeader('session-visible', 'standard')
+    const archived = storedHeader('session-archived', 'standard')
+    env.usage.records.push({ header: visible, live: false }, { header: archived, live: false })
+    env.usage.cachedPresetBySession.set(visible.id, 'elysia-conscious')
+    env.usage.cachedPresetBySession.set(archived.id, 'elysia-conscious')
+    env.usage.titleBySession.set(visible.id, '可见会话')
+    env.usage.titleBySession.set(archived.id, '已归档会话')
+    env.usage.archivedSessionIds.push(archived.id)
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUse).toEqual(['session-visible'])
+    expect(row?.inUseSessions).toEqual([{ id: 'session-visible', title: '可见会话' }])
+    expect(row?.archivedInUse).toBe(1)
+    expect(await refusalOf(() => env.ctx.presetManager.delete('elysia-conscious')))
+      .toBe('presetManager/PRESET_IN_USE')
+  })
+
+  it('refuses a preset recorded only by an archived session', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const archived = storedHeader('session-archived-only', 'standard')
+    env.usage.records.push({ header: archived, live: false })
+    env.usage.cachedPresetBySession.set(archived.id, 'elysia-conscious')
+    env.usage.titleBySession.set(archived.id, '已归档会话')
+    env.usage.archivedSessionIds.push(archived.id)
+
+    const [row] = await env.ctx.presetManager.list()
+    expect(row?.inUse).toEqual([])
+    expect(row?.inUseSessions).toEqual([])
+    expect(row?.archivedInUse).toBe(1)
+    expect(await refusalOf(() => env.ctx.presetManager.delete('elysia-conscious')))
+      .toBe('presetManager/PRESET_IN_USE')
+  })
+
   it('keeps a broken owned preset visible with its diagnostic', async () => {
     const env = await setup()
     await env.ctx.presetManager.create(draftFor(env.promptDir))
@@ -490,6 +612,7 @@ describe('persistence', () => {
     const ctx = new Context()
     ctx.provide('agentPresets', new FakePresets() as never)
     ctx.provide('agents', { list: () => [], get: () => undefined } as never)
+    ctx.provide('sessionQuery', new FakeSessionUsage() as never)
     await expect(ctx.plugin(presetManager, { stateDir })).rejects.toThrow()
     await ctx.fiber.dispose()
   })
@@ -527,6 +650,22 @@ describe('delete', () => {
     expect(await messageOf(() => env.ctx.presetManager.delete('elysia-conscious')))
       .toContain('session-live')
     // Force never overrides a live reference.
+    expect(await refusalOf(() => env.ctx.presetManager.delete('elysia-conscious', { force: true })))
+      .toBe('presetManager/PRESET_IN_USE')
+    expect(env.presets.definitions.has('elysia-conscious')).toBe(true)
+  })
+
+  it('refuses a preset a stored offline session records', async () => {
+    const env = await setup()
+    await env.ctx.presetManager.create(draftFor(env.promptDir))
+    const header = storedHeader('session-offline', 'standard')
+    env.usage.records.push({ header, live: false })
+    env.usage.cachedPresetBySession.set(header.id, 'elysia-conscious')
+
+    expect(await refusalOf(() => env.ctx.presetManager.delete('elysia-conscious')))
+      .toBe('presetManager/PRESET_IN_USE')
+    expect(await messageOf(() => env.ctx.presetManager.delete('elysia-conscious')))
+      .toContain('session-offline')
     expect(await refusalOf(() => env.ctx.presetManager.delete('elysia-conscious', { force: true })))
       .toBe('presetManager/PRESET_IN_USE')
     expect(env.presets.definitions.has('elysia-conscious')).toBe(true)

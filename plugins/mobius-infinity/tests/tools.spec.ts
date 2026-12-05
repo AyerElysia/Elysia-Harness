@@ -219,6 +219,7 @@ async function realToolContext(sessionId: string): Promise<RealToolContext> {
   const presets = new RealPresets()
   presets.bySession.set(sessionId, 'standard')
   ctx.provide('agentPresets', presets as never)
+  ctx.provide('sessionQuery', { listSessions: async () => [] } as never)
   ctx.provide('sandboxPolicy', {
     resolve: () => ({ mode: 'danger-full-access', workspaceRoot: promptDir }),
   } as never)
@@ -275,6 +276,7 @@ async function setup(options: SetupOptions = {}): Promise<ToolEnv> {
   const ctx = new Context()
   ctx.provide('agentPresets', presets as never)
   ctx.provide('agents', { list: () => [], get: () => undefined } as never)
+  ctx.provide('sessionQuery', { listSessions: async () => [] } as never)
   if (options.withTools !== false) ctx.provide('tools', tools as never)
   if (orchestrator !== undefined) ctx.provide('villvHelix', orchestrator as never)
   if (options.withSandboxPolicy !== false) {
@@ -684,6 +686,7 @@ describe('permission', () => {
     const harness = await mountAgentLoopTestHarness(ctx)
     const agent = await harness.create(SessionId('preset-guard'), { provider: 'mock', model: 'mock' })
     ctx.provide('agentPresets', new FakePresets() as never)
+    ctx.provide('sessionQuery', { listSessions: async () => [] } as never)
     ctx.provide('sandboxPolicy', {
       resolve: () => ({ mode: 'workspace-write', workspaceRoot: promptDir }),
     } as never)

@@ -53,6 +53,13 @@ function isSummary(value: unknown): value is PresetSummary {
     && typeof value['id'] === 'string'
     && typeof value['managed'] === 'boolean'
     && Array.isArray(value['inUse'])
+    && (value['archivedInUse'] === undefined || typeof value['archivedInUse'] === 'number')
+    && (value['inUseSessions'] === undefined || (
+      Array.isArray(value['inUseSessions'])
+      && value['inUseSessions'].every(session => isRecord(session)
+        && typeof session['id'] === 'string'
+        && (session['title'] === undefined || typeof session['title'] === 'string'))
+    ))
 }
 
 function isCandidate(value: unknown): value is PromptCandidate {

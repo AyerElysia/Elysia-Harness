@@ -21,10 +21,14 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { AgentPreset } from '@deepseek-ai/dsh-agent-preset-registry'
+import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-projection-cache'
+import type {} from '@deepseek-ai/dsh-session-query'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type {} from '@deepseek-ai/dsh-workspace'
 import type {
   CustomToolFaceInput, ToolFace, ToolFaceCatalog, ToolOption,
-  DeletePresetOptions, PresetDraft, PresetSummary, PromptCandidate, PromptPreview,
+  DeletePresetOptions, PresetDraft, PresetInUseSession, PresetSummary, PromptCandidate, PromptPreview,
 } from './types.ts'
 import { PresetDocumentStore, type PresetRecord, type ToolFaceRecord } from './document.ts'
 import { buildPresetDefinition } from './definition.ts'
@@ -76,20 +80,51 @@ function fail(error: unknown): never {
   throw error
 }
 
+/** The sessions a preset is recorded by, split by whether they are archived. */
+interface InUseState {
+  /** Non-archived sessions, with display titles when known. */
+  readonly sessions: readonly PresetInUseSession[]
+  /** Archived sessions still counted by the delete guard. */
+  readonly archived: number
+}
+
+/** A mutable in-use session entry while titles are being gathered. */
+interface InUseSessionEntry {
+  /** Session identity. */
+  readonly id: string
+  /** Latest recorded title, when known. */
+  title?: string
+}
+
+/** Empty usage for a preset no session records. */
+function emptyInUse(): InUseState {
+  return { sessions: [], archived: 0 }
+}
+
+/** Copy internal entries into the client-facing shape. */
+function publicSessions(sessions: readonly InUseSessionEntry[]): PresetInUseSession[] {
+  return sessions.map(session => ({
+    id: session.id,
+    ...(session.title === undefined ? {} : { title: session.title }),
+  }))
+}
+
 /**
  * Summary row for one manager-owned record, before the registry diagnostic is
  * added.
  * @param record - persisted manager-owned preset.
- * @param inUse - live session ids running it.
+ * @param inUse - non-archived and archived sessions that record this preset.
  * @returns the display row.
  */
-function managedRow(record: PresetRecord, inUse: readonly string[]): PresetSummary {
+function managedRow(record: PresetRecord, inUse: InUseState): PresetSummary {
   const known = partitionToolIds(record.tools)
   return {
     id: record.id,
     name: record.name,
     managed: true,
-    inUse,
+    inUse: inUse.sessions.map(session => session.id),
+    inUseSessions: publicSessions(inUse.sessions),
+    ...(inUse.archived === 0 ? {} : { archivedInUse: inUse.archived }),
     promptRoot: record.promptRoot,
     promptFileCount: record.promptFiles.length,
     createdAt: record.createdAt,
@@ -101,8 +136,8 @@ function managedRow(record: PresetRecord, inUse: readonly string[]): PresetSumma
 
 /** Host service owning the manager document and every registration it made. */
 export class PresetManager extends TypertRemoteService {
-  /** Prerequisite services: the preset roster and the live Agent registry. */
-  static inject = ['agentPresets', 'agents']
+  /** Prerequisite services: the preset roster, the Agent registry, and session reads. */
+  static inject = ['agentPresets', 'agents', 'sessionQuery']
 
   /** Resolves once the document is open and every owned preset is registered. */
   readonly ready: Promise<void>
@@ -132,7 +167,7 @@ export class PresetManager extends TypertRemoteService {
 
   /**
    * Read the roster: every registered preset plus every manager-owned record,
-   * marked with ownership, live use, and the activation diagnostic.
+   * marked with ownership, recorded use, and the activation diagnostic.
    * @returns one row per preset, manager-owned rows first in creation order.
    */
   @Remote('list')
@@ -141,7 +176,7 @@ export class PresetManager extends TypertRemoteService {
       await this.ready
       const store = this.requireStore()
       const registry = await this.ctx.agentPresets.list()
-      const index = this.inUseIndex()
+      const index = await this.inUseIndex()
       const byId = new Map(registry.map(preset => [preset.id, preset]))
       const rows: PresetSummary[] = []
       for (const record of store.list()) {
@@ -150,7 +185,7 @@ export class PresetManager extends TypertRemoteService {
           ?? this.registrationErrors.get(record.id)
           ?? (this.disposers.has(record.id) ? undefined : 'preset registration is not installed')
         rows.push({
-          ...managedRow(record, index.get(record.id) ?? []),
+          ...managedRow(record, index.get(record.id) ?? emptyInUse()),
           ...(diagnostic === undefined ? {} : { diagnostic }),
         })
       }
@@ -158,7 +193,7 @@ export class PresetManager extends TypertRemoteService {
       for (const preset of registry.toSorted((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)) {
         if (managedIds.has(preset.id)) continue
         rows.push({
-          ...unmanagedRow(preset, index.get(preset.id) ?? []),
+          ...unmanagedRow(preset, index.get(preset.id) ?? emptyInUse()),
         })
       }
       return rows
@@ -306,16 +341,17 @@ export class PresetManager extends TypertRemoteService {
         throw error
       }
       this.disposers.set(record.id, dispose)
-      return managedRow(record, this.inUseIndex().get(record.id) ?? [])
+      return managedRow(record, (await this.inUseIndex()).get(record.id) ?? emptyInUse())
     } catch (error: unknown) {
       fail(error)
     }
   }
 
   /**
-   * Remove one manager-owned preset. A preset a live session runs is always
-   * refused: its roster entry is what that session resumes on. Custom tool
-   * faces are independent and survive.
+   * Remove one manager-owned preset. A preset any session records is always
+   * refused: its roster entry is what that session resumes on, whether the
+   * session is live now or stored and offline. Custom tool faces are
+   * independent and survive.
    * @param id - preset identity.
    * @param options - `force` also drops an entry whose registration is already gone.
    * @returns after disposal and the document write.
@@ -337,12 +373,17 @@ export class PresetManager extends TypertRemoteService {
         }
         throw new PresetManagerError('PRESET_NOT_FOUND', `no preset "${id}" is registered`, { presetId: id })
       }
-      const inUse = this.inUseIndex().get(id) ?? []
-      if (inUse.length > 0) {
+      const inUse = (await this.inUseIndex()).get(id) ?? emptyInUse()
+      const sessionIds = inUse.sessions.map(session => session.id)
+      if (sessionIds.length > 0 || inUse.archived > 0) {
+        const archivedSuffix = inUse.archived === 0
+          ? ''
+          : `, including ${String(inUse.archived)} archived session(s)`
+        const listed = sessionIds.length === 0 ? '' : `: ${sessionIds.join(', ')}`
         throw new PresetManagerError(
           'PRESET_IN_USE',
-          `preset "${id}" is used by ${String(inUse.length)} live session(s): ${inUse.join(', ')}`,
-          { presetId: id, sessionIds: inUse },
+          `preset "${id}" is recorded by ${String(sessionIds.length + inUse.archived)} session(s)${archivedSuffix}${listed}`,
+          { presetId: id, sessionIds, archivedSessionCount: inUse.archived },
         )
       }
       const dispose = this.disposers.get(id)
@@ -587,17 +628,102 @@ export class PresetManager extends TypertRemoteService {
     this.disposers.delete(id)
   }
 
-  /** Map every preset id to the live sessions currently running it. */
-  private inUseIndex(): Map<string, string[]> {
-    const index = new Map<string, string[]>()
-    for (const agent of this.ctx.agents.list()) {
-      const preset = this.ctx.agentPresets.presetForSession(agent.session)
-      if (preset === null) continue
-      const sessions = index.get(preset) ?? []
-      if (!sessions.includes(agent.session.id)) sessions.push(agent.session.id)
-      index.set(preset, sessions)
+  /**
+   * Map every preset id to the sessions that record it.
+   *
+   * Live Agents report their current selection through the preset registry.
+   * Stored sessions are not Agents, so they come from the complete logical
+   * session corpus; the persisted projection cache supplies their recorded
+   * preset without reading every log. A session without a cache row is read
+   * from its own log, because the header only records the creation default.
+   * Archived sessions still count for the delete guard but are omitted from
+   * the display rows.
+   * @returns preset id to live and archived session usage.
+   */
+  private async inUseIndex(): Promise<Map<string, InUseState>> {
+    const index = new Map<string, { sessions: InUseSessionEntry[]; archived: number }>()
+    const seen = new Set<string>()
+    const archived = new Set<string>(this.ctx.get('workspaceRegistry')?.archivedSessionIds ?? [])
+    const add = (preset: string | null | undefined, sessionId: string, title?: string): void => {
+      if (preset === null || preset === undefined || preset.length === 0 || seen.has(sessionId)) return
+      seen.add(sessionId)
+      const entry = index.get(preset) ?? { sessions: [], archived: 0 }
+      if (archived.has(sessionId)) entry.archived += 1
+      else entry.sessions.push({ id: sessionId, ...(title === undefined ? {} : { title }) })
+      index.set(preset, entry)
     }
-    return index
+
+    const cache = this.ctx.get('sessionProjectionCache')
+    const live = new Set<string>()
+    for (const agent of this.ctx.agents.list()) {
+      live.add(agent.session.id)
+      const title = cache?.cachedSnapshot(agent.session.header, ['title'])?.values.title
+      add(
+        this.ctx.agentPresets.presetForSession(agent.session),
+        agent.session.id,
+        typeof title === 'string' && title.length > 0 ? title : undefined,
+      )
+    }
+
+    for (const record of await this.ctx.sessionQuery.listSessions()) {
+      if (live.has(record.header.id)) continue
+      const cached = cache?.cachedSnapshot(record.header, ['agentPreset', 'title'])
+      const title = cached?.values.title
+      add(
+        await this.storedSessionPreset(record.header, cached?.values.agentPreset),
+        record.header.id,
+        typeof title === 'string' && title.length > 0 ? title : undefined,
+      )
+    }
+
+    const visible = [...index.values()].flatMap(entry => entry.sessions)
+    const missingTitles = [...new Set(visible
+      .filter(session => session.title === undefined)
+      .map(session => session.id))]
+    if (missingTitles.length > 0) {
+      try {
+        const results = await this.ctx.sessionQuery.readTitleSnapshots(missingTitles.map(SessionId))
+        const titles = new Map<string, string>()
+        for (const result of results) {
+          const title = result.status === 'fulfilled' ? result.value.title?.title : undefined
+          if (typeof title === 'string' && title.length > 0) titles.set(result.sessionId, title)
+        }
+        for (const session of visible) {
+          const title = titles.get(session.id)
+          if (title !== undefined) session.title = title
+        }
+      } catch (error: unknown) {
+        this.ctx.logger.warn(
+          `mobius-infinity: could not read titles for preset usage; listing sessions by id: ${describeError(error)}`,
+        )
+      }
+    }
+
+    return new Map([...index].map(([preset, entry]) => [preset, {
+      sessions: publicSessions(entry.sessions),
+      archived: entry.archived,
+    }]))
+  }
+
+  /**
+   * Read the preset recorded by one stored Session.
+   * @param header - the stored session header.
+   * @param cached - the cached preset projection value, when a cache row exists.
+   * @returns the recorded preset, or undefined when the session records none.
+   */
+  private async storedSessionPreset(header: SessionHeader, cached: unknown): Promise<string | undefined> {
+    if (typeof cached === 'string') return cached
+    if (cached === null) return undefined
+    try {
+      const preset = await this.ctx.sessionQuery.inspectSession(header.id, session =>
+        this.ctx.agentPresets.presetForSession(session))
+      if (preset !== null) return preset
+    } catch (error: unknown) {
+      this.ctx.logger.warn(
+        `mobius-infinity: could not read the preset of stored session "${header.id}"; falling back to its header: ${describeError(error)}`,
+      )
+    }
+    return header.agentPreset
   }
 
   /** The opened document; unreachable after `ready` resolves. */
@@ -646,11 +772,13 @@ function customFace(record: ToolFaceRecord, available: ReadonlySet<string>): Too
 }
 
 /** Row for a preset the manager does not own. */
-function unmanagedRow(preset: AgentPreset, inUse: readonly string[]): PresetSummary {
+function unmanagedRow(preset: AgentPreset, inUse: InUseState): PresetSummary {
   return {
     id: preset.id,
     managed: false,
-    inUse,
+    inUse: inUse.sessions.map(session => session.id),
+    inUseSessions: publicSessions(inUse.sessions),
+    ...(inUse.archived === 0 ? {} : { archivedInUse: inUse.archived }),
     ...(preset.name === undefined ? {} : { name: preset.name }),
     ...(preset.description === undefined ? {} : { description: preset.description }),
     ...(preset.broken === undefined ? {} : { diagnostic: preset.broken }),
@@ -672,7 +800,7 @@ export const Config: z<Config> = z.object({
 export const name = 'mobius-infinity'
 
 /** Prerequisite services of the Host row. */
-export const inject = ['agentPresets', 'agents']
+export const inject = ['agentPresets', 'agents', 'sessionQuery']
 
 /**
  * Display-metadata surface of the optional orchestrator. It names tools for the

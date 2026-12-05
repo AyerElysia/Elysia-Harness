@@ -319,6 +319,7 @@ export function buildPresetListTool(manager: PresetToolManager): ToolDefinition 
                 id: { type: 'string', required: true },
                 managed: { type: 'boolean', required: true },
                 inUse: { type: 'array', required: true, items: { type: 'string' } },
+                archivedInUse: { type: 'integer' },
                 name: { type: 'string' },
                 description: { type: 'string' },
                 diagnostic: { type: 'string' },
@@ -484,6 +485,7 @@ interface CatalogPresetRow {
   readonly id: string
   readonly managed: boolean
   readonly inUse: string[]
+  readonly archivedInUse?: number
   readonly name?: string
   readonly description?: string
   readonly diagnostic?: string
@@ -516,6 +518,7 @@ function catalogPreset(row: PresetSummary): CatalogPresetRow {
     id: row.id,
     managed: row.managed,
     inUse: [...row.inUse],
+    ...(row.archivedInUse === undefined ? {} : { archivedInUse: row.archivedInUse }),
     ...(row.name === undefined ? {} : { name: row.name }),
     ...(row.description === undefined ? {} : { description: row.description }),
     ...(row.diagnostic === undefined ? {} : { diagnostic: row.diagnostic }),

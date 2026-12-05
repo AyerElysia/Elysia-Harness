@@ -200,7 +200,7 @@ afterward.
 
 | Method | Behavior |
 |---|---|
-| `list()` | Every registered preset plus every owned record, with `managed`, `inUse`, `diagnostic`, `promptRoot`, `promptFileCount`, `tools`, `unknownTools`, `createdAt` |
+| `list()` | Every registered preset plus every owned record, with `managed`, `inUse`, `inUseSessions`, `archivedInUse`, `diagnostic`, `promptRoot`, `promptFileCount`, `tools`, `unknownTools`, `createdAt` |
 | `listToolFaces()` | The probed tool options and the default, common, existing-preset, and custom faces |
 | `createToolFace(input)` | Validates the name and ids, requires at least one tool, refuses a duplicate name, stores a `custom-<hex>` face |
 | `deleteToolFace(id)` | Deletes a custom face; built-in, common, and existing-preset ids are refused as read-only |
@@ -277,9 +277,11 @@ bundle, which v1 does not do.
 
 ### Delete policy
 
-A preset a live session runs is always refused with `PRESET_IN_USE` and the
-session ids: the roster entry is what that session resumes on, and disposing it
-would leave the session unrestorable. `force` never overrides that.
+A preset recorded by any session is always refused with `PRESET_IN_USE` and
+the session ids: the roster entry is what that session resumes on, and disposing
+it would leave the session unrestorable. That includes stored sessions that are
+offline after a restart, not only live Agents, and archived sessions that can be
+unarchived later. `force` never overrides that.
 
 `force` has one meaning, and only one: it drops an owned document entry whose
 registration is gone (a definition that failed at startup, or one whose
@@ -290,9 +292,14 @@ operator says what to do with it.
 Deleting a preset never deletes prompt files and never deletes custom tool
 faces: the face library belongs to the operator, not to one preset.
 
-`inUse` covers live Agents in the running Host process. Sessions persisted but
-not resumed are not referenced, because the projection that records a preset
-belongs to a live Session.
+`inUse` lists non-archived sessions that record a preset: live Agents plus
+stored sessions read through `ctx.sessionQuery` and the persisted projection
+cache. `inUseSessions` carries the same rows with their recorded titles for
+display; the panel renders them as "title (session id)". `archivedInUse` counts
+archived sessions, which stay out of the display list but still block deletion
+because unarchiving would otherwise leave them unresumable. A stored session
+with no cache row is read from its own log, so an offline session cannot hide
+from either check.
 
 ## The `prompt-files` child
 
@@ -346,7 +353,7 @@ selection order is render order.
 ```sh
 cd plugins/mobius-infinity
 pnpm install          # one project-local workspace; `link:` deps reach ../../dsh
-pnpm test             # vitest, 77 specs
+pnpm test             # vitest, 82 specs
 pnpm run typecheck    # tsc --noEmit
 pnpm run build        # emits lib/host/
 pnpm run bundle       # emits lib/client.js for the Web shell
@@ -402,14 +409,13 @@ tools keep their ids and work the same.
   provides a previously missing service needs a Host restart before its tool
   appears as available.
 - **The model surface is create/list only.** Deleting a preset remains a panel
-  action, because a live session's recorded preset is what that session resumes
-  on and the refusal needs an operator decision.
+  action, because a session's recorded preset is what it resumes on and the
+  refusal needs an operator decision.
 - **An existing preset's face collapses duplicate modules.** `standard` mounts
   `dsh-tool-subagent` twice (`subagent` and `subagent_fork`); the face carries the
   single catalog row, so applying it yields `subagent` only.
 - No content editor by design; a changed prompt body is picked up by the next
   assembly and announced by the child.
-- `inUse` cannot see archived or unevaluated sessions; only live Agents report.
 - A managed preset cannot be exported to a bundle, so it exists only in one home.
 - The page is covered by typecheck, a built bundle, service-level adapter specs,
   and a pure create-page state spec; there is no jsdom component test (no

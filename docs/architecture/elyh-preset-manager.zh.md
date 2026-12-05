@@ -127,6 +127,8 @@ preset
 - 状态目录使用 `dshHomePath('mobius-infinity')`；
 - 预设文档与注册表分开；
 - 删除只删除 manager 自己的记录，不删除外部注册的预设；
+- 删除前检查所有记录该预设的会话，离线/已持久化会话与已归档会话同样阻止删除；
+- 页面“使用中”只展示非归档会话，格式为“会话名 (session id)”，归档会话以数量提示；
 - 预设创建不改变当前 Session 的 preset；
 - 不依赖 `capability-core`、`capability-panel` 或私有工具开关。
 
