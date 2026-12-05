@@ -101,9 +101,18 @@ export class FeishuAdapter implements PlatformAdapter {
     }
     this.setStatus('connecting')
     try {
-      const identity = await this.identity()
-      this.selfOpenId = identity.openId
-      this.setStatus('connecting', undefined, { selfId: identity.openId })
+      try {
+        const identity = await this.identity()
+        this.selfOpenId = identity.openId
+        this.setStatus('connecting', undefined, { selfId: identity.openId })
+      } catch (identityError: unknown) {
+        // Bot-info lookup needs tenant_access_token. Some Feishu accounts are
+        // policy-restricted for OpenAPI while their long connection still works,
+        // so keep the inbound event channel available and surface a degraded
+        // status instead of refusing to connect.
+        this.options.logger.warn('飞书身份解析失败，继续尝试长连接', identityError)
+        this.setStatus('connecting', '飞书身份接口不可用，仅尝试接收消息')
+      }
       const lark = loadLark()
       await new Promise<void>((resolve, reject) => {
         let settled = false
