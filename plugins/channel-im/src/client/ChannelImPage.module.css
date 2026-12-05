@@ -329,6 +329,63 @@
   height: 240px;
 }
 
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+.modal {
+  display: flex;
+  width: min(520px, 100%);
+  max-height: min(80vh, 720px);
+  flex-direction: column;
+  overflow: auto;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  padding: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.modalHeader,
+.modalActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modalHeader {
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+
+.modalClose {
+  border: 0;
+  padding: 0 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 20px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modalActions {
+  justify-content: flex-end;
+  padding-top: 10px;
+}
+
 .tutorial {
   display: flex;
   flex-direction: column;

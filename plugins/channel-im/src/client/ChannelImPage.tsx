@@ -61,10 +61,6 @@ function channelLabel(t: ChannelImPageProps['t'], channel: 'feishu' | 'kook' | '
   return channel === 'feishu' ? t('tabFeishu') : channel === 'kook' ? t('tabKook') : t('tabQq')
 }
 
-function isChannelTab(id: Tab): id is 'feishu' | 'kook' | 'qq' {
-  return id === 'feishu' || id === 'kook' || id === 'qq'
-}
-
 function emptyDraft(channel: 'feishu' | 'kook' | 'qq'): AccountDraft {
   if (channel === 'feishu') {
     return { channel, name: '', enabled: true, config: { appId: '', apiBaseUrl: 'https://open.feishu.cn' } }
@@ -87,6 +83,68 @@ function accountDraft(account: ChannelImSnapshot['accounts'][number]): AccountDr
 
 function patchConfig(draft: AccountDraft, patch: Record<string, unknown>): AccountDraft {
   return { ...draft, config: { ...draft.config, ...patch } as AccountDraft['config'] }
+}
+
+interface AccountEditorProps {
+  readonly editing: AccountDraft
+  readonly t: ChannelImPageProps['t']
+  readonly busy: boolean
+  readonly onChange: (next: AccountDraft | undefined) => void
+  readonly onSave: () => void
+}
+
+/** Account credentials editor rendered as a modal above the Settings page. */
+function AccountEditor({ editing, t, busy, onChange, onSave }: AccountEditorProps): ReactNode {
+  return (
+    <div
+      className={css.modalOverlay}
+      role="presentation"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) onChange(undefined)
+      }}
+    >
+      <div className={css.modal} role="dialog" aria-modal="true" aria-labelledby="channel-im-account-title">
+        <div className={css.modalHeader}>
+          <h3 id="channel-im-account-title" className={css.sectionTitle}>
+            {editing.id === undefined ? t('configureAccount') : t('editAccount')}
+          </h3>
+          <button type="button" className={css.modalClose} aria-label={t('cancel')} onClick={() => onChange(undefined)}>×</button>
+        </div>
+        <div className={css.modalBody}>
+          <label className={css.field}><span>{t('accountName')}</span><input value={editing.name} onChange={event => onChange({ ...editing, name: event.target.value })} /></label>
+          {editing.channel === 'feishu' && (
+            <>
+              <label className={css.field}><span>{t('appId')}</span><input value={(editing.config as { appId: string }).appId} onChange={event => onChange(patchConfig(editing, { appId: event.target.value }))} /></label>
+              <label className={css.field}><span>{t('appSecret')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => onChange({ ...editing, secret: event.target.value })} /></label>
+              <label className={css.field}><span>{t('apiBaseUrl')}</span><input value={(editing.config as { apiBaseUrl: string }).apiBaseUrl} onChange={event => onChange(patchConfig(editing, { apiBaseUrl: event.target.value }))} /></label>
+            </>
+          )}
+          {editing.channel === 'kook' && (
+            <>
+              <label className={css.field}><span>{t('botToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => onChange({ ...editing, secret: event.target.value })} /></label>
+              <label className={css.field}><span>{t('apiBaseUrl')}</span><input value={(editing.config as { apiBaseUrl: string }).apiBaseUrl} onChange={event => onChange(patchConfig(editing, { apiBaseUrl: event.target.value }))} /></label>
+              <label className={css.check}><input type="checkbox" checked={(editing.config as { useKMarkdown: boolean }).useKMarkdown} onChange={event => onChange(patchConfig(editing, { useKMarkdown: event.target.checked }))} />{t('useKMarkdown')}</label>
+            </>
+          )}
+          {editing.channel === 'qq' && (
+            <>
+              <label className={css.field}><span>{t('qqMode')}</span><select value={(editing.config as { mode: string }).mode} onChange={event => onChange(patchConfig(editing, { mode: event.target.value }))}><option value="reverse">{t('qqReverse')}</option><option value="direct">{t('qqDirect')}</option></select></label>
+              <label className={css.field}><span>{t('host')}</span><input value={(editing.config as { host: string }).host} onChange={event => onChange(patchConfig(editing, { host: event.target.value }))} /></label>
+              <label className={css.field}><span>{t('port')}</span><input type="number" value={(editing.config as { port: number }).port} onChange={event => onChange(patchConfig(editing, { port: Number(event.target.value) }))} /></label>
+              <label className={css.field}><span>{t('webuiUrl')}</span><input value={(editing.config as { webuiUrl?: string }).webuiUrl ?? ''} onChange={event => onChange(patchConfig(editing, { webuiUrl: event.target.value }))} /></label>
+              <label className={css.field}><span>{t('accessToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => onChange({ ...editing, secret: event.target.value })} /></label>
+              <label className={css.field}><span>{t('webuiToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.webuiSecret ?? ''} onChange={event => onChange({ ...editing, webuiSecret: event.target.value })} /></label>
+            </>
+          )}
+          <label className={css.check}><input type="checkbox" checked={editing.enabled} onChange={event => onChange({ ...editing, enabled: event.target.checked })} />{t('enabled')}</label>
+        </div>
+        <div className={css.modalActions}>
+          <button type="button" className={css.buttonPrimary} onClick={onSave} disabled={busy}>{t('save')}</button>
+          <button type="button" className={css.button} onClick={() => onChange(undefined)} disabled={busy}>{t('cancel')}</button>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 /** Render the Channel-IM settings page. */
@@ -248,23 +306,16 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
     ? tab
     : visibleTabs.includes(defaultTab) ? defaultTab : visibleTabs[0] ?? 'overview'
   const activeChannel = activeTab === 'feishu' || activeTab === 'kook' || activeTab === 'qq' ? activeTab : undefined
+  const editorOpen = editing !== undefined
 
   useEffect(() => {
-    if (activeChannel === undefined) {
-      setEditing(undefined)
-      return
+    if (!editorOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setEditing(undefined)
     }
-    setEditing(current => current?.channel === activeChannel ? current : emptyDraft(activeChannel))
-  }, [activeChannel])
-
-  const openTab = (id: Tab): void => {
-    setTab(id)
-    if (isChannelTab(id)) {
-      setEditing(emptyDraft(id))
-      return
-    }
-    setEditing(undefined)
-  }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [editorOpen])
 
   return (
     <div className={css.shell}>
@@ -308,7 +359,7 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
 
           <nav className={css.tabs} role="tablist">
             {visibleTabs.map(id => (
-              <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => openTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={activeTab === id} className={activeTab === id ? `${css.tab} ${css.tabActive}` : css.tab} onClick={() => setTab(id)}>
                 {id === 'overview' ? t('tabOverview') : id === 'feishu' ? t('tabFeishu') : id === 'kook' ? t('tabKook') : id === 'qq' ? t('tabQq') : id === 'subscriptions' ? t('tabSubscriptions') : t('tabTutorials')}
               </button>
             ))}
@@ -334,6 +385,7 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             <section className={css.panel}>
               <div className={css.sectionHeader}>
                 <h2 className={css.sectionTitle}>{channelLabel(t, activeChannel)}</h2>
+                <button type="button" className={css.buttonPrimary} onClick={() => setEditing(emptyDraft(activeChannel))} disabled={busy}>{t('addAccount')}</button>
               </div>
 
               {activeChannel === 'qq' && (
@@ -396,41 +448,6 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
                 ))}
               </div>
 
-              {editing !== undefined && (
-                <div className={css.formCard}>
-                  <h3 className={css.sectionTitle}>{editing.id === undefined ? t('addAccount') : t('editAccount')}</h3>
-                  <label className={css.field}><span>{t('accountName')}</span><input value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} /></label>
-                  {editing.channel === 'feishu' && (
-                    <>
-                      <label className={css.field}><span>{t('appId')}</span><input value={(editing.config as { appId: string }).appId} onChange={event => setEditing(patchConfig(editing, { appId: event.target.value }))} /></label>
-                      <label className={css.field}><span>{t('appSecret')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => setEditing({ ...editing, secret: event.target.value })} /></label>
-                      <label className={css.field}><span>{t('apiBaseUrl')}</span><input value={(editing.config as { apiBaseUrl: string }).apiBaseUrl} onChange={event => setEditing(patchConfig(editing, { apiBaseUrl: event.target.value }))} /></label>
-                    </>
-                  )}
-                  {editing.channel === 'kook' && (
-                    <>
-                      <label className={css.field}><span>{t('botToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => setEditing({ ...editing, secret: event.target.value })} /></label>
-                      <label className={css.field}><span>{t('apiBaseUrl')}</span><input value={(editing.config as { apiBaseUrl: string }).apiBaseUrl} onChange={event => setEditing(patchConfig(editing, { apiBaseUrl: event.target.value }))} /></label>
-                      <label className={css.check}><input type="checkbox" checked={(editing.config as { useKMarkdown: boolean }).useKMarkdown} onChange={event => setEditing(patchConfig(editing, { useKMarkdown: event.target.checked }))} />{t('useKMarkdown')}</label>
-                    </>
-                  )}
-                  {editing.channel === 'qq' && (
-                    <>
-                      <label className={css.field}><span>{t('qqMode')}</span><select value={(editing.config as { mode: string }).mode} onChange={event => setEditing(patchConfig(editing, { mode: event.target.value }))}><option value="reverse">{t('qqReverse')}</option><option value="direct">{t('qqDirect')}</option></select></label>
-                      <label className={css.field}><span>{t('host')}</span><input value={(editing.config as { host: string }).host} onChange={event => setEditing(patchConfig(editing, { host: event.target.value }))} /></label>
-                      <label className={css.field}><span>{t('port')}</span><input type="number" value={(editing.config as { port: number }).port} onChange={event => setEditing(patchConfig(editing, { port: Number(event.target.value) }))} /></label>
-                      <label className={css.field}><span>{t('webuiUrl')}</span><input value={(editing.config as { webuiUrl?: string }).webuiUrl ?? ''} onChange={event => setEditing(patchConfig(editing, { webuiUrl: event.target.value }))} /></label>
-                      <label className={css.field}><span>{t('accessToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.secret ?? ''} onChange={event => setEditing({ ...editing, secret: event.target.value })} /></label>
-                      <label className={css.field}><span>{t('webuiToken')}</span><input type="password" placeholder={t('secretConfigured')} value={editing.webuiSecret ?? ''} onChange={event => setEditing({ ...editing, webuiSecret: event.target.value })} /></label>
-                    </>
-                  )}
-                  <label className={css.check}><input type="checkbox" checked={editing.enabled} onChange={event => setEditing({ ...editing, enabled: event.target.checked })} />{t('enabled')}</label>
-                  <div className={css.actions}>
-                    <button type="button" className={css.buttonPrimary} onClick={() => { void saveAccount() }} disabled={busy}>{t('save')}</button>
-                    <button type="button" className={css.button} onClick={() => setEditing(undefined)} disabled={busy}>{t('cancel')}</button>
-                  </div>
-                </div>
-              )}
 
               {qr !== undefined && channelAccounts('qq').some(account => account.id === qr.accountId) && (
                 <div className={css.qrCard}>
@@ -502,6 +519,16 @@ export function ChannelImPage({ api, t }: ChannelImPageProps): ReactNode {
             </section>
           )}
         </>
+      )}
+
+      {editing !== undefined && (
+        <AccountEditor
+          editing={editing}
+          t={t}
+          busy={busy}
+          onChange={next => setEditing(next)}
+          onSave={() => { void saveAccount() }}
+        />
       )}
     </div>
   )
