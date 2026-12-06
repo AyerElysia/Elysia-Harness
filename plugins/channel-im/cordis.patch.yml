@@ -9,3 +9,4 @@
       name: '@elysia/channel-im'
       config:
         stateDir: !!js dshHomePath('channel-im')
+        replyApproval: false

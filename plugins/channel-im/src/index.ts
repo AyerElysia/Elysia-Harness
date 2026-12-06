@@ -36,6 +36,8 @@ export interface Config {
   maxRecentInbound?: number
   /** Pending delivery cap. */
   maxDeliveries?: number
+  /** Ask before sending a channel reply. Defaults to true. */
+  replyApproval?: boolean
 }
 
 /** Validation and defaults for {@link Config}. */
@@ -46,6 +48,7 @@ export const Config: z<Config> = z.object({
   maxPending: z.number().default(200),
   maxRecentInbound: z.number().default(500),
   maxDeliveries: z.number().default(500),
+  replyApproval: z.boolean().default(true),
 })
 
 /**
@@ -55,7 +58,7 @@ export const Config: z<Config> = z.object({
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const service = new ChannelIm(ctx, resolveConfig(config))
-  registerChannelReplyTool(ctx, service)
+  registerChannelReplyTool(ctx, service, config.replyApproval ?? true)
   registerToolNames(ctx)
   ctx.effect(() => () => service.dispose(), 'channel-im: service lifetime')
   await service.ready

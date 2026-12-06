@@ -74,10 +74,15 @@ export function defineChannelReplyTool(service: ChannelIm) {
 }
 
 /** Register the reply tool with the tools service. */
-export function registerChannelReplyTool(ctx: Context, service: ChannelIm): void {
+export function registerChannelReplyTool(
+  ctx: Context,
+  service: ChannelIm,
+  requireApproval = true,
+): void {
   ctx.inject(['tools'], (scope) => {
     scope.effect(() => scope.tools.register(defineChannelReplyTool(service)), 'channel-im: channel_reply')
   })
+  if (!requireApproval) return
   ctx.effect(() => ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'channel_reply') return next()
     const decision = await next()
