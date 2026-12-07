@@ -83,7 +83,7 @@ export interface ContextGateToolManager {
     provider?: string
     model?: string
     reasoningEffort?: string
-    initialMessage: string
+    initialMessage?: string
     delivery?: DeliveryMode
   }, signal: AbortSignal): Promise<SessionCreateResult>
   /** Turn subscriptions owned by one session plus watchers of its turns. */
@@ -801,7 +801,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
     ),
     tool(
       'session_create',
-      '创建一个带初始消息的新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。initialMessage 必填：创建后作为首条消息送入新会话，delivery 决定它是直接插入还是进入排队缓冲。无群组时创建无群组会话。结果会记录创建者会话。',
+      '创建一个新会话，默认加入当前会话的群组；可指定预设、工作区/cwd、标题和宿主支持的模型设置。initialMessage 可选：省略时只创建会话，不发送首条消息；提供时作为首条消息送入新会话，delivery 决定它是直接插入还是进入排队缓冲。无群组时创建无群组会话。结果会记录创建者会话。',
       {
         group: { type: 'string', description: '会话群组 id；只能选择当前群组。' },
         preset: { type: 'string', description: 'agent preset id；省略使用宿主默认。' },
@@ -811,13 +811,12 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
         provider: { type: 'string', description: '可选的模型 provider；与 model 同时提供。' },
         model: { type: 'string', description: '可选的模型 id；与 provider 同时提供。' },
         reasoningEffort: { type: 'string', description: '可选的推理强度；宿主支持时生效。' },
-        initialMessage: { type: 'string', required: true, description: '必填：创建后立即直接唤醒新会话的首条消息；不能为空。' },
+        initialMessage: { type: 'string', description: '可选：创建后送入新会话的首条消息；省略或留空则只创建会话，不发送消息、不唤醒。' },
         ...DELIVERY_PARAMETER,
       },
       async (args, exec) => {
         try {
           const initialMessage = optionalString(args, 'initialMessage')
-          if (initialMessage === undefined) throw new ContextGateError('PARAM_INVALID', 'initialMessage 必填且不能为空')
           const result = await manager.sessionCreate(sessionOf(exec), {
             ...(args['group'] === undefined ? {} : { group: String(args['group']) }),
             ...(args['preset'] === undefined ? {} : { preset: String(args['preset']) }),
@@ -827,7 +826,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
             ...(args['provider'] === undefined ? {} : { provider: String(args['provider']) }),
             ...(args['model'] === undefined ? {} : { model: String(args['model']) }),
             ...(args['reasoningEffort'] === undefined ? {} : { reasoningEffort: String(args['reasoningEffort']) }),
-            initialMessage,
+            ...(initialMessage === undefined || initialMessage.trim() === '' ? {} : { initialMessage }),
             ...(args['delivery'] === undefined ? {} : { delivery: deliveryOf(args) }),
           }, exec.signal)
           return {
@@ -839,7 +838,7 @@ export function buildContextGateTools(manager: ContextGateToolManager): readonly
               + `${result.createdBySessionId === undefined ? '' : ` · 创建者 ${result.createdBySessionId}`}`
               + `${result.initialMessageDelivered === true
                 ? args['delivery'] === 'queue' ? ' · 初始消息已加入排队缓冲' : ' · 初始消息已直接插入'
-                : ''}`
+                : ' · 未发送初始消息'}`
               + `${result.warnings === undefined ? '' : ` · 警告：${result.warnings.join('；')}`}`,
             data: json(result),
           }

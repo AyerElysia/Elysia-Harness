@@ -337,7 +337,7 @@ ContextGate 不注册工具页、预设页或健康页。
 - `conversationId` 是根消息的 `messageId`：首条消息以自己的 messageId 为根，回复继承被回复消息的根；
 - `targets: ["@group"]` 直接群发给会话群组内除自己外的全部成员，不需要 `confirmGroup`；允许显式把自己作为 target；
 - 发送不改写目标标题，空白标题保持空白；
-- `session_create` 必须带非空 `initialMessage`，创建后立即送达新会话，不再生成空白会话；记录 `createdBySessionId`；
+- `session_create` 的 `initialMessage` 可选：省略时只创建会话、不发送首条消息；提供时创建后按所选投递方式送达，并记录 `createdBySessionId`；
 - `session_list` 返回会话群组成员；`session_read` 的历史读取模型工具已删除，由对话页承接；
 - Turn 订阅只在 UI 和 Remote 层保留；模型面不再暴露 turn 工具；
 - Turn 消息和规则生成事件都支持同一事件创建多个命名订阅（Subscription）；每个实例独立保存名称、投递方式、唤醒策略和配置；

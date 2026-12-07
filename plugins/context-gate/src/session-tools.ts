@@ -83,8 +83,8 @@ export interface SessionCreateSpec {
   readonly provider?: string
   readonly model?: string
   readonly reasoningEffort?: string
-  /** Required first message handed directly to the new Session. */
-  readonly initialMessage: string
+  /** Optional first message handed directly to the new Session; omitted creates it empty. */
+  readonly initialMessage?: string
   /** Delivery path for the initial message; omitted means direct. */
   readonly delivery?: DeliveryMode
 }
@@ -274,8 +274,7 @@ export class SessionTools {
   /** Create one Session with the caller's group and the requested basics. */
   async create(callerSessionId: string, spec: SessionCreateSpec, signal: AbortSignal): Promise<SessionCreateResult> {
     signal.throwIfAborted()
-    const initialMessage = spec.initialMessage.trim()
-    if (initialMessage === '') throw new ContextGateError('SESSION_OUT_OF_GROUP', 'session_create requires a non-empty initialMessage')
+    const initialMessage = spec.initialMessage?.trim() ?? ''
     const callerGroup = this.store.groupOf(callerSessionId)
     let groupId = spec.group ?? callerGroup
     if (spec.group !== undefined && spec.group !== callerGroup) {
@@ -368,7 +367,7 @@ export class SessionTools {
     await this.store.setSessionCreatedBy(created.sessionId, callerSessionId)
     await this.store.noteSession(created.sessionId, Date.now())
     let initialMessageDelivered = false
-    {
+    if (initialMessage !== '') {
       const senderTitle = await this.titleOf(callerSessionId, signal)
       const messageId = randomUUID()
       const envelope: SessionMessageEnvelope = {

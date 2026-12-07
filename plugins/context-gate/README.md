@@ -167,8 +167,9 @@ a confirmation parameter; an explicit self target is allowed.
 A `SessionMessageEnvelope` carries `senderSessionId`, `senderTitle?`,
 `targetSessionId`, `messageId`, `conversationId`, and `replyTo?`.
 `conversationId` is the root message id: the first message is its own root, and
-a reply inherits the root it answers. `session_create` requires a non-empty
-`initialMessage`.
+a reply inherits the root it answers. `session_create` accepts an optional
+`initialMessage`; omitting it creates the Session without sending a first
+message.
 
 The Events view is two equal columns with independent state: the left column
 lists and edits existing subscription instances, and the right column lists

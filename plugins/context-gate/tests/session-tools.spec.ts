@@ -163,6 +163,17 @@ describe('session tools', () => {
     expect(initial?.envelope.senderSessionId).toBe('s1')
   })
 
+  it('creates a session without an initial message', async () => {
+    const env = await makeTools({}, { s1: 'T' })
+    const signal = new AbortController().signal
+    const created = await env.tools.create('s1', { title: '空白会话' }, signal)
+    expect(created.sessionId).toBe('s4')
+    expect(created.createdBySessionId).toBe('s1')
+    expect(created.initialMessageDelivered).toBeUndefined()
+    expect(env.delivered.find(entry => entry.targetSessionId === 's4')).toBeUndefined()
+    expect(env.store.sessionCreatedBy('s4')).toBe('s1')
+  })
+
   it('preserves a blank target title on a same-group target', async () => {
     const env = await makeTools({ blankTargets: ['s2'] }, { s1: '发送者' })
     const signal = new AbortController().signal
