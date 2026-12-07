@@ -21,12 +21,15 @@ import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
-  CapabilitySnapshot, SessionRowEntry, ToolEntry, ToolGroupEntry, ToolPresetEntry,
+  CapabilitySnapshot, SessionRowEntry, SessionToolChange, SessionToolRow, SessionToolUpdate, SessionToolView,
+  ToolEntry, ToolGroupEntry, ToolPresetEntry,
 } from './types.ts'
 import { isOfficialPreset } from './presets.ts'
 import { HelixStore } from './state.ts'
 import { VillvHelixError } from './errors.ts'
 import { MANAGED_SUITES, MANAGED_TOOL_IDS, SessionToolMounts } from './tool-mounts.ts'
+import { editableDynamicTools, splitToolFace } from './tool-face.ts'
+import { SESSION_CONTROL_TOOL_IDS, SESSION_CONTROL_TOOL_NAMES_ZH } from './session-tool-ids.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -107,8 +110,9 @@ export class VillVHelix extends TypertRemoteService {
   private readonly presetStaticIds = new Map<string, ReadonlySet<string>>()
   private readonly toolMounts = new SessionToolMounts()
   private readonly faceContexts = new Map<string, () => void>()
+  private readonly controlGuards = new Map<string, () => void>()
   private readonly faceToolIds = new Map<string, ReadonlySet<string>>()
-  private readonly toolNames = new Map<string, string>()
+  private readonly toolNames = new Map<string, string>(Object.entries(SESSION_CONTROL_TOOL_NAMES_ZH))
   private reconciling = false
 
   /** @param ctx - Host context carrying `agents` and `tools`. */
@@ -232,13 +236,23 @@ export class VillVHelix extends TypertRemoteService {
    * @param toolId - global tool id.
    * @param enabled - false removes it from this session's next step.
    * @returns after the document write is durable and the mask is reinstalled.
-   * @throws VillvHelixError `TOOL_UNKNOWN` or `TOOL_STATIC_LOCKED`.
+   * @throws VillvHelixError `TOOL_UNKNOWN`, `TOOL_STATIC_LOCKED`, or `MODE_REQUIRED`.
    */
   @Remote('setTool')
   async setTool(sessionId: string, toolId: string, enabled: boolean): Promise<void> {
     try {
       await this.ready
       const agent = this.requireAgent(sessionId)
+      const store = this.requireStore()
+      // The two model-facing controls are only switchable from a session whose
+      // 工具编辑模式 is on; the page that owns their switches is hidden otherwise.
+      if (SESSION_CONTROL_TOOL_IDS.has(toolId) && !store.orchestrated(sessionId)) {
+        throw new VillvHelixError(
+          'MODE_REQUIRED',
+          `工具 ${JSON.stringify(toolId)} 只能在开启工具编辑模式后由人手动开启或关闭`,
+          { sessionId, toolId },
+        )
+      }
       // Capture the preset-owned surface before any managed suite can mount.
       // Official presets lock preset-owned managed ids; custom presets keep
       // those special ids switchable through the session gate.
@@ -255,10 +269,9 @@ export class VillVHelix extends TypertRemoteService {
         }
         throw new VillvHelixError('TOOL_UNKNOWN', `tool ${JSON.stringify(toolId)} is not a global tool`, { toolId, sessionId })
       }
-      await this.requireStore().setTool(sessionId, toolId, enabled)
+      await store.setTool(sessionId, toolId, enabled)
       this.capturePresetStatics(agent)
       this.applyRestriction(agent)
-      const store = this.requireStore()
       await this.toolMounts.reconcile(
         agent, store.orchestrated(sessionId), new Set(store.enabledTools(sessionId)),
         isOfficialPreset(agent.session.header.agentPreset),
@@ -267,6 +280,112 @@ export class VillVHelix extends TypertRemoteService {
     } catch (error: unknown) {
       fail(error)
     }
+  }
+
+  /**
+   * Read one live session's tool page for the model-facing view tool.
+   * @param sessionId - target session identity.
+   * @returns the rows the page renders and the ids an update may change.
+   * @throws VillvHelixError `SESSION_NOT_FOUND` when no live Agent owns the id.
+   */
+  async sessionToolView(sessionId: string): Promise<SessionToolView> {
+    await this.ready
+    return this.buildSessionToolView(this.requireAgent(sessionId))
+  }
+
+  /**
+   * Apply a validated batch of tool switches for the model-facing update tool.
+   * Every id is checked against the target session's rendered tool page before
+   * a single document commit, so a bad id rejects the whole batch.
+   * @param sessionId - target session identity.
+   * @param changes - tool ids and their next enablement.
+   * @param editingMode - optional next state of 工具编辑模式; when supplied alone it only toggles the mode.
+   * @returns the accepted changes and the refreshed page.
+   * @throws VillvHelixError `MODE_REQUIRED`, `TOOL_CHANGE_INVALID`, or `TOOL_NOT_EDITABLE`.
+   */
+  async updateSessionTools(
+    sessionId: string,
+    changes: readonly SessionToolChange[],
+    editingMode?: boolean,
+  ): Promise<SessionToolUpdate> {
+    await this.ready
+    const agent = this.requireAgent(sessionId)
+    const store = this.requireStore()
+    if (editingMode === false && changes.length > 0) {
+      throw new VillvHelixError('TOOL_CHANGE_INVALID', '关闭工具编辑模式时不能同时修改工具', { sessionId })
+    }
+    if (editingMode !== undefined && store.orchestrated(sessionId) !== editingMode) {
+      await this.setMode(sessionId, editingMode)
+    }
+    const before = await this.buildSessionToolView(agent)
+    if (!before.orchestrated) {
+      if (changes.length === 0) return { ...before, applied: [] }
+      throw new VillvHelixError(
+        'MODE_REQUIRED',
+        `会话 ${JSON.stringify(sessionId)} 未开启工具编辑模式，工具页面不显示任何工具，无法修改`,
+        { sessionId },
+      )
+    }
+    if (changes.length === 0) {
+      if (editingMode !== undefined) return { ...before, applied: [] }
+      throw new VillvHelixError('TOOL_CHANGE_INVALID', '至少需要一个工具变更', { sessionId })
+    }
+    const allowed = new Set(before.updatableToolIds)
+    const seen = new Set<string>()
+    for (const change of changes) {
+      const toolId = change.toolId.trim()
+      if (toolId === '') {
+        throw new VillvHelixError('TOOL_CHANGE_INVALID', '工具 id 不能为空', { sessionId })
+      }
+      if (seen.has(toolId)) {
+        throw new VillvHelixError('TOOL_CHANGE_INVALID', `工具 ${JSON.stringify(toolId)} 在同一批变更中重复`, {
+          sessionId, toolId,
+        })
+      }
+      seen.add(toolId)
+      if (SESSION_CONTROL_TOOL_IDS.has(toolId)) {
+        throw new VillvHelixError(
+          'TOOL_NOT_EDITABLE',
+          `工具 ${JSON.stringify(toolId)} 只能由人在工具页面手动开启或关闭`,
+          { sessionId, toolId },
+        )
+      }
+      if (!allowed.has(toolId)) {
+        throw new VillvHelixError(
+          'TOOL_NOT_EDITABLE',
+          `工具 ${JSON.stringify(toolId)} 不在该会话工具页的可修改范围内；只能修改页面中开关可操作的动态工具`,
+          { sessionId, toolId, updatableToolIds: before.updatableToolIds },
+        )
+      }
+    }
+    const normalized = changes.map(change => ({ toolId: change.toolId.trim(), enabled: change.enabled }))
+    await store.setTools(sessionId, normalized)
+    this.capturePresetStatics(agent)
+    this.applyRestriction(agent)
+    await this.toolMounts.reconcile(
+      agent, store.orchestrated(sessionId), new Set(store.enabledTools(sessionId)),
+      isOfficialPreset(agent.session.header.agentPreset),
+    )
+    for (const change of normalized) {
+      this.emit({ action: 'setTool', sessionId, id: change.toolId, enabled: change.enabled })
+    }
+    const after = await this.buildSessionToolView(agent)
+    return { ...after, applied: normalized }
+  }
+
+  /**
+   * Whether a calling session may execute one model-facing control tool in its
+   * next step. The check is intentionally independent of the registration:
+   * registration makes the tool known, this gate decides whether a session may
+   * see or call it.
+   * @param sessionId - calling session identity.
+   * @param toolId - one of the two control tool ids.
+   * @returns true only while 工具编辑模式 is on and the tool is enabled.
+   */
+  sessionControlToolAvailable(sessionId: string, toolId: string): boolean {
+    const store = this.store
+    if (store === undefined || !SESSION_CONTROL_TOOL_IDS.has(toolId)) return false
+    return store.orchestrated(sessionId) && store.enabledTools(sessionId).includes(toolId)
   }
 
   /**
@@ -322,6 +441,8 @@ export class VillVHelix extends TypertRemoteService {
       this.presetStaticIds.delete(agent.session.id)
       this.faceContexts.get(agent.session.id)?.()
       this.faceContexts.delete(agent.session.id)
+      this.controlGuards.get(agent.session.id)?.()
+      this.controlGuards.delete(agent.session.id)
       this.faceToolIds.delete(agent.session.id)
       void void this.toolMounts.dispose(agent.session.id)
       this.toolMounts.forget(agent.session.id)
@@ -334,6 +455,8 @@ export class VillVHelix extends TypertRemoteService {
     })
     this.ctx.effect(() => () => {
       this.disposeRestrictions()
+      for (const dispose of this.controlGuards.values()) dispose()
+      this.controlGuards.clear()
       return this.toolMounts.disposeAll()
     }, 'villv-helix.restrictions')
     this.reconcile()
@@ -348,13 +471,29 @@ export class VillVHelix extends TypertRemoteService {
    */
   private installFaceContext(agent: Agent): void {
     const sessionId = agent.session.id
-    if (this.faceContexts.has(sessionId)) return
-    const dispose = agent.ctx.systemPrompt.context({
-      name: 'villv-helix:tool-face',
-      order: 900,
-      text: () => this.faceContextText(sessionId),
+    if (!this.faceContexts.has(sessionId)) {
+      const dispose = agent.ctx.systemPrompt.context({
+        name: 'villv-helix:tool-face',
+        order: 900,
+        text: () => this.faceContextText(sessionId),
+      })
+      this.faceContexts.set(sessionId, dispose)
+    }
+    if (this.controlGuards.has(sessionId)) return
+    // A step admitted while the mode was on can outlive the switch. The
+    // registration condition hides the next step; this guard closes the stale
+    // admitted set at dispatch time as `UNKNOWN_TOOL`, never as a normal denial
+    // the model could retry through another tool.
+    const disposeGuard = agent.ctx.on('tools/pre-execute', async (exec, next) => {
+      if (!SESSION_CONTROL_TOOL_IDS.has(exec.name)) return next()
+      if (this.sessionControlToolAvailable(sessionId, exec.name)) return next()
+      return {
+        kind: 'deny',
+        reason: `unknown tool "${exec.name}"`,
+        info: { name: 'ToolNotFoundError', code: 'UNKNOWN_TOOL' },
+      }
     })
-    this.faceContexts.set(sessionId, dispose)
+    this.controlGuards.set(sessionId, disposeGuard)
   }
 
   private faceContextText(sessionId: string): string {
@@ -434,9 +573,17 @@ export class VillVHelix extends TypertRemoteService {
       if (agentScope.has(name)) add(name, true, true)
     }
 
-    // Every global tool is listed, including disabled ones.
+    // Every global tool is listed, including disabled ones. The two session
+    // control tools are never part of the default face: they run only while
+    // 工具编辑模式 is on and the session explicitly enabled them.
     for (const name of [...global.keys()].sort()) {
-      add(name, !orchestrated || allowed.has(name), false)
+      // These two exist only for the editing surface. A mode-off session does
+      // not advertise them at all, matching their absent step schema.
+      if (SESSION_CONTROL_TOOL_IDS.has(name) && !orchestrated) continue
+      const enabled = SESSION_CONTROL_TOOL_IDS.has(name)
+        ? allowed.has(name)
+        : !orchestrated || allowed.has(name)
+      add(name, enabled, false)
     }
 
     // While editing, every managed-suite declaration is visible: enabled tools
@@ -552,6 +699,56 @@ export class VillVHelix extends TypertRemoteService {
   }
 
   /**
+   * Project one session snapshot onto the model-facing session tool view.
+   * @param agent - the live Agent behind the session.
+   * @returns the exact tool page rows and the model-editable ids.
+   */
+  private async buildSessionToolView(agent: Agent): Promise<SessionToolView> {
+    const snapshot = await this.buildSnapshot(agent)
+    const session = snapshot.sessions[0]
+    const sessionId = agent.session.id
+    const key = `session:${sessionId}`
+    const orchestrated = session?.orchestrated === true
+    const base = {
+      sessionId,
+      ...(session?.title === undefined ? {} : { title: session.title }),
+      ...(session?.presetId === undefined ? {} : { presetId: session.presetId }),
+      ...(session?.presetName === undefined ? {} : { presetName: session.presetName }),
+      orchestrated,
+    }
+    if (!orchestrated) {
+      return {
+        ...base,
+        tools: [],
+        updatableToolIds: [],
+        notice: '工具编辑模式未开启：工具页面不显示任何工具。',
+      }
+    }
+    const face = splitToolFace(snapshot.tools, session?.presetId)
+    // The panel draws switchable rows above the read-only static card; keep the
+    // model-facing view in the same visual order.
+    const tools: SessionToolRow[] = [...face.dynamicTools, ...face.staticTools].map(tool => ({
+      id: tool.id,
+      ...(tool.nameZh === undefined ? {} : { name: tool.nameZh }),
+      group: tool.group,
+      scope: tool.scope,
+      origin: tool.origin,
+      locked: tool.locked,
+      enabled: tool.enabledBy?.[key] ?? true,
+      ...(tool.failure === undefined ? {} : { failure: tool.failure }),
+    }))
+    const updatableToolIds = editableDynamicTools(snapshot.tools, session?.presetId)
+      .map(tool => tool.id)
+      .filter(id => !SESSION_CONTROL_TOOL_IDS.has(id))
+    return {
+      ...base,
+      tools,
+      updatableToolIds,
+      ...(tools.length === 0 ? { notice: '工具页面当前没有可显示的工具。' } : {}),
+    }
+  }
+
+  /**
    * Compose one session's tool-panel snapshot.
    * @param agent - the live Agent behind the session.
    * @returns the snapshot the panel renders.
@@ -613,7 +810,9 @@ export class VillVHelix extends TypertRemoteService {
     }
 
     const dynamicTools: ToolEntry[] = [...global.keys()].sort().map((name): ToolEntry => {
-      const enabled = !orchestrated || allowed.has(name)
+      const enabled = SESSION_CONTROL_TOOL_IDS.has(name)
+        ? orchestrated && allowed.has(name)
+        : !orchestrated || allowed.has(name)
       return {
         id: name,
         ...(this.toolNames.get(name) === undefined ? {} : { nameZh: this.toolNames.get(name) as string }),

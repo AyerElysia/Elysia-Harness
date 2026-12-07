@@ -2,7 +2,7 @@
 
 **Display identity:** Elysia/VillV-Helix · 维尔薇 · 螺旋
 
-VillV-Helix owns the **session tool face**: official preset lock, custom-preset static gating, managed extension tools, the tool panel, and the tool-editing-mode capsule.
+VillV-Helix owns the **session tool face**: official preset lock, custom-preset static gating, managed extension tools, the tool panel, the tool-editing-mode capsule, and two model-facing session tool controls.
 
 Per-plugin contract: [`docs/plugins/villv-helix.zh.md`](../../docs/plugins/villv-helix.zh.md).
 
@@ -12,7 +12,7 @@ It does **not** own context events. Those live in [`@elysia/context-gate`](../co
 
 | Surface | Responsibility |
 |---|---|
-| Host service `villvHelix` | Reads real tool definitions, installs per-session `tools.restrict()` deny masks, mounts managed tool suites, gates custom-preset static tools, and persists tool-face state |
+| Host service `villvHelix` | Reads real tool definitions, installs per-session `tools.restrict()` deny masks, mounts managed tool suites, gates custom-preset static tools, persists tool-face state, and serves the two model-facing session tool controls |
 | Tool face | Official preset static tools are locked; custom preset static tools are gated without duplicate registration; managed extension tools keep stable declarations. The model-facing runtime context lists the complete enabled/disabled surface and reports tools added or removed since the previous face. |
 | State document | Per-session tool-editing flag, enabled tools, disabled tools, tool-group preset library; legacy context fields are ignored |
 | View `helix-tools` | Tool categories, static card, bulk selection, draft/save, tool-group presets |
@@ -29,6 +29,27 @@ custom + managed id      switchable special row, never a locked static row
 ```
 
 `tools.restrict()` only handles global tools. It cannot revoke a preset/Agent-scoped registration; the custom static case uses `tools/pre-execute`.
+
+## Model-facing session tools
+
+`session_tools_list` reads one live session's tool page: the same static
+locked rows and dynamic switchable rows the `工具` view renders. The result
+also reports `updatableToolIds`, the dynamic rows whose switch a human can
+operate.
+
+`session_tools_update` applies a batch of `{ toolId, enabled }` changes to
+that same page. It also accepts `editingMode` to turn the target session's
+工具编辑模式 on or off; when only the mode is supplied, `changes` may be omitted,
+and disabling the mode cannot be combined with tool changes. Preset static rows, official-preset shadowed rows, failed
+registrations, and the two session tools themselves are never editable. All
+ids are validated before one state commit, so an invalid id rejects the whole
+batch.
+
+Both are ordinary global registrations with a step-time `when` condition:
+a session sees or calls them only while its own 工具编辑模式 is on and the
+human enabled the tool on that session's tool page. Mode off, disabled, or
+another session does not expose a schema, and direct dispatch fails as
+`UNKNOWN_TOOL`.
 
 ## Context views
 

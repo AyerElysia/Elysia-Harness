@@ -16,7 +16,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
-import type { HelixDocument, SessionStateRecord, ToolPresetEntry } from './types.ts'
+import type { HelixDocument, SessionStateRecord, SessionToolChange, ToolPresetEntry } from './types.ts'
 import { VillvHelixError, describeError } from './errors.ts'
 
 /** File name of the panel document inside the configured state directory. */
@@ -202,6 +202,34 @@ export class HelixStore {
     const current = this.session(sessionId)
     const enabledTools = current.enabledTools.filter(id => id !== toolId)
     if (enabled) enabledTools.push(toolId)
+    await this.commit({
+      ...this.document,
+      sessions: {
+        ...this.document.sessions,
+        [sessionId]: { ...current, enabledTools },
+      },
+    })
+  }
+
+  /**
+   * Switch several global tools for one session in a single document commit.
+   * Changes are applied in call order; duplicate ids are the caller's
+   * responsibility because the model-facing update rejects them first.
+   * @param sessionId - target session.
+   * @param changes - tool ids and their next enablement.
+   * @returns after the document is durable.
+   */
+  async setTools(sessionId: string, changes: readonly SessionToolChange[]): Promise<void> {
+    const current = this.session(sessionId)
+    const enabledTools = [...current.enabledTools]
+    for (const change of changes) {
+      const index = enabledTools.indexOf(change.toolId)
+      if (change.enabled) {
+        if (index === -1) enabledTools.push(change.toolId)
+      } else if (index !== -1) {
+        enabledTools.splice(index, 1)
+      }
+    }
     await this.commit({
       ...this.document,
       sessions: {

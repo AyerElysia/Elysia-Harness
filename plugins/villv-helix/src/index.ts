@@ -3,8 +3,10 @@
  * service. The browser half is declared by `dsh.client`; the Conversation view
  * talks to the `villvHelix` Remote namespace served here.
  *
- * The plugin registers no tools of its own, has no global/preset switch, and
- * does not depend on a capability core.
+ * The plugin registers two model-facing session tool controls. Both are
+ * ordinary global tools whose step-time activation depends on 工具编辑模式 and
+ * the calling session's explicit enablement; the plugin has no global/preset
+ * switch and does not depend on a capability core.
  *
  * @module @elysia/villv-helix
  */
@@ -12,6 +14,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { VillVHelix, type HostConfig } from './service.ts'
+import { registerSessionTools } from './session-tools.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'villv-helix'
@@ -38,6 +41,7 @@ export const Config: z<Config> = z.object({
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const host = new VillVHelix(ctx, resolveConfig(config))
+  registerSessionTools(ctx, host)
   await host.ready
 }
 
@@ -52,4 +56,10 @@ export function resolveConfig(config: Config): HostConfig {
 
 export { VillVHelix } from './service.ts'
 export type { HelixChange } from './service.ts'
+export {
+  SESSION_CONTROL_TOOL_IDS, SESSION_CONTROL_TOOL_NAMES_ZH, SESSION_TOOLS_LIST_NAME_ZH,
+  SESSION_TOOLS_LIST_TOOL, SESSION_TOOLS_UPDATE_NAME_ZH, SESSION_TOOLS_UPDATE_TOOL,
+  SessionToolError, buildSessionToolsListTool, buildSessionToolsUpdateTool, registerSessionTools,
+} from './session-tools.ts'
+export type { SessionToolHost } from './session-tools.ts'
 export type * from './types.ts'

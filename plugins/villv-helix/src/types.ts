@@ -137,6 +137,60 @@ export interface CapabilitySnapshot {
   readonly toolPresets: readonly ToolPresetEntry[]
 }
 
+/** One row of the model-facing session tool view. */
+export interface SessionToolRow {
+  /** Tool id the model sees, such as `read`. */
+  readonly id: string
+  /** Display name shown by the tool page, when the provider supplied one. */
+  readonly name?: string
+  /** Snapshot group id: `static`, `registered`, or `managed`. */
+  readonly group: string
+  /** Registration scope of the row. */
+  readonly scope: ToolScope
+  /** Whether the row is a locked preset tool or a switchable dynamic tool. */
+  readonly origin: ToolOrigin
+  /** Whether the row is part of the preset's locked surface. */
+  readonly locked: boolean
+  /** Effective enablement for this session. */
+  readonly enabled: boolean
+  /** Why the row cannot be used, when registration or mounting failed. */
+  readonly failure?: string
+}
+
+/** The session tool page as seen by the model-facing view tool. */
+export interface SessionToolView {
+  /** Session identity that was inspected. */
+  readonly sessionId: string
+  /** Display title of the session, when one exists. */
+  readonly title?: string
+  /** Active preset id, when the Host detected one. */
+  readonly presetId?: string
+  /** Human-facing preset name, when the roster reports one. */
+  readonly presetName?: string
+  /** Whether 工具编辑模式 is active for the inspected session. */
+  readonly orchestrated: boolean
+  /** Every row the tool page renders; empty while the mode is off. */
+  readonly tools: readonly SessionToolRow[]
+  /** Tool ids the model-facing update tool may change. */
+  readonly updatableToolIds: readonly string[]
+  /** Human-readable explanation when the tool page renders no rows. */
+  readonly notice?: string
+}
+
+/** One requested tool switch for a model-facing update. */
+export interface SessionToolChange {
+  /** Tool id shown by the target session's tool page. */
+  readonly toolId: string
+  /** Whether the tool should be enabled for that session. */
+  readonly enabled: boolean
+}
+
+/** Result of one model-facing session tool update. */
+export interface SessionToolUpdate extends SessionToolView {
+  /** The changes the Host accepted and committed. */
+  readonly applied: readonly SessionToolChange[]
+}
+
 /** One session's panel state. */
 export interface SessionStateRecord {
   /** Whether 工具编辑模式 is active for this session. */

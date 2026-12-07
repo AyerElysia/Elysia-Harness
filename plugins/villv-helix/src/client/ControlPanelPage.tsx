@@ -10,14 +10,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { CapabilitySnapshot, PresetPrompt, ScopeRef, ToolEntry, ToolPresetEntry } from '../types.ts'
-import { isOfficialPreset } from '../presets.ts'
 import type { VillvHelixApi } from './api.ts'
 import { notifyCapabilityChanged, subscribeCapabilityChanged } from './capability-events.ts'
 import { classifyWriteFailure, describeFailure } from './errors.ts'
 
-import {
-  currentScope, effectivePresetId, isShadowed, scopeKeyOf, shadowedToolIds, staticToolsFor,
-} from './panel-state.ts'
+import { currentScope, effectivePresetId, scopeKeyOf } from './panel-state.ts'
+import { editableDynamicTools } from '../tool-face.ts'
 import { ControlPanelFailure, ControlPanelLoading, ControlPanelView, type PanelTab } from './ControlPanelView.tsx'
 import css from './ControlPanelPage.module.css'
 
@@ -157,10 +155,7 @@ export function ControlPanelPage({ api, t, tab }: ControlPanelPageProps): ReactN
 
   const editableTools = (source: CapabilitySnapshot): readonly ToolEntry[] => {
     const presetId = effectivePresetId(source)
-    const shadowedIds = shadowedToolIds(staticToolsFor(source.tools, presetId))
-    const official = isOfficialPreset(presetId)
-    return source.tools.filter(tool => tool.origin === 'dynamic'
-      && (!official || !isShadowed(tool, shadowedIds)))
+    return editableDynamicTools(source.tools, presetId)
   }
 
   const toggleTool = (tool: ToolEntry, enabled: boolean): void => {

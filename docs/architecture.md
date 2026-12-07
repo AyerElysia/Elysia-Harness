@@ -116,7 +116,7 @@ Event Adapter 可以是：
 
 | 项 | 内容 | 当前状态 |
 |---|---|---|
-| 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板 | 当前启用 |
+| 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
 | 包 | `@elysia/villv-helix`、`@elysia/context-gate`、`@elysia/mobius-infinity` | 当前启用 |
@@ -124,7 +124,7 @@ Event Adapter 可以是：
 这三个包职责分离：
 
 ```text
-VillV-Helix      工具面 / 门禁 / 工具面板
+VillV-Helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
 Context-Gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 Mobius-Infinity  预设组合 / 预设 UI
 ```
@@ -136,7 +136,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 当前 Web profile 实际挂载的 ElyH 插件：
 
 ```text
-@elysia/villv-helix      工具面 / 门禁 / 工具面板
+@elysia/villv-helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
 @elysia/context-gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 @elysia/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
 ```
@@ -182,6 +182,13 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 - 未启用时仍保留声明；
 - 执行门禁拒绝，返回 `UNKNOWN_TOOL`；
 - 启用时正常执行。
+
+### 模型查看/修改会话工具
+
+- `session_tools_list` 读取指定会话“工具”页实际渲染的行，并返回可修改的 tool id；
+- `session_tools_update` 只修改该页中开关可操作的动态工具，整批校验后单次提交；
+- 两者与客户端共用 `tool-face` 投影，静态行、官方预设遮挡行、失败行和两个工具自身不可改；
+- 两者只在调用会话开启工具编辑模式并被人工启用时可见、可调用。
 
 ### 稳定声明
 

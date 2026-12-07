@@ -14,10 +14,8 @@ import { useState, type ReactNode } from 'react'
 import type {
   CapabilitySnapshot, PresetPrompt, ScopeKey, ScopeRef, ToolEntry, ToolPresetEntry,
 } from '../types.ts'
-import {
-  effectivePresetId, isShadowed, scopeKeyOf, shadowedToolIds, staticToolsFor, toolKey,
-} from './panel-state.ts'
-import { isOfficialPreset } from '../presets.ts'
+import { effectivePresetId, scopeKeyOf, toolKey } from './panel-state.ts'
+import { splitToolFace } from '../tool-face.ts'
 import { DSH_CORE_GLOBAL_TOOL_IDS, toolCategories, type ToolCategory } from './categories.ts'
 import { stepText, toolLabel, type ControlPanelTranslate } from './labels.ts'
 import css from './ControlPanelPage.module.css'
@@ -147,7 +145,7 @@ function PresetPromptCard({ t, prompt }: { readonly t: T; readonly prompt: Prese
 
 /** One collapsible functional category of switchable global tools. */
 function ToolCategoryCard({
-  t, category, draft, translate, disabled, scopeKey, shadowedIds, onToggleTool, onToggleTools,
+  t, category, draft, translate, disabled, scopeKey, onToggleTool, onToggleTools,
 }: {
   readonly t: T
   readonly category: ToolCategory
@@ -155,12 +153,11 @@ function ToolCategoryCard({
   readonly translate: boolean
   readonly disabled: boolean
   readonly scopeKey: ScopeKey
-  readonly shadowedIds: ReadonlySet<string>
   readonly onToggleTool: (tool: ToolEntry, enabled: boolean) => void
   readonly onToggleTools: (tools: readonly ToolEntry[], enabled: boolean) => void
 }): ReactNode {
   const [open, setOpen] = useState(true)
-  const members = category.tools.filter(tool => !isShadowed(tool, shadowedIds))
+  const members = category.tools
   if (members.length === 0) return null
   const enabledCount = members.filter(tool => draft[tool.id] ?? tool.enabledBy?.[scopeKey] ?? true).length
   return (
@@ -355,21 +352,7 @@ export function ControlPanelView({
   const key = selected === undefined ? undefined : scopeKeyOf(selected)
   const presetId = effectivePresetId(snapshot)
   const presetName = snapshot.sessions[0]?.presetName
-  const official = isOfficialPreset(presetId)
-  const allStaticTools = staticToolsFor(snapshot.tools, presetId)
-  const allDynamicTools = snapshot.tools.filter(tool => tool.origin === 'dynamic')
-  const staticIds = shadowedToolIds(allStaticTools)
-  const dynamicIds = new Set(allDynamicTools.map(tool => tool.id))
-  // Official presets keep their static ids locked. A custom preset's static
-  // copy of a managed id is behind the session-local Helix definition, so it
-  // disappears from the locked list and the switchable row stays above.
-  const staticTools = official
-    ? allStaticTools
-    : allStaticTools.filter(tool => !dynamicIds.has(tool.id))
-  const shadowedIds = official ? staticIds : new Set<string>()
-  const dynamicTools = official
-    ? allDynamicTools.filter(tool => !isShadowed(tool, staticIds))
-    : allDynamicTools
+  const { staticTools, dynamicTools } = splitToolFace(snapshot.tools, presetId)
   // DSH native = the base bundle's host-global tools. Optional/experimental
   // packages (plugin market, Cordis inspection, external MCP) stay outside this
   // parent, exactly as the original panel split the two groups.
@@ -489,7 +472,6 @@ export function ControlPanelView({
                         translate={translateNames}
                         disabled={busy || saving}
                         scopeKey={key}
-                        shadowedIds={shadowedIds}
                         onToggleTool={onToggleTool}
                         onToggleTools={onToggleTools}
                       />
@@ -531,7 +513,6 @@ export function ControlPanelView({
                         translate={translateNames}
                         disabled={busy || saving}
                         scopeKey={key}
-                        shadowedIds={shadowedIds}
                         onToggleTool={onToggleTool}
                         onToggleTools={onToggleTools}
                       />

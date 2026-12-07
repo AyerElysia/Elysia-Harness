@@ -11,6 +11,9 @@
 export type HelixErrorCode =
   | 'TOOL_UNKNOWN'
   | 'TOOL_STATIC_LOCKED'
+  | 'TOOL_NOT_EDITABLE'
+  | 'TOOL_CHANGE_INVALID'
+  | 'MODE_REQUIRED'
   | 'SESSION_NOT_FOUND'
   | 'STATE_INVALID'
   | 'STATE_WRITE_FAILED'
@@ -46,6 +49,12 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'villvHelix/TOOL_UNKNOWN': Readonly<Record<string, unknown>> | undefined
     /** A switch targeted a preset static tool. */
     'villvHelix/TOOL_STATIC_LOCKED': Readonly<Record<string, unknown>> | undefined
+    /** A model-facing update named a tool outside the target session's editable page. */
+    'villvHelix/TOOL_NOT_EDITABLE': Readonly<Record<string, unknown>> | undefined
+    /** A model-facing update carried no change or conflicting changes. */
+    'villvHelix/TOOL_CHANGE_INVALID': Readonly<Record<string, unknown>> | undefined
+    /** The target session has 工具编辑模式 off, so its tool page renders no tools. */
+    'villvHelix/MODE_REQUIRED': Readonly<Record<string, unknown>> | undefined
     /** The session has no live Agent. */
     'villvHelix/SESSION_NOT_FOUND': Readonly<Record<string, unknown>> | undefined
     /** The state document could not be read. */

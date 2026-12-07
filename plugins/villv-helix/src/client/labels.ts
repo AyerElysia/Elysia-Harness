@@ -56,6 +56,8 @@ const TOOL_NAME_OVERRIDES: Readonly<Record<string, string>> = {
   present: '展示文件',
   preset_create: '创建预设',
   preset_list: '列出预设',
+  session_tools_list: '查看会话工具',
+  session_tools_update: '修改会话工具',
 }
 
 /**

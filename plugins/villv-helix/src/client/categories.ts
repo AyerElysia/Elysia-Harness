@@ -129,6 +129,8 @@ const TOOL_CATEGORY: Readonly<Record<string, string>> = {
   cordis_inspect_query: 'plugins',
   web_search: 'web',
   web_fetch: 'web',
+  session_tools_list: 'context',
+  session_tools_update: 'context',
 }
 
 /**

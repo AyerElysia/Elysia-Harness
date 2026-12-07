@@ -564,6 +564,7 @@ Context Gate 独立注册：
 - **官方预设静态工具**：`origin: static`、`locked: true`；`setTool` 返回 `TOOL_STATIC_LOCKED`，不安装可关闭门禁。
 - **自定义预设静态工具**：不重复注册同名工具；登记为预设 static，并用 `tools/pre-execute` 按 session enabled set 放行/拒绝。关闭时 schema 仍在，执行返回 `UNKNOWN_TOOL`。自定义预设中与特殊工具同名的行仍是可切换的特殊工具，不进入锁定静态卡；只有官方预设的专属静态工具锁定。
 - **Helix 挂载的扩展工具**：在会话 context 中挂载，声明保持稳定；未启用执行返回 `UNKNOWN_TOOL`。
+- **模型查看/修改会话工具**：`session_tools_list` / `session_tools_update` 是普通全局注册，带 step-time `when`；只有调用会话开启工具编辑模式并显式启用时才可见、可调用。修改范围必须与目标会话“工具”页共用同一投影，只接受页面中开关可操作的动态行；整批校验后单次提交，任一越界即整批拒绝。
 - `tools.restrict()` 只处理 global 工具；不能撤销预设/Agent scope 的注册。对自定义静态工具，门禁是唯一正确的执行边界。
 - 默认编排会话关闭所有扩展工具，只保留预设静态工具；用户按 session 放行。
 - 同名工具只能有一条注册路径；静态/动态重叠时必须由客户端去重并记录诊断。
