@@ -15,7 +15,7 @@
 | [Context-Gate](context-gate.zh.md) | `@elysium/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
 | [Mobius-Infinity](mobius-infinity.zh.md) | `@elysium/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
 | [Channel-IM](channel-im.zh.md) | `@elysium/channel-im` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Context-Gate | 是 |
-| [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla 入站与出站 | Context-Gate | 是 |
+| [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla CLI 接入：两个工具 + 入站事件 + 设置页（CLI 走 `vendor/ayla-cli` submodule） | Context-Gate | 是 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Context-Gate | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Context-Gate | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
@@ -44,6 +44,11 @@ Channel-IM v1 子文档：[需求文档](channel-im-requirements.zh.md)、[开�
 ContextGate 自己同时承载第二层和第三层，并承载会话通信、会话创建和
 会话群组。`session_create` 与人类新建会话一样选择预设、工作区、标题和宿主支持的模型配置，
 但只能在当前会话群组内创建。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
+
+Ayla-Channel 与 Channel-IM 的区别：它不自带 API 客户端，而是启动 `vendor/ayla-cli`
+（独立仓库 `Ayla-cli` 的 submodule）的两个子进程（`ayla mcp` 提供工具、
+`ayla watch --json` 提供事件）。CLI 与插件分属两个仓库，靠 submodule 指针与
+启动时的版本自检对齐。
 
 ## 3. 视图顺序
 
