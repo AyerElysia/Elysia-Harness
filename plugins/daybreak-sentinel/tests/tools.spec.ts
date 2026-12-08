@@ -1,6 +1,6 @@
 /**
  * Model tools of the daybreak sentinel: all expanded ids register with Chinese
- * descriptions, stay visible without VillV-Helix, and disappear on unmount.
+ * descriptions, stay visible without Relentless-Sword, and disappear on unmount.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'

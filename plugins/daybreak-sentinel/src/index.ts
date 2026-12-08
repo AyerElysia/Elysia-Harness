@@ -4,7 +4,7 @@
  * browser half is declared by `dsh.client`; the Conversation views talk to the
  * `daybreakSentinel` Remote namespace served here.
  *
- * The gate is independent of VillV-Helix and of its tool editing mode. It
+ * The gate is independent of Relentless-Sword and of its tool editing mode. It
  * registers no health surface and has no global enable flag. Providers publish
  * the generic envelope (origin/params/content/causation); the gate owns
  * subscription, queueing, TTL, dedupe, backpressure, injection, timers, and the
@@ -101,13 +101,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
  * @param ctx - Host context.
  */
 function registerToolNames(ctx: Context): void {
-  ctx.inject(['villvHelix'], (scope) => {
-    const helix = scope.get('villvHelix') as
+  ctx.inject(['relentlessSword'], (scope) => {
+    const relentlessSword = scope.get('relentlessSword') as
       | { registerToolName(toolId: string, nameZh: string): () => void }
       | undefined
-    if (helix === undefined) return
+    if (relentlessSword === undefined) return
     for (const [toolId, nameZh] of Object.entries(TOOL_NAME_ZH)) {
-      scope.effect(() => helix.registerToolName(toolId, nameZh), `daybreak-sentinel.tool-name.${toolId}`)
+      scope.effect(() => relentlessSword.registerToolName(toolId, nameZh), `daybreak-sentinel.tool-name.${toolId}`)
     }
   })
 }

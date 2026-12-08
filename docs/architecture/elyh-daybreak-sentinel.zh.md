@@ -3,7 +3,7 @@
 > 状态：2026-12-02。`@elysium/daybreak-sentinel` 是 ElyH 的上下文事件平台：事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及每会话时间事件和自定义事件规则。
 >
 > `Event-Scripts` 和 `Session-Communication` 已合并进本插件，不再是独立包。
-> DaybreakSentinel 同时拥有会话群组、宿主级会话群组看板、Session 工具和会话创建。
+> Daybreak Sentinel 同时拥有会话群组、宿主级会话群组看板、Session 工具和会话创建。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 > 包内实现见 [`plugins/daybreak-sentinel/README.md`](../../plugins/daybreak-sentinel/README.md)。
 > 每插件契约见 [`docs/plugins/daybreak-sentinel.zh.md`](../plugins/daybreak-sentinel.zh.md)。
@@ -12,23 +12,23 @@
 
 ```text
 第一层：独立外部插件
-  Channel-IM / Ayla-Channel
+  Hoarding-Calico / Ayla-Channel
   → registerKind + publish
   → 多会话订阅
 
-第二层：DaybreakSentinel 自定义事件
+第二层：Daybreak Sentinel 自定义事件
   模板 / 脚本 / 内部和外部触发器
   → 生成可订阅事件
 
-第三层：DaybreakSentinel 时间事件
+第三层：Daybreak Sentinel 时间事件
   timer / timer preset / absence
   → 注入 owner 会话
   → 不订阅
 ```
 
 第一、二层是触发式事件；第三层是时间式事件。
-DaybreakSentinel 同时承载第二、三层，并承载会话通信、会话创建和会话群组；只有
-Channel-IM / Ayla-Channel 是独立外部源插件。
+Daybreak Sentinel 同时承载第二、三层，并承载会话通信、会话创建和会话群组；只有
+Hoarding-Calico / Ayla-Channel 是独立外部源插件。
 
 ## 2. 事件模型
 
@@ -91,7 +91,7 @@ optionsProvider
 ```
 
 面板渲染并保存参数，源插件负责解释。
-DaybreakSentinel 不重新实现源插件的消息准入。
+Daybreak Sentinel 不重新实现源插件的消息准入。
 
 ## 3. 订阅与路由
 
@@ -145,7 +145,7 @@ Agent 忙时不强行开第二轮；事件等待 pre-step 或 idle。
 
 ## 5. 时间引擎
 
-DaybreakSentinel 自己实现时间引擎，不依赖 DSH 原生 Schedule。
+Daybreak Sentinel 自己实现时间引擎，不依赖 DSH 原生 Schedule。
 
 ```text
 once       绝对时间
@@ -188,7 +188,7 @@ AbsenceTimer
 
 - 全局记录每个 kind 的 `lastSeenAt`；
 - 不看 owner 是否订阅该 kind；
-- 只要事件发布到 DaybreakSentinel 就更新；
+- 只要事件发布到 Daybreak Sentinel 就更新；
 - 超过 quietMs 触发一次，注入 owner；
 - 下一次该 kind 事件到来才重新武装；
 - timer 事件默认不计入 absence；
@@ -203,11 +203,11 @@ AbsenceTimer
 不拦截它的 delivery
 ```
 
-DaybreakSentinel timer 是 ElyH 唯一时间事件来源。
+Daybreak Sentinel timer 是 ElyH 唯一时间事件来源。
 
 ## 6. 自定义事件引擎
 
-合并 Event-Scripts 后，DaybreakSentinel 负责：
+合并 Event-Scripts 后，Daybreak Sentinel 负责：
 
 ```text
 EventRule
@@ -244,7 +244,7 @@ composite   all / any / not / sequence
 
 ## 7. 会话群组与 Session
 
-DaybreakSentinel 拥有 ElyH 的会话群组、会话群组看板、Session 工具和会话创建，不再把这些职责放在独立的 Session-Communication 插件中。
+Daybreak Sentinel 拥有 ElyH 的会话群组、会话群组看板、Session 工具和会话创建，不再把这些职责放在独立的 Session-Communication 插件中。
 
 ```text
 SessionGroup
@@ -252,7 +252,7 @@ SessionGroup
 
 会话群组是全局集合，不属于任何会话
 一个会话最多属于一个会话群组
-无会话群组 = default session，不显示 DaybreakSentinel 三视图
+无会话群组 = default session，不显示 Daybreak Sentinel 三视图
 没有与会话绑定的归属字段或管理角色
 ```
 
@@ -264,22 +264,22 @@ SessionGroup
 - turn 订阅来源只能选择同一会话群组内的会话；
 - 创建 timer / absence / rule 的 `targetSession` 必须属于同一会话群组；
 - 会话群组看板在 ElyH 侧栏，是宿主级只读投影；选择器只切换查看的会话群组，不改变成员关系；
-- 看板读取 Session 日志作为活动来源，DaybreakSentinel 的 50 行事件日志只补充 pending、failed 和 last-trigger；具体会话的事件/定时/规则编辑仍在会话自己的 DaybreakSentinel 视图；
+- 看板读取 Session 日志作为活动来源，Daybreak Sentinel 的 50 行事件日志只补充 pending、failed 和 last-trigger；具体会话的事件/定时/规则编辑仍在会话自己的 Daybreak Sentinel 视图；
 - 无会话群组不显示 `事件 | 定时 | 日志`。
 
 完整模型见 [ElyH 会话群组](elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](elyh-session-group-board.zh.md)。
 
 ## 8. 管理插件与 standalone
 
-DaybreakSentinel 是 manager：
+Daybreak Sentinel 是 manager：
 
 ```text
-Channel-IM
+Hoarding-Calico
 Ayla-Channel
 ```
 
-源插件在 DaybreakSentinel 挂载时才显示 manage 开关；默认仍 standalone。
-DaybreakSentinel 自身不显示 manage 开关。
+源插件在 Daybreak Sentinel 挂载时才显示 manage 开关；默认仍 standalone。
+Daybreak Sentinel 自身不显示 manage 开关。
 Event-Scripts 和 Session-Communication 已合并，没有 standalone。
 
 ## 9. 视图
@@ -343,10 +343,10 @@ groups:
 updatedAt
 ```
 
-会话群组看板不新增状态字段或看板快照持久化；会话群组数据仍只存在 `groups`，看板活动来自 Session 日志和 DaybreakSentinel 事件日志。
+会话群组看板不新增状态字段或看板快照持久化；会话群组数据仍只存在 `groups`，看板活动来自 Session 日志和 Daybreak Sentinel 事件日志。
 
 旧文档的 `payload` 读取兼容；新字段可选。
-与 `villv-helix-state.json` 分离。
+与 `relentless-sword-state.json` 分离。
 
 ## 11. 当前实现与边界
 
@@ -367,7 +367,7 @@ updatedAt
 - 跨会话 `targetSession` 和会话群组越权校验；
 - turn 订阅引擎（每来源独立 cursor、`turn/end` 完成边界、重启安全）；
 - Turn 订阅的 UI/Remote 入口（模型面不再暴露 turn 工具）；
-- 无会话群组会话隐藏 DaybreakSentinel 三视图；
+- 无会话群组会话隐藏 Daybreak Sentinel 三视图；
 - 新建会话的紧凑会话群组选择器（默认无会话群组，选择后归属真实新会话）。
 
 已知边界：
@@ -381,7 +381,7 @@ updatedAt
 
 ## 12. 边界
 
-DaybreakSentinel 不处理：
+Daybreak Sentinel 不处理：
 
 - 工具面与工具限制；
 - 预设创建；
@@ -389,5 +389,5 @@ DaybreakSentinel 不处理：
 - 渠道协议、附件下载和发送；
 - 原生 Schedule。
 
-这些分别属于 Helix、Mobius、Channel-IM/Ayla-Channel 和 DSH。
-Session 创建、Session 工具、turn 订阅、会话群组和会话群组看板属于 DaybreakSentinel。
+这些分别属于 Relentless-Sword、Flawless-Ego、Hoarding-Calico/Ayla-Channel 和 DSH。
+Session 创建、Session 工具、turn 订阅、会话群组和会话群组看板属于 Daybreak Sentinel。

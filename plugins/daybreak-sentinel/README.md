@@ -9,10 +9,10 @@ Per-plugin contract: [`docs/plugins/daybreak-sentinel.zh.md`](../../docs/plugins
 ## Event layers
 
 ```text
-Layer 1  source plugins (Channel-IM / Ayla-Channel)
+Layer 1  source plugins (Hoarding-Calico / Ayla-Channel)
          register kinds and publish trigger events; multi-session subscriptions
-Layer 2  DaybreakSentinel custom rules/scripts; generated agent.script.* events; multi-session subscriptions
-Layer 3  DaybreakSentinel per-session time events; timer / timer preset / absence; no subscriptions
+Layer 2  Daybreak Sentinel custom rules/scripts; generated agent.script.* events; multi-session subscriptions
+Layer 3  Daybreak Sentinel per-session time events; timer / timer preset / absence; no subscriptions
 ```
 
 `Event-Scripts` is not a separate package. Its declarative templates, isolated
@@ -29,7 +29,7 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 | Time engine | once / after / RRULE / seconds / timezone / absence; own scheduler, no native DSH Schedule |
 | Timer presets | templates; adoption creates independent per-session instances, never fan-out |
 | Custom events | declarative conditions over internal DSH events, time, absence, HTTP poll, webhook; isolated scripts |
-| Manager | Channel-IM / Ayla-Channel; manage switch only while mounted |
+| Manager | Hoarding-Calico / Ayla-Channel; manage switch only while mounted |
 | Session groups | global collections of sessions; one group per session; no session-bound ownership or management role, and no session-bound board permission; group-scoped session tools and targets |
 | UI | `事件 | 定时 | 日志` views, host-level session-group board in the ElyH sidebar, new-conversation group picker; independent of the tool editing mode |
 | Error log | published / queued / delivered / consumed / failed / dropped |
@@ -38,9 +38,9 @@ scripts, internal triggers, and external HTTP/webhook triggers live here.
 
 Session groups are global collections: a group has many sessions and a session belongs to at most one group. There is no session-bound ownership field or management role, and no session-bound board permission.
 
-The ElyH sidebar board is a host-level read-only projection. Its group selector lists every group and only switches the viewed group — it never changes membership; the default is the last opened group, falling back to the first. Editing a session's own DaybreakSentinel events, timers, or rules stays in that session's views, not on the board. Creating a group needs only a name and produces an empty group; rename, add members (search plus multi-select, current members hidden, sessions in another group move over), remove member, and delete group are supported. Deleting a group only ungroups its members and preserves their timers, rules, absence watchers, and logs.
+The ElyH sidebar board is a host-level read-only projection. Its group selector lists every group and only switches the viewed group — it never changes membership; the default is the last opened group, falling back to the first. Editing a session's own Daybreak Sentinel events, timers, or rules stays in that session's views, not on the board. Creating a group needs only a name and produces an empty group; rename, add members (search plus multi-select, current members hidden, sessions in another group move over), remove member, and delete group are supported. Deleting a group only ungroups its members and preserves their timers, rules, absence watchers, and logs.
 
-Board columns are one per member, newest activity first. Each column keeps the latest 100 entries with a load-older page and preserves scroll position when new entries prepend. Entries cover human/external/cross-session/turn input, `time-event` (时间唤醒 for timer/time-rule/absence), `trigger-event` (事件触发 for context subscriptions and generated rule events), `system-input` (系统提示 for prompt-files/time-context/agent instructions, hidden by default behind a toolbar switch), assistant text, `session_send` / `session_create` / `timer_create` / `absence_create` / `event_rule_create` calls, `turn/end`, and `event-created` rows for timer/absence/rule definitions another session created for this session; ordinary tool calls are not entries. Entry-to-entry cubic curves show cross-column data flow. A right-side drawer shows one entry's detail. The bottom of each column optionally shows the next time event (timer, time rule, absence) and the last inbound trigger; rows disappear when absent, and the expanded list contains only enabled subscriptions with trigger above and time below, linking to that session's DaybreakSentinel views.
+Board columns are one per member, newest activity first. Each column keeps the latest 100 entries with a load-older page and preserves scroll position when new entries prepend. Entries cover human/external/cross-session/turn input, `time-event` (时间唤醒 for timer/time-rule/absence), `trigger-event` (事件触发 for context subscriptions and generated rule events), `system-input` (系统提示 for prompt-files/time-context/agent instructions, hidden by default behind a toolbar switch), assistant text, `session_send` / `session_create` / `timer_create` / `absence_create` / `event_rule_create` calls, `turn/end`, and `event-created` rows for timer/absence/rule definitions another session created for this session; ordinary tool calls are not entries. Entry-to-entry cubic curves show cross-column data flow. A right-side drawer shows one entry's detail. The bottom of each column optionally shows the next time event (timer, time rule, absence) and the last inbound trigger; rows disappear when absent, and the expanded list contains only enabled subscriptions with trigger above and time below, linking to that session's Daybreak Sentinel views.
 
 Board APIs: `daybreakSentinel/groupBoard`, `groupBoardCandidates`, `groupBoardEntry`, `groupBoardColumn`, `groupBoardWait`, `boardCreateGroup`, `boardRenameGroup`, `boardDeleteGroup`, `boardAddMembers`, `boardRemoveMember`. No endpoint takes a caller session id. The board does not persist its own data: activity comes from Session logs, and the bounded 50-row event log only supplements pending, failed, and last-trigger state. A monotonic revision plus a held wait drives live refresh; the UI does not poll.
 
@@ -80,7 +80,7 @@ absence, HTTP-poll, and webhook children; `not` accepts one internal child.
 Scripts are async function bodies evaluated in a worker thread with a heap
 ceiling and a wall-clock budget; Node `vm` is used as a language sandbox, not as
 the security boundary. A failing script is recorded on the rule and does not
-fail DaybreakSentinel or other rules. Rule updates are hot-reloaded by re-registering
+fail Daybreak Sentinel or other rules. Rule updates are hot-reloaded by re-registering
 the generated kind and trigger schedule.
 
 HTTP poll rules are denied unless the hostname is in the persistent
@@ -188,11 +188,11 @@ use the same named-subscription model, while the right-side edit button changes
 only the rule definition itself.
 
 Session archive and delete are not exposed: the Host `SessionController` has no
-archive/delete operation, so DaybreakSentinel does not fake one.
+archive/delete operation, so Daybreak Sentinel does not fake one.
 ## Modes
 
 Daybreak Sentinel is a manager, not a standalone source. It has no manage switch.
-Channel-IM and Ayla-Channel may run standalone when this manager is absent; the
+Hoarding-Calico and Ayla-Channel may run standalone when this manager is absent; the
 manage switch only appears while the manager service is available. Modes are
 explicit and mutually exclusive. Session-Communication is merged here and has
 no package or standalone mode.
@@ -218,7 +218,7 @@ stateDir = dshHomePath('daybreak-sentinel')
 file     = daybreak-sentinel-state.json
 ```
 
-The document holds per-session named context subscriptions (multiple per kind), turn/rule subscription records, parameter values, queues, the bounded event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule definitions/runtime, global session groups (`groups` + `sessionGroup`), and persistent Host settings (`httpPollAllowedHosts`, exposed from the `事件` view). Version 1 documents (subscriptions, queues, log) are migrated on read. It is separate from `villv-helix-state.json`. The board adds no persisted state of its own; it reads Session logs for activity and the bounded 50-row event log only for pending, failed, and last-trigger state.
+The document holds per-session named context subscriptions (multiple per kind), turn/rule subscription records, parameter values, queues, the bounded event log, timer instances/presets/absence watchers and `lastSeenByKind`, rule definitions/runtime, global session groups (`groups` + `sessionGroup`), and persistent Host settings (`httpPollAllowedHosts`, exposed from the `事件` view). Version 1 documents (subscriptions, queues, log) are migrated on read. It is separate from `relentless-sword-state.json`. The board adds no persisted state of its own; it reads Session logs for activity and the bounded 50-row event log only for pending, failed, and last-trigger state.
 
 ## Configuration
 

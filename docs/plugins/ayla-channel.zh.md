@@ -38,8 +38,8 @@
 
 - 不实现 Ayla API 客户端（在 CLI 里，只有一份）。
 - 不渲染页面（CLI 的 `render/` 负责）。插件只透传文本与图片附件。
-- 不管理工具可见性（VillV-Helix 的 `tools.restrict()` 负责）。
-- 不管理预设（Mobius-Infinity）。
+- 不管理工具可见性（Relentless-Sword 的 `tools.restrict()` 负责）。
+- 不管理预设（Flawless-Ego）。
 - 不改 Ayla 后端。
 - 不内置推流 / LiveKit：`l start` 只改直播状态，语音房只做文本与成员。
 
@@ -85,7 +85,7 @@ plugins/ayla-channel/
 | `ayla.message` | Ayla 消息 | 私聊 / 群聊消息（文本、图片） | 是 |
 | `ayla.notice` | Ayla 通知 | 好友申请、群邀请、入群申请、帖子回复 | 是 |
 
-注册形状（与 Channel-IM 同款）：
+注册形状（与 Hoarding-Calico 同款）：
 
 ```ts
 daybreakSentinel.registerContextKind({
@@ -151,9 +151,9 @@ ctx.effect(() => ctx.tools.register(defineAylaReadTool(service)), 'ayla-channel:
 中文名交给工具面：
 
 ```ts
-ctx.inject(['villvHelix'], scope => {
-  scope.effect(() => helix.registerToolName('ayla_exec', 'Ayla 操作'), 'ayla-channel: exec name')
-  scope.effect(() => helix.registerToolName('ayla_read', '读取 Ayla 页面'), 'ayla-channel: read name')
+ctx.inject(['relentlessSword'], scope => {
+  scope.effect(() => relentlessSword.registerToolName('ayla_exec', 'Ayla 操作'), 'ayla-channel: exec name')
+  scope.effect(() => relentlessSword.registerToolName('ayla_read', '读取 Ayla 页面'), 'ayla-channel: read name')
 })
 ```
 
@@ -182,7 +182,7 @@ ctx.inject(['villvHelix'], scope => {
 
 默认 **standalone**。Daybreak-Sentinel 出现不自动切 managed；Daybreak-Sentinel 消失不自动切回。
 
-**standalone 投递**：用 session-controller 把事件投进目标会话（与 Channel-IM 同款），
+**standalone 投递**：用 session-controller 把事件投进目标会话（与 Hoarding-Calico 同款），
 带自己的 pending 队列与批次窗口；投递成功才 ack。
 
 **managed**：只注册 kind 与 publish；队列、注入、会话选择都由 Daybreak-Sentinel 负责。

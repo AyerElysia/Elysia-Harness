@@ -4,7 +4,7 @@
  * persistence, and the absence of orchestration or health surfaces.
  *
  * The AgentLoop testkit mounts the real Agent and pre-step waterfall. No
- * VillV-Helix row is mounted, so every assertion is about a standalone gate.
+ * Relentless-Sword row is mounted, so every assertion is about a standalone gate.
  */
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'

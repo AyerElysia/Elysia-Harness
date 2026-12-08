@@ -2,10 +2,10 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@elysium/channel-im": "link:../../../../plugins/channel-im",
+    "@elysium/hoarding-calico": "link:../../../../plugins/hoarding-calico",
     "@elysium/daybreak-sentinel": "link:../../../../plugins/daybreak-sentinel",
-    "@elysium/mobius-infinity": "link:../../../../plugins/mobius-infinity",
-    "@elysium/villv-helix": "link:../../../../plugins/villv-helix",
+    "@elysium/flawless-ego": "link:../../../../plugins/flawless-ego",
+    "@elysium/relentless-sword": "link:../../../../plugins/relentless-sword",
     "@linxin666/dsh-client-ui-skill-explorer": "0.4.20",
     "@linxin666/dsh-remote-web-ui": "0.4.20",
     "@liustack/modsearch": "5.10.14",
@@ -22,9 +22,9 @@
         "dshmarket",
         "@liustack/modsearch",
         "billion-context",
-        "@elysium/villv-helix",
-        "@elysium/channel-im",
-        "@elysium/mobius-infinity",
+        "@elysium/relentless-sword",
+        "@elysium/hoarding-calico",
+        "@elysium/flawless-ego",
         "@linxin666/dsh-client-ui-skill-explorer",
         "@elysium/daybreak-sentinel"
       ]

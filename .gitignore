@@ -213,10 +213,10 @@ archive/breeze-realtime-review/results/
 .playwright-mcp/
 
 # Orchestration and preset documents are per-home runtime state.
-homes/*/villv-helix/
-homes/*/mobius-infinity/
+homes/*/relentless-sword/
+homes/*/flawless-ego/
 homes/*/daybreak-sentinel/
-homes/*/channel-im/
+homes/*/hoarding-calico/
 # Legacy state kept only for migration/reference.
 homes/*/capability-core/
 homes/*/capability-host/

@@ -1,5 +1,5 @@
 /* Daybreak Sentinel panel. Tokens only: no literal colors. Same visual language as
-   the VillV-Helix tool panel, so the two conversation views read as one row. */
+   the Relentless-Sword tool panel, so the two conversation views read as one row. */
 .shell {
   display: flex;
   flex-direction: column;

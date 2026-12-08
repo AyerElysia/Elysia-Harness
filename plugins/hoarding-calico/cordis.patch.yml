@@ -1,0 +1,12 @@
+# ElyH IM channels: one bundle row owning the Host service and the settings page.
+#
+# Feishu, KOOK, and QQ(NapCat) inbound messages share one normalized event
+# pipeline and one channel_reply tool. managed mode registers three DaybreakSentinel
+# kinds; standalone mode keeps its own subscriptions, pending queue, and DSH
+# session delivery. Secrets live in ctx.credentials, never in this config.
+- insert:
+    - id: elysia-hoarding-calico
+      name: '@elysium/hoarding-calico'
+      config:
+        stateDir: !!js dshHomePath('hoarding-calico')
+        replyApproval: false

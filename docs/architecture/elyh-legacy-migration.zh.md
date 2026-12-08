@@ -166,5 +166,5 @@ plugins/
 - 是否有独立的 Event Adapter；
 - 是否只使用 Service 而不创建私有 Session；
 - 是否有明确的工具面 / Gate 归属；
-- 是否能在不加载 Helix 时运行；
+- 是否能在不加载 Relentless-Sword 时运行；
 - 是否能在卸载后清理监听器、工具、定时器和存储句柄。

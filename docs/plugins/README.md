@@ -11,10 +11,10 @@
 
 | 插件 | 包名 | 当前状态 | 角色 | 管理插件 | 支持 standalone |
 |---|---|---|---|---|---|
-| [VillV-Helix](villv-helix.zh.md) | `@elysium/villv-helix` | 当前启用 | 工具面 / 门禁 / 工具面板 / 会话工具查看与修改 | 无 | 否 |
+| [Relentless-Sword](relentless-sword.zh.md) | `@elysium/relentless-sword` | 当前启用 | 工具面 / 门禁 / 工具面板 / 会话工具查看与修改 | 无 | 否 |
 | [Daybreak-Sentinel](daybreak-sentinel.zh.md) | `@elysium/daybreak-sentinel` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
-| [Mobius-Infinity](mobius-infinity.zh.md) | `@elysium/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
-| [Channel-IM](channel-im.zh.md) | `@elysium/channel-im` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
+| [Flawless-Ego](flawless-ego.zh.md) | `@elysium/flawless-ego` | 当前启用 | 预设管理 | 无 | 否 |
+| [Hoarding-Calico](hoarding-calico.zh.md) | `@elysium/hoarding-calico` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
 | [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla CLI 接入：两个工具 + 入站事件 + 设置页（CLI 走 `vendor/ayla-cli` submodule） | Daybreak-Sentinel | 是 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
@@ -22,30 +22,30 @@
 “规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
 Event-Scripts 不再安装为独立包。
 
-Channel-IM v1 子文档：[需求文档](channel-im-requirements.zh.md)、[开发文档](channel-im-development.zh.md)、[验收文档](channel-im-acceptance.zh.md)。
+Hoarding-Calico v1 子文档：[需求文档](hoarding-calico-requirements.zh.md)、[开发文档](hoarding-calico-development.zh.md)、[验收文档](hoarding-calico-acceptance.zh.md)。
 
 ## 2. 三层事件模型
 
 ```text
 第一层：独立外部插件事件
-  Channel-IM / Ayla-Channel
+  Hoarding-Calico / Ayla-Channel
   → 多会话订阅
 
-第二层：DaybreakSentinel 自定义事件
+第二层：Daybreak Sentinel 自定义事件
   模板 / 脚本 / 内部和外部触发
   → 多会话订阅
 
-第三层：DaybreakSentinel 时间事件
+第三层：Daybreak Sentinel 时间事件
   timer / timer preset / absence
   → 注入 owner 会话
   → 不订阅
 ```
 
-DaybreakSentinel 自己同时承载第二层和第三层，并承载会话通信、会话创建和
+Daybreak Sentinel 自己同时承载第二层和第三层，并承载会话通信、会话创建和
 会话群组。`session_create` 与人类新建会话一样选择预设、工作区、标题和宿主支持的模型配置，
-但只能在当前会话群组内创建。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
+但只能在当前会话群组内创建。Hoarding-Calico、Ayla-Channel 是仅有的独立外部源插件。
 
-Ayla-Channel 与 Channel-IM 的区别：它不自带 API 客户端，而是启动 `vendor/ayla-cli`
+Ayla-Channel 与 Hoarding-Calico 的区别：它不自带 API 客户端，而是启动 `vendor/ayla-cli`
 （独立仓库 `Ayla-cli` 的 submodule）的两个子进程（`ayla mcp` 提供工具、
 `ayla watch --json` 提供事件）。CLI 与插件分属两个仓库，靠 submodule 指针与
 启动时的版本自检对齐。
@@ -134,11 +134,11 @@ Client 不能靠“包是否安装”猜测 manager 是否运行。
 ## 5. 当前谁管理谁
 
 ```text
-VillV-Helix
+Relentless-Sword
   管理工具面；不管理事件源。
   没有 manage 开关。
 
-Mobius-Infinity
+Flawless-Ego
   管理预设；不管理事件源。
   没有 manage 开关。
 
@@ -148,7 +148,7 @@ Daybreak-Sentinel
   是所有支持 standalone 的外部事件源的对应 manager。
   它自身不显示 manage 开关。
 
-Channel-IM / Ayla-Channel
+Hoarding-Calico / Ayla-Channel
   manager = Daybreak-Sentinel
   standalone = 自己的入站订阅与投递
 ```

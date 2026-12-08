@@ -51,7 +51,7 @@
 
 - 本插件自己的 Host 状态与自己的 Web 页面，必须同包。
 - 不要为了“以后可能复用”提前拆包；出现第二个真正独立的消费者时再评估。
-- `villv-helix` 是一个完整的 Host + Client 编排插件，不是外部 core 的消费者。
+- `relentless-sword` 是一个完整的 Host + Client 编排插件，不是外部 core 的消费者。
 
 ### 2.1 Elysium 主题插件命名
 
@@ -68,25 +68,25 @@
 
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
-| **Elysium/VillV-Helix** | `@elysium/villv-helix` / `villv-helix` | `plugins/villv-helix/` | 工具面 / 门禁 |
+| **Elysium/Relentless-Sword** | `@elysium/relentless-sword` / `relentless-sword` | `plugins/relentless-sword/` | 工具面 / 门禁 |
 | **Elysium/Daybreak-Sentinel** | `@elysium/daybreak-sentinel` / `daybreak-sentinel` | `plugins/daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
-| **Elysium/Mobius-Infinity** | `@elysium/mobius-infinity` / `mobius-infinity` | `plugins/mobius-infinity/` | 预设管理 |
+| **Elysium/Flawless-Ego** | `@elysium/flawless-ego` / `flawless-ego` | `plugins/flawless-ego/` | 预设管理 |
 
 规则的边界：
 
 - 显示名使用角色与刻印的品牌写法；包名和 id 使用小写、连字符。
-- 官方英文拼写可以与显示名不同：Vill-V of Helix、Mobius / Infinity；显示名由产品决定。
+- 官方英文拼写可以与显示名不同：Relentless Sword、Flawless Ego；显示名由产品决定。
 - 主题命名只用于 Elysium 系列；普通功能插件仍可使用功能性名字。
 - 同一插件不能在文档、包名、插件 id 之间混用旧名字。
 
 预设管理插件也按主题命名：
 
 ```text
-显示名：Elysium/Mobius-Infinity
-中文名：梅比乌斯 · 无限
-包名：@elysium/mobius-infinity
-插件 id：mobius-infinity
-目录：plugins/mobius-infinity/
+显示名：Elysium/Flawless-Ego
+中文名：无瑕之人
+包名：@elysium/flawless-ego
+插件 id：flawless-ego
+目录：plugins/flawless-ego/
 ```
 
 它保留预设管理职责，但**不再提供“为模型全局注入预设管理工具”开关**。
@@ -308,18 +308,18 @@ export function apply(ctx: Context): void {
 - 工具插件**不提供** `global` 配置，不提供“为模型全局注入……”开关，不读写全局工具状态。
 - 不做“注册/注销”式开关；工具在插件挂载时注册，在卸载时 dispose。
 - 不依赖编排插件也能工作；编排插件不在时，工具就是正常全局工具。
-- 不把工具注册到 `villv-helix` 的 catalog；编排插件只“拉取”实际工具，不接收工具推送。
+- 不把工具注册到 `relentless-sword` 的 catalog；编排插件只“拉取”实际工具，不接收工具推送。
 - 同一个工具名只能有一条注册路径。
 
 ### 6.2 作用域
 
-| 方式 | 适用 | Helix 行为 |
+| 方式 | 适用 | Relentless-Sword 行为 |
 |---|---|---|
 | 全局 `ctx.tools.register()` | 普通工具；所有普通会话可见 | 可由会话 enabled set / `tools.restrict()` 控制 |
 | 官方预设静态工具 | 预设行注册的工具 | `origin: static`、`locked: true`，不可关闭 |
 | 自定义预设静态工具 | 自定义预设行注册的同名工具 | 不重复注册；执行前按 session enabled set 门禁 |
-| Helix 挂载的扩展工具 | 会话需要时才挂载的工具套件 | 声明保持稳定；未启用执行返回 `UNKNOWN_TOOL` |
-| 预设 / Agent 行内注册的非特殊工具 | 只属于该预设或 Agent 的工具 | Helix 默认只展示；没有执行门禁时不承诺可关闭 |
+| Relentless-Sword 挂载的扩展工具 | 会话需要时才挂载的工具套件 | 声明保持稳定；未启用执行返回 `UNKNOWN_TOOL` |
+| 预设 / Agent 行内注册的非特殊工具 | 只属于该预设或 Agent 的工具 | Relentless-Sword 默认只展示；没有执行门禁时不承诺可关闭 |
 
 如果需要“只在某个预设出现”，就在该预设行挂载工具，不要做插件级开关。
 
@@ -334,9 +334,9 @@ export function apply(ctx: Context): void {
 
 实现边界：
 
-- 全局工具由 `tools.restrict()` 隐藏还是保留 schema，取决于当前实现；Helix 的扩展工具不得靠注销定义来关闭。
-- 官方预设静态工具由预设拥有，Helix 不能也不应该关闭。
-- 自定义预设静态工具由预设实现执行，Helix 只加 `tools/pre-execute` 门禁。
+- 全局工具由 `tools.restrict()` 隐藏还是保留 schema，取决于当前实现；Relentless-Sword 的扩展工具不得靠注销定义来关闭。
+- 官方预设静态工具由预设拥有，Relentless-Sword 不能也不应该关闭。
+- 自定义预设静态工具由预设实现执行，Relentless-Sword 只加 `tools/pre-execute` 门禁。
 - 静态工具与动态工具同名时，必须选择一条注册路径，不能重复注册同名工具。
 
 ### 6.4 中文显示名
@@ -352,12 +352,12 @@ export function apply(ctx: Context): void {
 工具插件可选地调用编排插件的**纯显示元数据**接口：
 
 ```ts
-ctx.inject(['villvHelix'], scope => {
-  const helix = scope.get('villvHelix')
-  if (helix === undefined) return
+ctx.inject(['relentlessSword'], scope => {
+  const relentlessSword = scope.get('relentlessSword')
+  if (relentlessSword === undefined) return
 
   scope.effect(
-    () => helix.registerToolName('<domain>_<action>', '中文动作名'),
+    () => relentlessSword.registerToolName('<domain>_<action>', '中文动作名'),
     'elysia-<name>.tool-name',
   )
 })
@@ -458,19 +458,19 @@ await ctx.daybreakSentinel.publish({
 第一层：独立外部插件事件
   → 注册 kind、发布、多会话订阅
 
-第二层：DaybreakSentinel 自定义事件
+第二层：Daybreak Sentinel 自定义事件
   → 模板/脚本/内部与外部触发
   → 多会话订阅
 
-第三层：DaybreakSentinel 时间事件
+第三层：Daybreak Sentinel 时间事件
   → timer / timer preset / absence
   → owner 会话
   → 不订阅
 ```
 
-- Event-Scripts 和 Session-Communication 已合并到 DaybreakSentinel，不再是独立包。
+- Event-Scripts 和 Session-Communication 已合并到 Daybreak Sentinel，不再是独立包。
 - 纯时间事件使用 timer 工具，复杂条件使用 event rule 工具。
-- 原生 DSH Schedule 不作为 ElyH 时间源，也不在 DaybreakSentinel 中拦截。
+- 原生 DSH Schedule 不作为 ElyH 时间源，也不在 Daybreak Sentinel 中拦截。
 - 时间引擎使用通用 RRULE / 时区库，支持到秒。
 - 会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；详见 [ElyH 会话群组](elyh-session-groups.zh.md)。
 
@@ -485,24 +485,24 @@ Event Adapter 只做适配，不拥有 Agent 生命周期：
 - 一个 Event Adapter 没有 Daybreak Sentinel 时也要能明确降级：不注册私有总线伪装成可订阅上下文。
 - 事件 `params` 与 `content` 必须可 JSON 序列化；外部附件只保存引用，不把字节复制进上下文。
 
-## 8. 编排插件规范：Elysium/VillV-Helix
+## 8. 编排插件规范：Elysium/Relentless-Sword
 
 ### 8.1 身份
 
 ```text
-显示名：Elysium/VillV-Helix
-中文名：维尔薇 · 螺旋
-Official identity：Vill-V of Helix
-English package：@elysium/villv-helix
-Plugin id：villv-helix
-目录：plugins/villv-helix/
+显示名：Elysium/Relentless-Sword
+中文名：无烬之剑
+Official identity：Relentless Sword
+English package：@elysium/relentless-sword
+Plugin id：relentless-sword
+目录：plugins/relentless-sword/
 ```
 
-官方英文写法是 **Vill-V of Helix**；显示名使用 **Elysium/VillV-Helix**，包名使用小写 `@elysium/villv-helix`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
+官方英文写法是 **Relentless Sword**；显示名使用 **Elysium/Relentless-Sword**，包名使用小写 `@elysium/relentless-sword`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
 
 ### 8.2 一个包
 
-`@elysium/villv-helix` 是**一个插件包**：
+`@elysium/relentless-sword` 是**一个插件包**：
 
 ```text
 src/index.ts        Host：会话模式、工具限制、预设预览数据
@@ -523,7 +523,7 @@ src/client/*        工具/预设视图、模式胶囊
 
 ### 8.4 顶部视图
 
-不换排、不加第二排。Helix 只注册两个原生 Conversation view：
+不换排、不加第二排。Relentless-Sword 只注册两个原生 Conversation view：
 
 ```text
 工具 | 预设
@@ -542,16 +542,16 @@ Daybreak Sentinel 独立注册：
 ```
 
 - Daybreak Sentinel 的视图无条件注册，不受工具编辑模式管理。
-- 工具编辑模式关闭时，Helix 用客户端标签标记隐藏 `工具 | 预设`，而不是隐藏 Daybreak Sentinel 标签。
+- 工具编辑模式关闭时，Relentless-Sword 用客户端标签标记隐藏 `工具 | 预设`，而不是隐藏 Daybreak Sentinel 标签。
 - 窄屏时横向滚动，不折行。
-- 不在 Helix 中插入 Daybreak Sentinel 的标签、健康页或上下文状态。
+- 不在 Relentless-Sword 中插入 Daybreak Sentinel 的标签、健康页或上下文状态。
 
 ### 8.5 各视图职责
 
 | 视图 | 归属 | 职责 |
 |---|---|---|
-| 工具 | Helix | 当前会话全局工具的实际状态；只写 session 限制 |
-| 预设 | Helix | 当前预设的工具面、系统提示词、注入的提示词文件预览；只读 |
+| 工具 | Relentless-Sword | 当前会话全局工具的实际状态；只写 session 限制 |
+| 预设 | Relentless-Sword | 当前预设的工具面、系统提示词、注入的提示词文件预览；只读 |
 | 事件 | Daybreak Sentinel | 当前会话的上下文事件订阅、订阅参数、自定义事件规则 |
 | 定时 | Daybreak Sentinel | 当前会话 timer、timer preset、absence |
 | 日志 | Daybreak Sentinel | 当前会话的上下文注入日志 |
@@ -563,7 +563,7 @@ Daybreak Sentinel 独立注册：
 - 工具注册/注销时监听 `tools/change` 并重算；录制失败不能阻断模型调用。
 - **官方预设静态工具**：`origin: static`、`locked: true`；`setTool` 返回 `TOOL_STATIC_LOCKED`，不安装可关闭门禁。
 - **自定义预设静态工具**：不重复注册同名工具；登记为预设 static，并用 `tools/pre-execute` 按 session enabled set 放行/拒绝。关闭时 schema 仍在，执行返回 `UNKNOWN_TOOL`。自定义预设中与特殊工具同名的行仍是可切换的特殊工具，不进入锁定静态卡；只有官方预设的专属静态工具锁定。
-- **Helix 挂载的扩展工具**：在会话 context 中挂载，声明保持稳定；未启用执行返回 `UNKNOWN_TOOL`。
+- **Relentless-Sword 挂载的扩展工具**：在会话 context 中挂载，声明保持稳定；未启用执行返回 `UNKNOWN_TOOL`。
 - **模型查看/修改会话工具**：`session_tools_list` / `session_tools_update` 是普通全局注册，带 step-time `when`；只有调用会话开启工具编辑模式并显式启用时才可见、可调用。修改范围必须与目标会话“工具”页共用同一投影，只接受页面中开关可操作的动态行；整批校验后单次提交，任一越界即整批拒绝。
 - `tools.restrict()` 只处理 global 工具；不能撤销预设/Agent scope 的注册。对自定义静态工具，门禁是唯一正确的执行边界。
 - 默认编排会话关闭所有扩展工具，只保留预设静态工具；用户按 session 放行。
@@ -590,7 +590,7 @@ Daybreak Sentinel 独立注册：
 
 ### 8.9 Daybreak-Sentinel 独立包
 
-`@elysium/daybreak-sentinel` 是上下文事件平台，不属于 Helix：
+`@elysium/daybreak-sentinel` 是上下文事件平台，不属于 Relentless-Sword：
 
 - Remote：`daybreakSentinel/list`、`daybreakSentinel/setContext`，以及 timer/rule/session/group 接口；
 - 管理通用 envelope：`source`/可选 `origin`、`params`、已准入 `content`、`causationId`；
@@ -603,7 +603,7 @@ Daybreak Sentinel 独立注册：
 - 拥有会话群组数据和群组管理页；无群组会话不显示 Daybreak Sentinel 三视图；
 - 不使用、不导入或不拦截原生 DSH Schedule；
 - 没有 `status`、健康页或健康计数；
-- 不读取 Helix 的 `orchestrated`；
+- 不读取 Relentless-Sword 的 `orchestrated`；
 - 订阅、队列、TTL、dedupe、按 kind 背压、日志独立持久化到 `daybreak-sentinel-state.json`；
 - 默认 `batchMs = 1200`、`maxWaitMs = 5000`；忙时只排队，空闲时合并唤醒；
 - 事件注入在 `agent/pre-step`，不创建 DSH 官方 Agent 群组；
@@ -631,7 +631,7 @@ Daybreak Sentinel 独立注册：
 Event Adapter 至少覆盖：
 
 - 入站事件被适配成正确的输入或上下文；
-- 没有 Helix 时明确降级，不伪造私有总线；
+- 没有 Relentless-Sword 时明确降级，不伪造私有总线；
 - 监听器、队列、定时器、索引在卸载后清理；
 - 外部附件只保留引用，不复制字节。
 
@@ -645,7 +645,7 @@ Event Adapter 至少覆盖：
 - `tools/change` 后新工具进入控制；
 - 编排会话初始只保留预设静态工具；
 - session 放行/关闭正确；
-- Helix 只注册工具/预设视图；
+- Relentless-Sword 只注册工具/预设视图；
 - Daybreak Sentinel 的事件/定时/日志视图在工具编辑模式开启/关闭时都可用；
 - 预设预览按 session 取数；
 - 切换模式不新开会话；

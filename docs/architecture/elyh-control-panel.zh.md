@@ -1,11 +1,11 @@
 # ElyH 工具面与控制面板
 
-> 状态：2026-11-26。当前实现是 `@elysium/villv-helix`，不再是 `capability-core` + `capability-panel` 的共享 core 方案。
+> 状态：2026-11-26。当前实现是 `@elysium/relentless-sword`，不再是 `capability-core` + `capability-panel` 的共享 core 方案。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 
 ## 1. 职责
 
-`@elysium/villv-helix` 是**会话级工具面、执行门禁和工具面板**。
+`@elysium/relentless-sword` 是**会话级工具面、执行门禁和工具面板**。
 
 它不是：
 
@@ -15,7 +15,7 @@
 - 预设管理器；
 - 上下文事件管理器（已拆到 `@elysium/daybreak-sentinel`）。
 
-它不注册 `send_text`、`send_voice`、`session_*` 等业务工具。业务工具由各自的 Tool Provider 注册；Helix 只负责当前会话的可见性与执行门禁。
+它不注册 `send_text`、`send_voice`、`session_*` 等业务工具。业务工具由各自的 Tool Provider 注册；Relentless-Sword 只负责当前会话的可见性与执行门禁。
 
 ## 2. 工具面模型
 
@@ -37,15 +37,15 @@ locked: true
 
 由自定义预设注册了同名工具：
 
-- Helix 不再注册一份同名动态工具；
+- Relentless-Sword 不再注册一份同名动态工具；
 - 通过 `tools/pre-execute` 按 session enabled set 放行；
 - 关闭时 schema 仍然存在，执行返回 `UNKNOWN_TOOL`；
 - 面板把可切换行放在上方，下方不重复显示锁定副本；
 - **只有官方预设**的预设专属静态工具进入锁定卡；自定义预设里与特殊工具同名的行仍可切换，不冒充锁定项。
 
-### 2.3 Helix 挂载的扩展工具
+### 2.3 Relentless-Sword 挂载的扩展工具
 
-Helix 可以为当前 session 挂载工具套件，例如：
+Relentless-Sword 可以为当前 session 挂载工具套件，例如：
 
 ```text
 read / write / edit / read_image
@@ -66,10 +66,10 @@ plugin_market / plugin_manager
 
 ### 2.4 模型可见工具面
 
-Helix 在每个模型的 runtime context 中注入完整工具面，而不是仅注入特殊工具：
+Relentless-Sword 在每个模型的 runtime context 中注入完整工具面，而不是仅注入特殊工具：
 
 ```text
-[VillV-Helix 工具面]
+[Relentless-Sword 工具面]
 工具编辑模式：开启 / 关闭（当前生效的是默认工具面）
 已启用：所有当前可执行的工具
 未启用/不可用：所有未启用或不可用的工具
@@ -78,8 +78,8 @@ Helix 在每个模型的 runtime context 中注入完整工具面，而不是仅
 本轮移除工具：...
 ```
 
-- 开启工具编辑模式时，包含全局工具、预设静态工具和 Helix 扩展工具；
-- 关闭工具编辑模式时，注入默认工具面，明确告诉模型当前没有 Helix 扩展挂载；
+- 开启工具编辑模式时，包含全局工具、预设静态工具和 Relentless-Sword 扩展工具；
+- 关闭工具编辑模式时，注入默认工具面，明确告诉模型当前没有 Relentless-Sword 扩展挂载；
 - 工具列表变化时，相对上一次注入列出新增和移除；
 - 工具启用状态变化不冒充“新增/移除”。
 
@@ -96,7 +96,7 @@ Helix 在每个模型的 runtime context 中注入完整工具面，而不是仅
 
 ## 3. 顶部视图
 
-Helix 只注册两个原生 Conversation view：
+Relentless-Sword 只注册两个原生 Conversation view：
 
 ```text
 工具 | 预设
@@ -122,7 +122,7 @@ Helix 只注册两个原生 Conversation view：
 ## 4. 工具标签
 
 - 全局工具按显示分组；
-- 当前会话的 enabled set 保存在 `villv-helix-state.json`；
+- 当前会话的 enabled set 保存在 `relentless-sword-state.json`；
 - 静态工具锁定分组在动态工具下方；
 - 批量选择、草稿、保存、工具组预设；
 - 同名静态行与动态行只显示一个可操作行。
@@ -131,7 +131,7 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 
 ## 5. 上下文事件（已拆分）
 
-上下文订阅、队列、注入日志不再属于 Helix。
+上下文订阅、队列、注入日志不再属于 Relentless-Sword。
 
 由 `@elysium/daybreak-sentinel` 提供：
 
@@ -142,7 +142,7 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 
 完整说明见 [Daybreak Sentinel](elyh-daybreak-sentinel.zh.md)。
 
-健康统计已删除：Helix 和 Daybreak Sentinel 都不再提供 `status` / 健康页。
+健康统计已删除：Relentless-Sword 和 Daybreak Sentinel 都不再提供 `status` / 健康页。
 
 ## 6. 预设标签
 
@@ -153,12 +153,12 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 - 预设引用的提示词文件；
 - 提示词文件内容预览。
 
-不在此页编辑预设、提示词或文件。预设管理属于 `@elysium/mobius-infinity`。
+不在此页编辑预设、提示词或文件。预设管理属于 `@elysium/flawless-ego`。
 
 ## 7. 状态与边界
 
-- 状态目录：`dshHomePath('villv-helix')`；
-- 文档：`villv-helix-state.json`，只含工具面、编排状态和工具组预设；
+- 状态目录：`dshHomePath('relentless-sword')`；
+- 文档：`relentless-sword-state.json`，只含工具面、编排状态和工具组预设；
 - 旧的 `contexts` / `events` / `queues` 字段读取时忽略，不迁移；
 - 工具组预设是共享库，应用目标按 session；
 - 面板刷新由自身写入、跨面板事件和页面可见性触发，不轮询。
@@ -174,4 +174,4 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 - 模式切换只影响下一步，不新开 session；
 - 卸载后恢复所有 restriction、监听器和 slot。
 
-当前实现与 `@elysium/villv-helix` 的源码、测试和 README 为准。
+当前实现与 `@elysium/relentless-sword` 的源码、测试和 README 为准。

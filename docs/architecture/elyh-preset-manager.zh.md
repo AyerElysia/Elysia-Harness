@@ -1,12 +1,12 @@
 # ElyH 预设管理
 
-> 状态：2026-11-26。当前实现是 `@elysium/mobius-infinity`，旧 `preset-manager` 与
+> 状态：2026-11-26。当前实现是 `@elysium/flawless-ego`，旧 `preset-manager` 与
 > `capability-core` 组合已归档。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 
 ## 1. 职责
 
-`@elysium/mobius-infinity` 管理：
+`@elysium/flawless-ego` 管理：
 
 - Agent preset 元数据；
 - 提示词文件（SOUL / USER / MEMORY 等）；
@@ -76,17 +76,17 @@
 
 ## 4. 当前会话工具面
 
-预设负责**组合**，Helix 负责**当前会话的工具面**。
+预设负责**组合**，Relentless-Sword 负责**当前会话的工具面**。
 
 ```text
 preset
   → 静态工具注册在该 preset/agent scope
-  → Helix 识别 official preset 时锁定
-  → 自定义预设的同名特殊工具由 Helix 加执行门禁
-  → 扩展工具由 Helix 在会话内挂载
+  → Relentless-Sword 识别 official preset 时锁定
+  → 自定义预设的同名特殊工具由 Relentless-Sword 加执行门禁
+  → 扩展工具由 Relentless-Sword 在会话内挂载
 ```
 
-- 官方预设静态工具不能由 Helix 关闭。
+- 官方预设静态工具不能由 Relentless-Sword 关闭。
 - 自定义预设的静态特殊工具可开关，关闭后 schema 保留、执行 `UNKNOWN_TOOL`。
 - 预设本身不维护“全局注入开关”。
 
@@ -124,7 +124,7 @@ preset
 
 ## 7. 持久化与边界
 
-- 状态目录使用 `dshHomePath('mobius-infinity')`；
+- 状态目录使用 `dshHomePath('flawless-ego')`；
 - 预设文档与注册表分开；
 - 删除只删除 manager 自己的记录，不删除外部注册的预设；
 - 删除前检查所有记录该预设的会话，离线/已持久化会话与已归档会话同样阻止删除；
@@ -142,4 +142,4 @@ preset
 - 预设删除后无残留文件、监听器或 row；
 - 不影响当前已存在 Session 的 preset/header。
 
-当前实现细节以 `plugins/mobius-infinity/README.md` 和源码为准。
+当前实现细节以 `plugins/flawless-ego/README.md` 和源码为准。

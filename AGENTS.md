@@ -59,14 +59,14 @@ Non-negotiable invariants from that spec:
   `ctx.tools.register()` at mount and dispose at unmount. They do **not** expose
   a `global` switch, do not maintain a private enabled state, and do not need
   the orchestrator to function.
-- **The orchestrator is one plugin.** **Elysium/VillV-Helix** (`@elysium/villv-helix`)
+- **The orchestrator is one plugin.** **Elysium/Relentless-Sword** (`@elysium/relentless-sword`)
   owns the session tool face in one Host + Client package. It pulls actual tool
   definitions, applies per-session `tools.restrict()` masks to global tools,
   locks official preset static tools, gates custom preset static tools through
   `tools/pre-execute`, and renders the tool/preset views. It has no external
   core dependency. Context events are owned by `@elysium/daybreak-sentinel`, not by
-  Helix.
-- **Preset management is Elysium/Mobius-Infinity.** `@elysium/mobius-infinity`
+  Relentless-Sword.
+- **Preset management is Elysium/Flawless-Ego.** `@elysium/flawless-ego`
   keeps preset management, but no longer exposes a “模型全局注入” switch.
 - **No "conscious mind" or "subconscious" plugin types.** Those are product
   narratives. Split old implementations into Tool Provider, Event Adapter,
@@ -96,7 +96,7 @@ Non-negotiable invariants from that spec:
   A provider without Daybreak Sentinel must degrade explicitly, not invent a private
   bus the UI cannot see.
 - **No plugin-level global injection switches.** The session tool face in
-  VillV-Helix is the only place that changes tool visibility. Do not reintroduce
+  Relentless-Sword is the only place that changes tool visibility. Do not reintroduce
   “为模型全局注入……” switches or a core/catalog state machine.
 
 - **Standalone switches require a mounted manager.** A standalone-capable

@@ -3,7 +3,7 @@
 # The gate owns provider-registered context kinds, the generic context-event
 # envelope (origin/params/content/causation), per-session subscriptions,
 # per-session queues, TTL/dedupe/per-kind backpressure, and one merged snapshot
-# injected before each step. It is independent of VillV-Helix and of session
+# injected before each step. It is independent of Relentless-Sword and of session
 # orchestration mode: every live Agent gets the pre-step listener, and passive
 # events never open a turn.
 #

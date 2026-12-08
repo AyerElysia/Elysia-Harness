@@ -119,26 +119,26 @@ Event Adapter 可以是：
 | 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
-| 包 | `@elysium/villv-helix`、`@elysium/daybreak-sentinel`、`@elysium/mobius-infinity` | 当前启用 |
+| 包 | `@elysium/relentless-sword`、`@elysium/daybreak-sentinel`、`@elysium/flawless-ego` | 当前启用 |
 
 这三个包职责分离：
 
 ```text
-VillV-Helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
+Relentless-Sword      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
 Daybreak-Sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
-Mobius-Infinity  预设组合 / 预设 UI
+Flawless-Ego  预设组合 / 预设 UI
 ```
 
-Daybreak Sentinel 是上下文事件平台，独立于 Helix 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
+Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
 
 ## 4. 当前运行态
 
 当前 Web profile 实际挂载的 ElyH 插件：
 
 ```text
-@elysium/villv-helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
+@elysium/relentless-sword      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
 @elysium/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
-@elysium/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
+@elysium/flawless-ego  预设组合 / preset_list / preset_create / 预设 UI
 ```
 
 当前**没有**挂载：
@@ -152,12 +152,12 @@ Daybreak Sentinel 是上下文事件平台，独立于 Helix 的工具编辑模�
 
 以上能力只在旧归档实现中存在，不能把旧插件当作当前运行组件描述。
 
-会话群组、Session 工具和会话创建已由 DaybreakSentinel 实现。
+会话群组、Session 工具和会话创建已由 Daybreak Sentinel 实现。
 第三方插件（插件市场、ModSearch、技能中心、远程 UI 等）属于独立扩展，不归 ElyH 核心架构所有。
 
 ## 5. 工具面语义
 
-工具面由 `@elysium/villv-helix` 管理，分为：
+工具面由 `@elysium/relentless-sword` 管理，分为：
 
 ### 官方预设静态工具
 
@@ -166,19 +166,19 @@ Daybreak Sentinel 是上下文事件平台，独立于 Helix 的工具编辑模�
 - `locked: true`；
 - UI 显示在工具列表下方；
 - `setTool` 拒绝，返回 `TOOL_STATIC_LOCKED`；
-- 不可通过 Helix 关闭。
+- 不可通过 Relentless-Sword 关闭。
 
 ### 自定义预设静态工具
 
 - 预设行注册了同名工具；
-- Helix 不重复注册同名工具；
+- Relentless-Sword 不重复注册同名工具；
 - 通过 `tools/pre-execute` 做会话级门禁；
 - 关闭后仍在 schema，执行返回 `UNKNOWN_TOOL`；
 - UI 将其显示为上方可开关项，下方不重复显示。
 
 ### 扩展工具
 
-- Helix 在会话 context 中挂载；
+- Relentless-Sword 在会话 context 中挂载；
 - 未启用时仍保留声明；
 - 执行门禁拒绝，返回 `UNKNOWN_TOOL`；
 - 启用时正常执行。
@@ -219,12 +219,12 @@ Daybreak Sentinel 是上下文事件平台，独立于 Helix 的工具编辑模�
 - 第三层：内置时间引擎，支持相对/绝对/重复/秒级/absence 和 timer preset；
 - 时间事件属于创建它的会话，不订阅；
 - 内置 Session 工具、turn 订阅、`session_create` 和会话群组；
-- 会话群组是跨会话事件/消息/turn 的唯一作用域；无群组会话不显示三个 DaybreakSentinel 标签；
+- 会话群组是跨会话事件/消息/turn 的唯一作用域；无群组会话不显示三个 Daybreak Sentinel 标签；
 - 视图为 `事件 | 定时 | 日志`；完整顺序是 `工具 | 预设 | 事件 | 定时 | 日志`。
 
-Daybreak Sentinel 不实现渠道协议、外部附件下载或原生 Schedule 拦截；它自己承载 Session 工具、turn 订阅、会话创建和会话群组，不依赖 Helix 的工具编辑模式。
+Daybreak Sentinel 不实现渠道协议、外部附件下载或原生 Schedule 拦截；它自己承载 Session 工具、turn 订阅、会话创建和会话群组，不依赖 Relentless-Sword 的工具编辑模式。
 
-健康统计已删除：Helix 与 Daybreak Sentinel 都不再提供健康页或 `status` 计数接口。
+健康统计已删除：Relentless-Sword 与 Daybreak Sentinel 都不再提供健康页或 `status` 计数接口。
 
 ## 7. 旧实现如何映射
 

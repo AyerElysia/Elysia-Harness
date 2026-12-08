@@ -3,7 +3,7 @@
  *
  * It owns provider registration, publication, subscriptions, the panel
  * snapshot, the per-session time engine, and the merged custom-event rule
- * engine. It is independent of VillV-Helix and of its tool editing mode. The
+ * engine. It is independent of Relentless-Sword and of its tool editing mode. The
  * delivery bus attaches to every live Agent through a global pre-step
  * listener; there is no enable flag and no per-session mode check.
  *

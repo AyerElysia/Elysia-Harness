@@ -35,7 +35,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 
 ## 2. 当前运行组件
 
-### `@elysium/villv-helix`
+### `@elysium/relentless-sword`
 
 - **职责**：会话级工具面、门禁、工具面板
 - **不是**：工具提供者、会话创建者、主意识插件
@@ -44,7 +44,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
   - 区分静态工具 / 动态扩展工具；
   - 对官方预设静态工具锁定；
   - 对自定义预设静态工具做执行门禁；
-  - 对 Helix 挂载的扩展工具做启用集合；
+  - 对 Relentless-Sword 挂载的扩展工具做启用集合；
   - 未启用时保留 schema，执行返回 `UNKNOWN_TOOL`；
   - 提供工具面板与工具编辑模式胶囊。
 - **不会做**：
@@ -60,14 +60,14 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 - **模型工具**：`timer_create`、`absence_create`、`event_rule_create`、`event_rule_test`、`session_create`、`session_list`、`session_send`、`context_list`、`context_cancel`（其余能力由 UI/Remote 承接）
 - **Remote**：`daybreakSentinel/list`、`daybreakSentinel/setContext`，以及时间/事件规则/会话群组接口
 - **不是**：工具面、预设、健康面板
-- **边界**：独立于 Helix 和工具编辑模式；作为 Channel-IM、Ayla-Channel 的 manager，但不实现这些外部源插件；Event-Scripts 和 Session-Communication 已合并进来。
+- **边界**：独立于 Relentless-Sword 和工具编辑模式；作为 Hoarding-Calico、Ayla-Channel 的 manager，但不实现这些外部源插件；Event-Scripts 和 Session-Communication 已合并进来。
 - **事件层**：第一层独立外部插件事件，第二层自定义事件，第三层每会话时间事件；前两层订阅，第三层不订阅。
-- **会话作用域**：会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；无群组会话不显示 DaybreakSentinel 三视图。
+- **会话作用域**：会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；无群组会话不显示 Daybreak Sentinel 三视图。
 - **视图**：`事件 | 定时 | 日志`；完整顺序是 `工具 | 预设 | 事件 | 定时 | 日志`。群组管理页在 ElyH 侧栏。
 
 详见 [Daybreak Sentinel](elyh-daybreak-sentinel.zh.md)。
 
-### `@elysium/mobius-infinity`
+### `@elysium/flawless-ego`
 
 - **职责**：预设组合、提示词文件、工具组、预设 UI
 - **模型工具**：`preset_list`、`preset_create`
@@ -77,7 +77,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
   - 原生 time-context；
   - 所选工具组；
   - 固定 compaction 组。
-- **边界**：预设内工具由预设组合拥有；Helix 只处理当前会话的工具面，不改写预设定义。
+- **边界**：预设内工具由预设组合拥有；Relentless-Sword 只处理当前会话的工具面，不改写预设定义。
 
 ### 第三方扩展
 
@@ -96,7 +96,7 @@ managed：只触发/发布，订阅和注入交给管理插件
 
 | 源插件 | 管理插件 | manage 开关 |
 |---|---|---|
-| Channel-IM | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
+| Hoarding-Calico | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
 | Ayla-Channel | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
 
 规则：
@@ -104,7 +104,7 @@ managed：只触发/发布，订阅和注入交给管理插件
 - 没有管理插件时强制 standalone，不显示 manage 开关；
 - 有管理插件时，默认仍是 standalone，显式打开才 managed；
 - 管理插件消失时，managed 进入 unavailable，不自动 fallback；
-- `VillV-Helix` 和 `Mobius-Infinity` 是管理者，不是 standalone 源，没有 manage 开关；
+- `Relentless-Sword` 和 `Flawless-Ego` 是管理者，不是 standalone 源，没有 manage 开关；
 - Event-Scripts 已合并进 Daybreak-Sentinel，不再有独立 standalone/manage；
 - Session-Communication 已合并进 Daybreak-Sentinel，不再有独立包、standalone 或 manage 开关；
 - 会话群组模型见 [ElyH 会话群组](elyh-session-groups.zh.md)。
@@ -122,7 +122,7 @@ managed：只触发/发布，订阅和注入交给管理插件
 | Service | 为工具/事件提供底层能力 | sender、TTS、ASR、SQLite、索引 |
 | Policy / Gate | 控制可见性与执行 | 工具面、确认、权限、压缩策略 |
 | UI | 浏览器面板或页面 | 能力面板、预设管理、请求查看器 |
-| Orchestration | 组合和调度扩展 | Helix 工具面、Daybreak Sentinel 队列、Mobius 预设 |
+| Orchestration | 组合和调度扩展 | Relentless-Sword 工具面、Daybreak Sentinel 队列、Flawless-Ego 预设 |
 
 一个包可以同时承担多项，但文档必须把它写成“提供哪些扩展点”，不能写成“某个意识的插件”。
 
@@ -134,17 +134,17 @@ managed：只触发/发布，订阅和注入交给管理插件
 preset plugin row
   → tool-fs / tool-pwsh / ...
   → tool definition at preset/agent scope
-  → Helix origin: static, locked: true
+  → Relentless-Sword origin: static, locked: true
 ```
 
-Helix 只读显示，`setTool` 拒绝。不能通过 `tools.restrict()` 移除预设自身注册的工具。
+Relentless-Sword 只读显示，`setTool` 拒绝。不能通过 `tools.restrict()` 移除预设自身注册的工具。
 
 ### 自定义预设静态工具
 
 ```text
 preset plugin row
   → same tool id present in agent scope
-  → Helix does not register a duplicate
+  → Relentless-Sword does not register a duplicate
   → tools/pre-execute checks session enabled set
   → disabled: schema remains, execution = UNKNOWN_TOOL
   → enabled: preset implementation executes
@@ -152,10 +152,10 @@ preset plugin row
 
 这样避免同名注册失败，也保留“关掉后名字还在，但调用失败”的语义。
 
-### Helix 挂载的扩展工具
+### Relentless-Sword 挂载的扩展工具
 
 ```text
-Helix mounts managed suite in session context
+Relentless-Sword mounts managed suite in session context
   → stable tool declarations
   → execution gate reads enabled set
   → disabled: UNKNOWN_TOOL
@@ -208,7 +208,7 @@ external state / memory / runtime
   → merged snapshot on agent/pre-step
 ```
 
-Daybreak Sentinel 只处理模型可见上下文，不是 DSH 的全部事件系统。它独立于 Helix 和工具编辑模式；active 事件在空闲 Agent 上走 `batchMs` 静默窗口，最多等 `maxWaitMs`，忙时只排队等待下一个 pre-step。
+Daybreak Sentinel 只处理模型可见上下文，不是 DSH 的全部事件系统。它独立于 Relentless-Sword 和工具编辑模式；active 事件在空闲 Agent 上走 `batchMs` 静默窗口，最多等 `maxWaitMs`，忙时只排队等待下一个 pre-step。
 
 ## 6. 控制流
 
@@ -226,7 +226,7 @@ Daybreak Sentinel 只处理模型可见上下文，不是 DSH 的全部事件系
 ### 工具开关
 
 ```text
-UI / Helix state
+UI / Relentless-Sword state
   → setTool
   → session enabled set
   → tools/restrict (global tools)
@@ -249,7 +249,7 @@ Provider publish
 
 | 状态 | 含义 |
 |---|---|
-| 当前启用 | `villv-helix`（工具）、`daybreak-sentinel`（上下文）、`mobius-infinity`（预设）、profile 第三方包 |
+| 当前启用 | `relentless-sword`（工具）、`daybreak-sentinel`（上下文）、`flawless-ego`（预设）、profile 第三方包 |
 | 目标能力 | 渠道消息、会话通信、语音媒体、可观测 |
 | 可选能力 | 感知 / 记忆 |
 | 已归档 | 旧 conscious-mind、subconscious、渠道、语音、直播、归档插件 |

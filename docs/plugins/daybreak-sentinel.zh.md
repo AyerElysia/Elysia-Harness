@@ -2,7 +2,7 @@
 
 > 状态：2026-12-02；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、全局会话群组、Session 工具、会话创建和宿主级会话群组看板。
 >
-> 本文是 DaybreakSentinel 的正式契约；包级快速说明见
+> 本文是 Daybreak Sentinel 的正式契约；包级快速说明见
 > [`plugins/daybreak-sentinel/README.md`](../../plugins/daybreak-sentinel/README.md)。
 
 ## 1. 身份
@@ -24,16 +24,16 @@
 
 ```text
 第一层：独立外部插件
-  Channel-IM / Ayla-Channel
+  Hoarding-Calico / Ayla-Channel
   → 注册 kind
   → 发布触发式事件
   → 多会话订阅
 
-第二层：DaybreakSentinel 自定义事件
+第二层：Daybreak Sentinel 自定义事件
   模板 / 脚本 / 内部与外部触发器
   → 生成可订阅事件
 
-第三层：DaybreakSentinel 时间事件
+第三层：Daybreak Sentinel 时间事件
   当前会话 timer / timer preset / absence
   → 直接注入 owner
   → 不订阅
@@ -51,7 +51,7 @@
 - Agent 空闲后合并注入，保留已准入 content；运行中的轮次不接收缓冲队列；
 - 静默窗口和唤醒策略；
 - 注入日志；
-- 作为 Channel-IM、Ayla-Channel 的 manager；
+- 作为 Hoarding-Calico、Ayla-Channel 的 manager；
 - 内置时间引擎：相对/绝对/重复/秒级/absence；
 - 内置 timer preset；
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
@@ -62,15 +62,15 @@
 
 ## 4. 非职责
 
-- 不管理工具面（VillV-Helix）；
-- 不管理预设（Mobius-Infinity）；
+- 不管理工具面（Relentless-Sword）；
+- 不管理预设（Flawless-Ego）；
 - 不实现官方 DSH Agent 群组；只实现 ElyH 的“会话群组”；
 - 不实现渠道协议、外部附件下载和发送；
 - 不实现原生 Schedule，也不拦截它的投递；
 - 不提供健康/status 计数；
 - 不要求源插件暴露通用 source 过滤；能不能发布由源插件决定；
 - 不把 `session_send` 改成无边界广播；
-- 不让脚本直接改 DaybreakSentinel 或 DSH 内部状态。
+- 不让脚本直接改 Daybreak Sentinel 或 DSH 内部状态。
 
 ## 5. 触发式事件
 
@@ -125,7 +125,7 @@ EventParameterSchema
 - 选全部当前会话；
 - 未来新会话自动订阅。
 
-面板渲染参数并保存值，源插件解释参数；DaybreakSentinel 不重新实现来源插件的消息准入。
+面板渲染参数并保存值，源插件解释参数；Daybreak Sentinel 不重新实现来源插件的消息准入。
 
 ### 5.3 队列与注入
 
@@ -153,7 +153,7 @@ Agent 忙时不强行开第二轮，也不把队列插进运行中的轮次；�
 
 ## 6. 时间引擎
 
-DaybreakSentinel 自己实现时间引擎，不依赖 DSH 原生 Schedule。
+Daybreak Sentinel 自己实现时间引擎，不依赖 DSH 原生 Schedule。
 重复规则使用通用 RRULE / 时区库；RRULE 最小粒度为 1 分钟，需要秒级间隔时使用 `everySeconds`。
 
 ### 6.1 TimerInstance
@@ -222,7 +222,7 @@ AbsenceTimer
 
 - 全局记录每个 kind 的 lastSeen；
 - 不看 owner 是否订阅该 kind；
-- 只要事件**发布到 DaybreakSentinel**就更新 lastSeen；
+- 只要事件**发布到 Daybreak Sentinel**就更新 lastSeen；
 - 超过 quietMs 触发一次，注入 owner；
 - 触发后等该 kind 再次出现才重新武装；
 - `maxFires` + `autoDelete` 与 timer 相同：最后一次提醒消费 / TTL 兜底后才删除 watcher；
@@ -234,7 +234,7 @@ AbsenceTimer
 
 ```text
 原生 DSH Schedule：不使用、不导入、不拦截
-DaybreakSentinel timer：唯一 ElyH 时间事件来源
+Daybreak Sentinel timer：唯一 ElyH 时间事件来源
 ```
 
 不把原生 Schedule 任务列进面板，也不做 adapter。
@@ -271,7 +271,7 @@ external    http-poll / webhook
 composite   all / any / not / sequence
 ```
 
-第二层的时间条件复用 DaybreakSentinel 时间引擎；第三层的纯时间事件使用 timer 工具。
+第二层的时间条件复用 Daybreak Sentinel 时间引擎；第三层的纯时间事件使用 timer 工具。
 
 ### 7.2 脚本
 
@@ -280,7 +280,7 @@ composite   all / any / not / sequence
 - 脚本隔离执行，不把 Node `vm` 当安全边界；
 - 限制网络域名、文件路径、CPU、内存、运行时长；
 - 凭证使用 secret ref；
-- 一个脚本失败不能带崩 DaybreakSentinel；
+- 一个脚本失败不能带崩 Daybreak Sentinel；
 - 支持热加载；新增 native 依赖或扩展宿主能力仍可能需要重启。
 
 ### 7.3 生成事件
@@ -319,16 +319,16 @@ kind: agent.script.<ruleId>
 | 日志 | published / queued / delivered / consumed / failed / dropped |
 
 `定时` 是独立标签，不塞进 `事件`。
-DaybreakSentinel 不注册工具页、预设页或健康页。
+Daybreak Sentinel 不注册工具页、预设页或健康页。
 
 ## 9. 会话群组与 Session
 
-会话群组是 DaybreakSentinel 拥有的全局集合，不是 DSH 官方 Agent 群组。完整模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)。
+会话群组是 Daybreak Sentinel 拥有的全局集合，不是 DSH 官方 Agent 群组。完整模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)。
 
 - 会话群组是全局集合，不属于任何会话；一个会话最多属于一个会话群组；
 - 没有与会话绑定的归属字段或管理角色；看板 API 不接收调用方会话 id；
 - 无会话群组会话不显示 `事件 | 定时 | 日志`；
-- 会话群组看板在 ElyH 侧栏，是宿主级只读投影；选择器只切换查看的会话群组，不改变成员关系；具体会话的事件/定时/规则编辑仍在会话自己的 DaybreakSentinel 视图；
+- 会话群组看板在 ElyH 侧栏，是宿主级只读投影；选择器只切换查看的会话群组，不改变成员关系；具体会话的事件/定时/规则编辑仍在会话自己的 Daybreak Sentinel 视图；
 - 看板支持仅按名称新建空会话群组、改名、搜索多选添加成员、移除成员、删除会话群组；删除只取消成员归属并保留成员的 timer、rule、absence 与日志；
 - 添加已在其他会话群组的会话视为移动，原会话群组失去该成员；
 - `session_list` / `session_send` / `session_create` 只在当前会话群组内；会话群组内所有会话一视同仁，没有“离线会话”分类；
@@ -380,7 +380,7 @@ direct 不会落到 next-turn 列表。排队事件同样不会落进正在运�
 | 规则生成事件 | `event_rule_create` / `event_rule_update` 的 `delivery` |
 | 跨会话消息 | `session_send` / `session_create` 的 `delivery`；回执按目标写明实际方式 |
 | turn 订阅消息 | 事件页创建订阅时选择，保存在订阅记录上 |
-| 外部渠道（Channel-IM、Ayla-Channel 等 `daybreakSentinel.publish()`） | 事件页点击该外部事件条目配置；保存在本会话的订阅记录里（`SessionRecord.deliveries`），不全局统一 |
+| 外部渠道（Hoarding-Calico、Ayla-Channel 等 `daybreakSentinel.publish()`） | 事件页点击该外部事件条目配置；保存在本会话的订阅记录里（`SessionRecord.deliveries`），不全局统一 |
 
 排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。仅投递给 owner 的事件（定时器、安静提醒）至少保留 `contextTtlMs`：队列可能等待长轮次，one-shot 定时器原本只带很短的 firing TTL。
 
@@ -414,7 +414,7 @@ context_cancel
 
 会向会话投递的创建类工具都带 `delivery`（`direct` / `queue`），省略时 `direct`：`timer_create`、`absence_create`、`event_rule_create`、`session_send`、`session_create`。
 
-其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。会话群组看板由 ElyH 侧栏承载，DaybreakSentinel 提供会话群组 API。
+其他能力不随模型工具删除：预设管理、turn 订阅、事件日志、批量清理、会话历史、会话删除/归档等继续由 UI/Remote 承接。会话群组看板由 ElyH 侧栏承载，Daybreak Sentinel 提供会话群组 API。
 ## 12. 状态
 
 ```text
@@ -449,13 +449,13 @@ settings:
   updatedAt
 ```
 
-会话群组看板不新增状态字段或看板快照持久化；看板活动来自 Session 日志，DaybreakSentinel 的 50 行事件日志只补充 pending、failed 和 last-trigger。
+会话群组看板不新增状态字段或看板快照持久化；看板活动来自 Session 日志，Daybreak Sentinel 的 50 行事件日志只补充 pending、failed 和 last-trigger。
 
 旧版 `payload` 文档无需版本升级即可读取；新字段可选。
 
 ## 13. standalone / managed
 
-DaybreakSentinel 是 manager，不是 standalone 源：
+Daybreak Sentinel 是 manager，不是 standalone 源：
 
 ```text
 它始终拥有自己的订阅、队列、注入、timer 和 rule engine
@@ -466,7 +466,7 @@ DaybreakSentinel 是 manager，不是 standalone 源：
 
 | 源插件 | 管理插件 | 说明 |
 |---|---|---|
-| Channel-IM | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
+| Hoarding-Calico | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
 | Ayla-Channel | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
 
 Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage 开关。
@@ -474,7 +474,7 @@ Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage
 ## 14. 权限与安全
 
 - 源插件负责事件能否发布和内容准入；
-- DaybreakSentinel 负责谁订阅了；
+- Daybreak Sentinel 负责谁订阅了；
 - visibility 不能被订阅扩大；
 - 外部消息是 untrusted input；
 - 订阅参数由源插件解释，不形成通用 source 过滤；
@@ -486,7 +486,7 @@ Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage
 ## 15. 失败与恢复
 
 - 源插件卸载：kind 注销，相关订阅不投递；
-- DaybreakSentinel 卸载：timer/rule 调度停止，状态保留；
+- Daybreak Sentinel 卸载：timer/rule 调度停止，状态保留；
 - 重启：队列、timer nextDue、absence lastSeen、rule runtime 恢复；
 - 时间规则错过多轮：只补一次；
 - 脚本失败：记录错误并隔离，不影响其他 rule；
@@ -525,7 +525,7 @@ pnpm run bundle
 - HTTP poll 的 host allowlist 默认为空，需要显式配置；设置在 `定时` 视图持久化到 Host，动态生效。
 - 自动删除达到上限的定义时，会清理其待投递队列与规则订阅；历史日志保留。
 - 组合规则的复杂编辑通过 `event_rule_update` 完成，面板只显示提示。
-- 不提供 `session_archive` / `session_delete`：Host 的 `SessionController` 没有归档或删除接口（只有 create / rename / fork / cancel / prompt / queue 变更），DaybreakSentinel 不伪造该类工具。
+- 不提供 `session_archive` / `session_delete`：Host 的 `SessionController` 没有归档或删除接口（只有 create / rename / fork / cancel / prompt / queue 变更），Daybreak Sentinel 不伪造该类工具。
 
 ## 18. 相关文档
 
