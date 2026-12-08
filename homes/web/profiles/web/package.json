@@ -3,7 +3,7 @@
   "private": true,
   "dependencies": {
     "@elysium/channel-im": "link:../../../../plugins/channel-im",
-    "@elysium/context-gate": "link:../../../../plugins/context-gate",
+    "@elysium/daybreak-sentinel": "link:../../../../plugins/daybreak-sentinel",
     "@elysium/mobius-infinity": "link:../../../../plugins/mobius-infinity",
     "@elysium/villv-helix": "link:../../../../plugins/villv-helix",
     "@linxin666/dsh-client-ui-skill-explorer": "0.4.20",
@@ -26,7 +26,7 @@
         "@elysium/channel-im",
         "@elysium/mobius-infinity",
         "@linxin666/dsh-client-ui-skill-explorer",
-        "@elysium/context-gate"
+        "@elysium/daybreak-sentinel"
       ]
     }
   }

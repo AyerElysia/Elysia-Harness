@@ -12,9 +12,9 @@
 | 插件 id | `elysia-ayla-channel` |
 | 目录 | `plugins/ayla-channel/` |
 | 角色 | Event Source + Tool Provider + 出站 Sender |
-| 管理插件 | `@elysium/context-gate`（`managedBy = 'contextGate'`） |
+| 管理插件 | `@elysium/daybreak-sentinel`（`managedBy = 'daybreakSentinel'`） |
 | standalone | 是 |
-| manage 开关 | 仅当 Context-Gate 已挂载时出现 |
+| manage 开关 | 仅当 Daybreak-Sentinel 已挂载时出现 |
 | 依赖服务 | `attachments`、`credentials` |
 | CLI 来源 | `vendor/ayla-cli`（git submodule，钉住 `Ayla-cli` 某个提交） |
 
@@ -30,7 +30,7 @@
 1. **启动并守护 CLI**：`ayla mcp`（工具通道）与 `ayla watch --json`（入站通道）两个子进程。
 2. **提供两个工具**：`ayla_exec`、`ayla_read`，直接转发给 `ayla mcp`。
 3. **入站事件**：把 `ayla watch` 的 NDJSON 规范化成 ElyH 事件；
-   managed 交给 Context-Gate，standalone 自己排队投递。
+   managed 交给 Daybreak-Sentinel，standalone 自己排队投递。
 4. **设置页**：后端地址、账号、密码，以及连接状态与登录态。
 5. **出站**：DSH 的回复通过 `ayla_exec("text …")` 发出，不另写 REST sender。
 
@@ -88,7 +88,7 @@ plugins/ayla-channel/
 注册形状（与 Channel-IM 同款）：
 
 ```ts
-contextGate.registerContextKind({
+daybreakSentinel.registerContextKind({
   kind: 'ayla.message',
   nameZh: 'Ayla 消息',
   description: '来自 Ayla 的私聊或群聊消息',
@@ -119,7 +119,7 @@ contextGate.registerContextKind({
 ### 4.3 发布
 
 ```ts
-await contextGate.publish({
+await daybreakSentinel.publish({
   kind: 'ayla.message',
   source: 'ayla',
   summary,                      // 一行人类可读摘要
@@ -178,14 +178,14 @@ ctx.inject(['villvHelix'], scope => {
 | 不存在 | standalone | 不显示 | 插件自己订阅、排队、投递 |
 | 不存在 | managed | 不显示 | **错误状态**：不投递，报错，不自动降级 |
 | 已挂载 | standalone | 显示（关） | 插件自己投递 |
-| 已挂载 | managed | 显示（开） | Context-Gate 接管订阅、队列、注入 |
+| 已挂载 | managed | 显示（开） | Daybreak-Sentinel 接管订阅、队列、注入 |
 
-默认 **standalone**。Context-Gate 出现不自动切 managed；Context-Gate 消失不自动切回。
+默认 **standalone**。Daybreak-Sentinel 出现不自动切 managed；Daybreak-Sentinel 消失不自动切回。
 
 **standalone 投递**：用 session-controller 把事件投进目标会话（与 Channel-IM 同款），
 带自己的 pending 队列与批次窗口；投递成功才 ack。
 
-**managed**：只注册 kind 与 publish；队列、注入、会话选择都由 Context-Gate 负责。
+**managed**：只注册 kind 与 publish；队列、注入、会话选择都由 Daybreak-Sentinel 负责。
 
 ## 7. 状态与持久化
 
@@ -231,7 +231,7 @@ ctx.inject(['villvHelix'], scope => {
 | 登录失效 | `ayla status` 报 `UNAUTHORIZED`；不自动重试密码，等用户改设置 |
 | WS 断开 | CLI 自己 resume；插件把 `health.connected=false` 显示出来，不丢事件 |
 | 事件过大 | 拒绝并按 `maxBytes` 报错，不截断 |
-| Context-Gate 消失（managed） | 进入 paused，保留状态，报错；不自动降级 |
+| Daybreak-Sentinel 消失（managed） | 进入 paused，保留状态，报错；不自动降级 |
 | 卸载 | 停两个子进程、清心跳、落盘 state、释放所有 `ctx.effect` |
 
 ## 10. 测试与验收

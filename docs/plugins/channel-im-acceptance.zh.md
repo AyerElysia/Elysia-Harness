@@ -27,7 +27,7 @@
 | 插件目录 | `plugins/channel-im/` |
 | Web profile | `homes/web/profiles/web` |
 | 启动命令 | 按项目现有 Web 启动方式；确认当前 GUI 地址 |
-| ContextGate | 已挂载 |
+| DaybreakSentinel | 已挂载 |
 | Helix | 已挂载 |
 | 凭据服务 | `ctx.credentials` 可用 |
 
@@ -54,7 +54,7 @@
 ## 3. 验收前准备
 
 1. 安装并启用 `@elysium/channel-im`；确认 Settings 左侧出现“消息入站”。
-2. 确认 ContextGate 已启用；准备一个 ElyH 会话群组和至少两个测试 Session。
+2. 确认 DaybreakSentinel 已启用；准备一个 ElyH 会话群组和至少两个测试 Session。
 3. 准备飞书测试应用：权限、事件订阅、版本发布、机器人入群。
 4. 准备 KOOK 测试 Bot：邀请到测试频道。
 5. NapCat：确认容器运行、WebUI 可访问；如未登录，用插件二维码登录。
@@ -70,8 +70,8 @@
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
 | ACC-UI-01 | 插件已安装 | 打开 Settings → 消息入站 | standalone 默认选中“订阅”，tab 顺序：订阅、概览、飞书、KOOK、QQ、配置教程；managed 隐藏订阅 |
-| ACC-UI-02 | 无 ContextGate | 打开消息入站 | 不显示运行模式/托管开关/托管文案，默认选中“订阅” |
-| ACC-UI-03 | ContextGate 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；默认选中“概览”；订阅隐藏；显示已注册事件 3/3 |
+| ACC-UI-02 | 无 DaybreakSentinel | 打开消息入站 | 不显示运行模式/托管开关/托管文案，默认选中“订阅” |
+| ACC-UI-03 | DaybreakSentinel 已启用 | 打开消息入站并切到 managed | 显示运行模式与托管开关；默认选中“概览”；订阅隐藏；显示已注册事件 3/3 |
 | ACC-UI-04 | 飞书 tab | 点击“添加账号” | 弹出“配置账号”弹窗；平台页内不显示内联表单 |
 | ACC-UI-05 | 飞书配置弹窗已打开 | 切换到 KOOK/QQ tab | 平台页不残留内联表单；重新点“添加账号”时弹窗字段随当前平台切换 |
 | ACC-UI-06 | 已有账号 | 点击“编辑账号” | 同样打开“编辑账号”弹窗，预填该账号 |
@@ -136,14 +136,14 @@
 
 | ID | 前置 | 步骤 | 预期 |
 |---|---|---|---|
-| ACC-MAN-01 | ContextGate 已启用，mode=standalone | 打开 managed 开关 | 成功；注册三个 kind |
-| ACC-MAN-02 | managed | 查看 ContextGate 事件页 | 出现 `飞书消息`、`KOOK 消息`、`QQ 消息` |
-| ACC-MAN-03 | managed，会话已订阅 | 发送消息 | ContextGate 收到 publish，按 direct/queue 投递 |
+| ACC-MAN-01 | DaybreakSentinel 已启用，mode=standalone | 打开 managed 开关 | 成功；注册三个 kind |
+| ACC-MAN-02 | managed | 查看 DaybreakSentinel 事件页 | 出现 `飞书消息`、`KOOK 消息`、`QQ 消息` |
+| ACC-MAN-03 | managed，会话已订阅 | 发送消息 | DaybreakSentinel 收到 publish，按 direct/queue 投递 |
 | ACC-MAN-04 | managed，无订阅 | 发送消息 | publish 成功但 delivered=0；不报错 |
-| ACC-MAN-05 | managed | 卸载/停用 ContextGate | 插件自动切回 standalone；后续消息交给独立订阅队列 |
-| ACC-MAN-06 | paused | 重新启用 ContextGate | 重新注册三个 kind；不重复注册 |
+| ACC-MAN-05 | managed | 卸载/停用 DaybreakSentinel | 插件自动切回 standalone；后续消息交给独立订阅队列 |
+| ACC-MAN-06 | paused | 重新启用 DaybreakSentinel | 重新注册三个 kind；不重复注册 |
 | ACC-MAN-07 | managed | 切回 standalone | 若有 pending 拒绝；无 pending 则切换成功 |
-| ACC-MAN-08 | managed | 检查 kind 参数 | 不显示账号/会话过滤参数（当前 ContextGate 限制） |
+| ACC-MAN-08 | managed | 检查 kind 参数 | 不显示账号/会话过滤参数（当前 DaybreakSentinel 限制） |
 | ACC-MAN-09 | managed | 检查 gate 设置 | 插件不修改用户选择的 direct/queue |
 
 ### 4.6 standalone 模式
@@ -157,7 +157,7 @@
 | ACC-STD-05 | standalone | 重启插件 | pending 恢复；不重复已投递消息 |
 | ACC-STD-06 | standalone | 目标 Session 不存在 | 记录失败，不静默丢弃 |
 | ACC-STD-07 | standalone | 同一消息匹配两个订阅但同一 Session | 只投一次 |
-| ACC-STD-08 | standalone | 检查 ContextGate | 不注册 kind，不写 ContextGate 队列 |
+| ACC-STD-08 | standalone | 检查 DaybreakSentinel | 不注册 kind，不写 DaybreakSentinel 队列 |
 | ACC-STD-09 | standalone | 检查投递语义 | 是 DSH 用户输入，不是 context annotation（文档/UI 一致） |
 
 ### 4.7 状态、错误与清理
@@ -181,7 +181,7 @@
 | NFR-01 | 性能 | 单条文字消息从平台到 Session 的额外延迟 < 1s（本地） |
 | NFR-02 | 并发 | 10 条消息连续到达不丢、不乱序、不重复 |
 | NFR-03 | 大小 | 文本/图片/附件上限生效，超限明确报错 |
-| NFR-04 | 兼容 | ContextGate 缺失时 standalone 正常；存在时 managed 开关正常 |
+| NFR-04 | 兼容 | DaybreakSentinel 缺失时 standalone 正常；存在时 managed 开关正常 |
 | NFR-05 | i18n | 中英文所有页面文案完整，无硬编码 |
 | NFR-06 | 视觉 | 设置页使用主题 token，无 literal color；亮/暗主题可读 |
 | NFR-07 | 无轮询 | 页面无定时器；二维码使用服务端长轮询 |
@@ -227,7 +227,7 @@ pnpm install
 | 入站归一化 | 通过 | 模拟 QQ 私聊/群聊事件写入 `recentConversations`，正文含 `[来源]` 与可解析的 `[回复对象]` |
 | standalone 投递 | 通过 | 订阅到测试会话后，DSH 日志出现 `agent/inbox/spliced` 用户消息；`requestId` 为 `channel-im:<inbound>:<session>` |
 | standalone 批处理 | 通过 | 150ms 内两条消息合并为同一 `agent/inbox/spliced`，两条来源文本同批到达 |
-| managed kind 注册 | 通过 | 切到 managed 后 `contextGate/list` 显示 `channel-im.feishu.message`、`channel-im.kook.message`、`channel-im.qq.message`，均无订阅参数 |
+| managed kind 注册 | 通过 | 切到 managed 后 `daybreakSentinel/list` 显示 `channel-im.feishu.message`、`channel-im.kook.message`、`channel-im.qq.message`，均无订阅参数 |
 | `channel_reply` 工具注册 | 通过 | 测试会话运行上下文列出“回复 IM 消息（channel_reply）” |
 | 工具 approval | 通过 | 模型调用 `channel_reply` 后产生 `approval/asked`，reason 为“向外部 IM 渠道发送回复” |
 | NapCat 自动发现/一键接入 | 不要求 | 按用户决定不扫码；`NapCatWebUi` 认证、QR 刷新与 `oneClick` 写配置由单测覆盖；真实 `Not Login` 分支仅记录 |
@@ -252,7 +252,7 @@ pnpm install
 | `channel_reply` KOOK | 不要求 | 同上 |
 | `channel_reply` QQ | 不要求 | Adapter 端到端 spec 覆盖发送 |
 | approval 拒绝 | 通过（本地） | 模型调用 `channel_reply` 后出现 `approval/asked`；未执行真实批准发送 |
-| managed 订阅 | 通过（本地） | `contextGate/list` 显示三个 kind；未在真实群组订阅 |
+| managed 订阅 | 通过（本地） | `daybreakSentinel/list` 显示三个 kind；未在真实群组订阅 |
 | standalone 订阅 | 通过（本地） | 模拟入站进入测试会话，批处理合并验证 |
 | NapCat 自动发现 | 不要求 | 未真实执行；本地发现/解析单测覆盖 |
 | NapCat 二维码登录 | 不要求 | 未扫码 |

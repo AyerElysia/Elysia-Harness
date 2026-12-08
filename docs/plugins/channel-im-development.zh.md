@@ -30,7 +30,7 @@
 │  AccountRuntime[feishu-1] ─┐                                 │
 │  AccountRuntime[kook-1]  ─┼→ InboundPipeline → ModeDispatcher │
 │  AccountRuntime[qq-1]    ─┘        │                         │
-│                                     ├─ managed → ContextGate │
+│                                     ├─ managed → DaybreakSentinel │
 │                                     └─ standalone → 订阅队列  │
 │                                                              │
 │  ReplyTool channel_reply → ReplyRouter → platform senders     │
@@ -102,7 +102,7 @@ plugins/channel-im/
 ```ts
 export const name = 'channel-im'
 export const inject = ['attachments', 'credentials']
-export const managedBy = 'contextGate'
+export const managedBy = 'daybreakSentinel'
 
 export interface Config {
   stateDir: string
@@ -124,8 +124,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
 - `managedBy` 是规范要求，Host 快照同时返回 `managerAvailable/mode/status`。
 - `attachments`、`credentials` 是硬依赖；缺失则插件不挂载，避免半可用状态。
-- `contextGate`、`sessionController`、`sessionQuery`、`villvHelix` 通过 `ctx.inject` 动态获取，不能放进静态 `inject`。
-- `apply` 不阻塞等待 ContextGate；服务 ready 后账号 runner 才启动。
+- `daybreakSentinel`、`sessionController`、`sessionQuery`、`villvHelix` 通过 `ctx.inject` 动态获取，不能放进静态 `inject`。
+- `apply` 不阻塞等待 DaybreakSentinel；服务 ready 后账号 runner 才启动。
 
 `service.ts` 主要字段：
 
@@ -136,7 +136,7 @@ class ChannelIm extends Service {
   private readonly credentials: CredentialStore
   private readonly runtimes = new Map<string, AccountRuntime>()
   private readonly pending = new PendingQueue()
-  private manager?: ContextGatePort
+  private manager?: DaybreakSentinelPort
   private managerStatus: 'missing' | 'starting' | 'ready'
   private mode: 'standalone' | 'managed'
 }
@@ -443,7 +443,7 @@ async function ingest(raw: RawInbound): Promise<void> {
 
 ## 10. managed 模式
 
-`src/service.ts` 用 `ctx.inject(['contextGate'], scope => ...)`：
+`src/service.ts` 用 `ctx.inject(['daybreakSentinel'], scope => ...)`：
 
 ```ts
 scope.effect(() => {
@@ -468,7 +468,7 @@ scope.effect(() => {
 }, 'channel-im.context-kinds')
 ```
 
-- kind 注册无参数（ContextGate 不读订阅者 params）；
+- kind 注册无参数（DaybreakSentinel 不读订阅者 params）；
 - `publish`：
   ```ts
   await gate.publish({
@@ -482,9 +482,9 @@ scope.effect(() => {
     origin: { plugin: 'channel-im', instance: accountId, channel, conversation: conversation.id },
   })
   ```
-- contextGate 不存在时 `managerStatus='missing'`，若 mode 是 managed 则 `paused`，pending 保留；
-- contextGate 消失时 inject scope 销毁，kind 自动注销；不要手动重注册；
-- contextGate 恢复时重新注册；若 mode 仍是 managed，恢复投递；
+- daybreakSentinel 不存在时 `managerStatus='missing'`，若 mode 是 managed 则 `paused`，pending 保留；
+- daybreakSentinel 消失时 inject scope 销毁，kind 自动注销；不要手动重注册；
+- daybreakSentinel 恢复时重新注册；若 mode 仍是 managed，恢复投递；
 - `gate.settings().publishDelivery` 只读展示，不修改；用户自己选择 direct/queue。
 
 ## 11. standalone 模式
@@ -706,12 +706,12 @@ CHANNEL_IM/REPLY_APPROVAL_REQUIRED
 - 来源格式、回复对象 JSON、dedupe；
 - 三平台 fixture 解析；
 - subscription 匹配、批处理、requestId 幂等；
-- contextGate register/publish 参数；
+- daybreakSentinel register/publish 参数；
 - reply target 校验、审批。
 
 集成：
 
-- 真实 DSH host + mock contextGate/sessionController/credentials；
+- 真实 DSH host + mock daybreakSentinel/sessionController/credentials；
 - mount/unmount；
 - manager available/missing/disappearing；
 - settings page RPC。
@@ -742,7 +742,7 @@ CHANNEL_IM/REPLY_APPROVAL_REQUIRED
 
 - 飞书 Node SDK 体积约 30MB；
 - NapCat WebUI API 版本差异；自动发现依赖本机可读配置；
-- ContextGate `params` 不能做源侧过滤，managed 多账号会混流；
-- direct 投递绕过 ContextGate dedupe，插件本地去重必须保留；
+- DaybreakSentinel `params` 不能做源侧过滤，managed 多账号会混流；
+- direct 投递绕过 DaybreakSentinel dedupe，插件本地去重必须保留；
 - `sessionController.prompt` 是用户 turn，不是 context annotation；
 - 外部消息内容和图片可能含敏感信息，状态/日志必须限制。

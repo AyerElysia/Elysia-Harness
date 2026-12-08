@@ -9,12 +9,12 @@
 
 - 把外部消息统一送入 ElyH；
 - 用同一个回复工具把 Agent 的回复送回原渠道；
-- 支持 managed（ContextGate 管理）与 standalone（插件自己管理）两种模式；
+- 支持 managed（DaybreakSentinel 管理）与 standalone（插件自己管理）两种模式；
 - 让普通用户不需要手动编辑 NapCat JSON，也不需要理解 WebUI token。
 
 ## 2. 背景
 
-旧 ElyH 的 `feishu-app`、`kook-bot`、`qq-napcat` 已归档。它们分别有独立的 TOML 配置、独立的入站解析和独立的发送实现，用户无法统一管理账号、订阅和回复。当前 ContextGate 已经提供事件订阅、队列和注入能力，但没有任何渠道插件向它注册事件。
+旧 ElyH 的 `feishu-app`、`kook-bot`、`qq-napcat` 已归档。它们分别有独立的 TOML 配置、独立的入站解析和独立的发送实现，用户无法统一管理账号、订阅和回复。当前 DaybreakSentinel 已经提供事件订阅、队列和注入能力，但没有任何渠道插件向它注册事件。
 
 v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是只做入站采集。
 
@@ -34,7 +34,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 
 ### 3.3 会话使用者
 
-- 在 managed 模式通过 ContextGate 的 `事件` 页订阅渠道消息；
+- 在 managed 模式通过 DaybreakSentinel 的 `事件` 页订阅渠道消息；
 - 或在 standalone 模式通过插件设置页把指定渠道/账号/会话绑定到 DSH Session；
 - 期望消息进入会话时能直接看出“来自哪里”，模型可以用统一回复工具回复。
 
@@ -53,7 +53,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 | 会话 | 平台侧的私聊或群聊，例如 `feishu:chat:oc_xxx`、`qq:group:123` |
 | 入站 | 外部平台消息进入 ElyH |
 | 回复 | Agent 通过 `channel_reply` 把文字发回平台 |
-| managed | ContextGate 负责订阅、队列、注入，插件只注册 kind 并 publish |
+| managed | DaybreakSentinel 负责订阅、队列、注入，插件只注册 kind 并 publish |
 | standalone | 插件自己保存订阅、队列并投递到 DSH Session |
 | NapCat 一键接入 | 插件通过 NapCat WebUI API 自动新增 OneBot WebSocket 客户端 |
 | 自动发现 | 插件扫描本机常见 NapCat 配置路径，自动读取 WebUI/OneBot 配置 |
@@ -118,7 +118,7 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 - **FR-IN-03**：入站内容的第一段文本必须直接写明来源：渠道、账号、会话、消息 id、发送者。
 - **FR-IN-04**：入站内容必须附带可直接填入 `channel_reply` 的 `[回复对象]` JSON。
 - **FR-IN-05**：入站必须按“账号 + 会话 + 平台消息 id”去重；平台重投不得产生重复事件或重复回复。
-- **FR-IN-06**：平台 ack 必须在本地持久化或 ContextGate 投递成功后确认；不能先 ack 后丢消息。
+- **FR-IN-06**：平台 ack 必须在本地持久化或 DaybreakSentinel 投递成功后确认；不能先 ack 后丢消息。
 - **FR-IN-07**：不支持的平台消息类型（文件、语音、视频、撤回等）必须明确拒绝或记录，不得静默截断。
 - **FR-IN-08**：bot 自己发送的消息、空消息、无法识别发送者的消息必须忽略。
 - **FR-IN-09**：KOOK 重连必须支持 `sn/session_id` 恢复；飞书长连接必须自动重连；NapCat 反向/正向都必须重连退避。
@@ -137,24 +137,24 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 
 ### 6.5 managed 模式
 
-- **FR-MAN-01**：只有 `contextGate` 服务可用时，设置页才显示 managed 开关；默认 standalone。
-- **FR-MAN-02**：managed 模式必须向 ContextGate 注册三个 kind：`channel-im.feishu.message`、`channel-im.kook.message`、`channel-im.qq.message`，每个都有 `nameZh` 和 description。
+- **FR-MAN-01**：只有 `daybreakSentinel` 服务可用时，设置页才显示 managed 开关；默认 standalone。
+- **FR-MAN-02**：managed 模式必须向 DaybreakSentinel 注册三个 kind：`channel-im.feishu.message`、`channel-im.kook.message`、`channel-im.qq.message`，每个都有 `nameZh` 和 description。
 - **FR-MAN-03**：managed 模式只 publish，不本地投递；不得重复注册 kind，不得同一事件双投。
-- **FR-MAN-04**：ContextGate 消失时 managed 进入 paused/unavailable；不得自动切 standalone；恢复后重新注册 kind。
+- **FR-MAN-04**：DaybreakSentinel 消失时 managed 进入 paused/unavailable；不得自动切 standalone；恢复后重新注册 kind。
 - **FR-MAN-05**：模式切换时如果还有 pending，必须拒绝切换，避免双投。
-- **FR-MAN-06**：managed 的 kind 不声明账号/会话订阅参数；ContextGate 当前不支持按订阅者参数过滤。
+- **FR-MAN-06**：managed 的 kind 不声明账号/会话订阅参数；DaybreakSentinel 当前不支持按订阅者参数过滤。
 - **FR-MAN-07**：用户可自行选择 direct/queue；插件不得强制 queue。direct + active 允许 steer 当前轮次。
 
 ### 6.6 standalone 模式
 
-- **FR-STD-01**：standalone 模式必须不注册 ContextGate kind、不写 ContextGate 队列。
+- **FR-STD-01**：standalone 模式必须不注册 DaybreakSentinel kind、不写 DaybreakSentinel 队列。
 - **FR-STD-02**：设置页必须能添加/编辑/删除订阅；每个订阅包含渠道、账号过滤、会话范围、目标 DSH Session、启用状态。
 - **FR-STD-03**：消息必须按订阅匹配后投递；同一 Session 同一消息只投一次。
 - **FR-STD-04**：投递必须支持批处理窗口（默认 800–1200ms，最大等待 5s）。
 - **FR-STD-05**：投递使用 `sessionController.prompt({ mode: 'queue' })`；`requestId` 必须稳定，重试幂等。
 - **FR-STD-06**：目标 Session 不存在或投递失败时必须记录错误，不能静默丢弃。
 - **FR-STD-07**：pending 必须持久化，插件重启后可恢复；必须有上限和重试次数。
-- **FR-STD-08**：standalone 的投递语义是“DSH 用户输入”，不是 ContextGate context annotation；文档和 UI 必须写清楚。
+- **FR-STD-08**：standalone 的投递语义是“DSH 用户输入”，不是 DaybreakSentinel context annotation；文档和 UI 必须写清楚。
 
 ### 6.7 设置页与教程
 
@@ -185,17 +185,17 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 - **NFR-PERF-01**：单条消息文本上限、图片数量/字节上限、pending 上限必须有明确值并测试多字节。
 - **NFR-UX-01**：普通用户添加 QQ 账号时，默认路径不需要输入 WebUI 地址/token。
 - **NFR-I18N-01**：所有 UI 文字走 locale 字典；中文/英文完整。
-- **NFR-COMPAT-01**：ContextGate 不存在时插件仍可独立运行；manager 存在时按规范切换。
+- **NFR-COMPAT-01**：DaybreakSentinel 不存在时插件仍可独立运行；manager 存在时按规范切换。
 - **NFR-TEST-01**：通过 `pnpm run typecheck`、`pnpm test`、`pnpm run build`、`pnpm run bundle`；Host/Client 都有测试。
 
 ## 8. 约束与假设
 
-1. ContextGate 的事件页只对属于 ElyH 会话群组的会话显示；本需求接受该限制。
-2. ContextGate 当前不把订阅者 `params` 回传给 publisher；managed 模式不做账号/会话过滤，过滤只在 standalone 提供。
+1. DaybreakSentinel 的事件页只对属于 ElyH 会话群组的会话显示；本需求接受该限制。
+2. DaybreakSentinel 当前不把订阅者 `params` 回传给 publisher；managed 模式不做账号/会话过滤，过滤只在 standalone 提供。
 3. NapCat 必须至少有一个 OneBot WebSocket 入口；一键接入只是自动化，不是零配置。
 4. NapCat WebUI API 可能随版本变化；自动发现/一键接入失败时必须能退回手动 OneBot。
 5. `CredentialKey` 两段必须匹配 `^[a-z][a-z0-9-]*$`；账号 id 不能直接用 QQ 号。
-6. `sessionController.prompt` 的 standalone 投递是用户 turn，不是 ContextGate 注入。
+6. `sessionController.prompt` 的 standalone 投递是用户 turn，不是 DaybreakSentinel 注入。
 7. v1 回复只支持文字；图片入站支持，图片回复后续再开。
 
 ## 9. 验收
@@ -219,4 +219,4 @@ v1 需要补齐“外部 IM 消息 ↔ DSH Session”的完整链路，而不是
 | 2026-12-04 | 账号数量 | 每平台多账号 |
 | 2026-12-04 | 设置页入口 | `settings.section`，左侧导航“消息入站”；不挂 `plugins.bundle.config` |
 | 2026-12-04 | NapCat 易用性 | 自动发现优先；WebUI 可选；一键接入自动写 OB11 配置 |
-| 2026-12-04 | 托管模式限制 | 接受 ContextGate 会话群组限制 |
+| 2026-12-04 | 托管模式限制 | 接受 DaybreakSentinel 会话群组限制 |

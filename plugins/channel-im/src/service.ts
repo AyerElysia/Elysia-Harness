@@ -2,7 +2,7 @@
  * Host service of @elysium/channel-im.
  *
  * One service owns account runtimes, the inbound pipeline, the managed
- * ContextGate bridge, standalone subscription delivery, the reply tool's
+ * DaybreakSentinel bridge, standalone subscription delivery, the reply tool's
  * target validation, and the settings page Remote API.
  *
  * @module @elysium/channel-im/service
@@ -47,8 +47,8 @@ export interface HostConfig {
   readonly maxDeliveries: number
 }
 
-/** Minimal ContextGate provider face. */
-interface ContextGatePort {
+/** Minimal DaybreakSentinel provider face. */
+interface DaybreakSentinelPort {
   readonly ready: Promise<void>
   registerContextKind(registration: {
     readonly kind: string
@@ -149,7 +149,7 @@ export function resolveConfig(config: { readonly stateDir: string; readonly batc
  * Host-side Channel-IM service.
  */
 export class ChannelIm extends TypertRemoteService {
-  /** Prerequisite services. ContextGate and session-controller are injected dynamically. */
+  /** Prerequisite services. DaybreakSentinel and session-controller are injected dynamically. */
   static inject = ['attachments', 'credentials']
 
   /** Resolves after the state document opens and account runtimes start. */
@@ -168,7 +168,7 @@ export class ChannelIm extends TypertRemoteService {
   private readonly inFlight = new Set<string>()
   private mode: 'standalone' | 'managed' = 'standalone'
   private managerStatus: 'missing' | 'starting' | 'ready' = 'missing'
-  private gate: ContextGatePort | undefined
+  private gate: DaybreakSentinelPort | undefined
   private gateDelivery: 'direct' | 'queue' | undefined
   private gateCleanup: (() => void) | undefined
   private kindDisposers: (() => void)[] = []
@@ -201,8 +201,8 @@ export class ChannelIm extends TypertRemoteService {
   private async bootstrap(): Promise<void> {
     await this.store.ready
     this.mode = (await this.store.read()).mode
-    this.ctx.inject(['contextGate'], (scope) => {
-      const gate = scope.get('contextGate') as ContextGatePort | undefined
+    this.ctx.inject(['daybreakSentinel'], (scope) => {
+      const gate = scope.get('daybreakSentinel') as DaybreakSentinelPort | undefined
       if (gate === undefined) return
       this.gate = gate
       this.managerStatus = 'starting'
@@ -259,7 +259,7 @@ export class ChannelIm extends TypertRemoteService {
     this.lifetime.abort()
   }
 
-  private detachGate(gate: ContextGatePort): void {
+  private detachGate(gate: DaybreakSentinelPort): void {
     if (this.gate !== gate) return
     this.disposeKinds()
     this.gate = undefined
@@ -717,7 +717,7 @@ export class ChannelIm extends TypertRemoteService {
   async setMode(mode: 'standalone' | 'managed'): Promise<ChannelImSnapshot> {
     try {
       if (mode === 'managed' && this.gate === undefined) {
-        throw new ChannelImError('MANAGER_UNAVAILABLE', 'ContextGate 未启用，不能进入托管模式')
+        throw new ChannelImError('MANAGER_UNAVAILABLE', 'DaybreakSentinel 未启用，不能进入托管模式')
       }
       const state = await this.store.read()
       if (state.pending.length > 0 || state.deliveries.length > 0) {

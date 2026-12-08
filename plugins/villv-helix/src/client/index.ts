@@ -1,7 +1,7 @@
 /**
  * Browser half: two native Conversation views named 工具 and 预设. Each renders
  * the session's tool face; there is no intermediate 能力 page and no drawer.
- * Context subscriptions and the injection log live in `@elysium/context-gate`.
+ * Context subscriptions and the injection log live in `@elysium/daybreak-sentinel`.
  *
  * @module @elysium/villv-helix/client
  */

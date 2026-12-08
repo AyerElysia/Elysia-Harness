@@ -3,7 +3,7 @@
 **Display identity:** Elysium/Channel-IM · 消息入站
 
 One ElyH plugin for Feishu, KOOK, and QQ(NapCat) inbound messages, with a single
-`channel_reply` tool, managed ContextGate events, standalone subscriptions, and
+`channel_reply` tool, managed DaybreakSentinel events, standalone subscriptions, and
 a Settings → 消息入站 page.
 
 ## What it owns
@@ -12,7 +12,7 @@ a Settings → 消息入站 page.
 |---|---|
 | Platform adapters | Feishu long connection, KOOK Gateway, NapCat OneBot WebSocket |
 | Inbound pipeline | normalize text/images, source header, reply-target JSON, dedupe, durable pending |
-| Managed mode | register three ContextGate kinds and publish; no local delivery |
+| Managed mode | register three DaybreakSentinel kinds and publish; no local delivery |
 | Standalone mode | subscriptions, batching, `sessionController.prompt`, retries |
 | `channel_reply` | one unified reply tool with `target` object, validation against recent inbound, DSH approval |
 | Settings page | Settings → 消息入站: accounts, credentials, connection status, standalone subscriptions, setup guides |
@@ -34,12 +34,12 @@ One bundle row mounts both Host and Web halves. `stateDir` holds
 
 ## Managed vs standalone
 
-- Managed appears only while `contextGate` is mounted. It registers
+- Managed appears only while `daybreakSentinel` is mounted. It registers
   `channel-im.feishu.message`, `channel-im.kook.message`, and
-  `channel-im.qq.message`; ContextGate owns subscriptions and delivery.
+  `channel-im.qq.message`; DaybreakSentinel owns subscriptions and delivery.
 - Standalone is the default. The plugin owns subscriptions, pending deliveries,
   dedupe, and batch delivery to a target DSH session.
-- When ContextGate disappears, managed mode returns to standalone mode so
+- When DaybreakSentinel disappears, managed mode returns to standalone mode so
   standalone subscriptions remain usable. Mode switches with pending deliveries
   are refused.
 
@@ -63,7 +63,7 @@ Every message starts with a source line and a copyable reply target:
   NapCat's WebUI API. If NapCat already exposes a WebSocket server, direct mode
   needs no WebUI change.
 - Managed subscriptions require the target session to belong to an ElyH session
-  group; the ContextGate Events tab is group-scoped.
+  group; the DaybreakSentinel Events tab is group-scoped.
 
 ## Model Experience
 
@@ -78,7 +78,7 @@ Every message starts with a source line and a copyable reply target:
 - v1 inbound supports text and images; outbound replies are text-only.
 - Files, voice, video, recall/edit events, and proactive sends are not included.
 - Managed kinds deliberately declare no account/conversation filter parameters:
-  ContextGate does not pass subscriber parameters back to the publisher.
+  DaybreakSentinel does not pass subscriber parameters back to the publisher.
 - NapCat WebUI API varies by version; one-click/discovery falls back to manual
   OneBot settings.
 

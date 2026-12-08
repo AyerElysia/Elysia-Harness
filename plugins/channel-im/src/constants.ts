@@ -6,10 +6,10 @@
 
 import type { Channel } from './types.ts'
 
-/** Stable plugin id used by ContextGate sources and credential scopes. */
+/** Stable plugin id used by DaybreakSentinel sources and credential scopes. */
 export const PLUGIN_ID = 'channel-im'
 
-/** Stable ContextGate source name. */
+/** Stable DaybreakSentinel source name. */
 export const SOURCE = 'channel-im'
 
 /** Credential scope segment. */

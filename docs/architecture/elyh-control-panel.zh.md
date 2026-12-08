@@ -13,7 +13,7 @@
 - 业务工具提供者；
 - Session 创建者；
 - 预设管理器；
-- 上下文事件管理器（已拆到 `@elysium/context-gate`）。
+- 上下文事件管理器（已拆到 `@elysium/daybreak-sentinel`）。
 
 它不注册 `send_text`、`send_voice`、`session_*` 等业务工具。业务工具由各自的 Tool Provider 注册；Helix 只负责当前会话的可见性与执行门禁。
 
@@ -102,7 +102,7 @@ Helix 只注册两个原生 Conversation view：
 工具 | 预设
 ```
 
-上下文事件的两个视图由 `@elysium/context-gate` 注册：
+上下文事件的两个视图由 `@elysium/daybreak-sentinel` 注册：
 
 ```text
 事件 | 日志
@@ -116,7 +116,7 @@ Helix 只注册两个原生 Conversation view：
 
 - 两组视图互不依赖；
 - 关闭“工具编辑模式”时，隐藏 `工具 | 预设` 两个标签；
-- Context Gate 的“事件 / 日志”不随工具编辑模式开关隐藏；
+- Daybreak Sentinel 的“事件 / 日志”不随工具编辑模式开关隐藏；
 - 不新增第二排标签；窄屏横向滚动。
 
 ## 4. 工具标签
@@ -133,16 +133,16 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 
 上下文订阅、队列、注入日志不再属于 Helix。
 
-由 `@elysium/context-gate` 提供：
+由 `@elysium/daybreak-sentinel` 提供：
 
 ```text
 事件 — kind 订阅、TTL、积压
 日志 — published / delivered / consumed / failed / dropped
 ```
 
-完整说明见 [Context Gate](elyh-context-gate.zh.md)。
+完整说明见 [Daybreak Sentinel](elyh-daybreak-sentinel.zh.md)。
 
-健康统计已删除：Helix 和 Context Gate 都不再提供 `status` / 健康页。
+健康统计已删除：Helix 和 Daybreak Sentinel 都不再提供 `status` / 健康页。
 
 ## 6. 预设标签
 

@@ -6,9 +6,9 @@
 > 规范见 [ElyH 插件开发规范](elyh-plugin-spec.zh.md)。
 > 插件身份：**Elysium/VillV-Helix** / `@elysium/villv-helix` / `villv-helix`（Vill-V of Helix）。
 >
-> **2026-11-26 更新**：上下文事件订阅、注入队列与日志已拆到独立 `@elysium/context-gate`；健康统计已删除。
+> **2026-11-26 更新**：上下文事件订阅、注入队列与日志已拆到独立 `@elysium/daybreak-sentinel`；健康统计已删除。
 > 本文中涉及“Helix 事件总线 / 日志 / 健康 / 单排全部标签”的段落是拆分前历史步骤，以
-> [Context Gate](elyh-context-gate.zh.md) 和 [工具面文档](elyh-control-panel.zh.md) 为准。
+> [Daybreak Sentinel](elyh-daybreak-sentinel.zh.md) 和 [工具面文档](elyh-control-panel.zh.md) 为准。
 
 ## 1. 这次重写做什么
 
@@ -19,7 +19,7 @@
   Host：工具编辑状态、工具限制、预设预览数据
   Client：工具/预设视图、模式胶囊
 
-@elysium/context-gate
+@elysium/daybreak-sentinel
   Host：上下文 kind 订阅、持久队列、合并注入、注入日志
   Client：事件/日志视图
 ```
@@ -34,7 +34,7 @@
 |---|---|
 | `capability-panel` 的工具列表、行、分组、折叠、空状态 | 搬视觉与交互；数据接口重写 |
 | 上下文事件页、事件行、订阅开关 | 搬 UI；改为 session 作用域 |
-| Context Gate 的事件/日志视图 | 已拆到独立包；per-session 数据，不再有健康页 |
+| Daybreak Sentinel 的事件/日志视图 | 已拆到独立包；per-session 数据，不再有健康页 |
 | CSS modules、图标、配色、间距、响应式规则 | 可参考复用；去掉旧主面板布局 |
 | `locales.ts` 的中英文文案 | 逐条审查后复用；删除“全局注入”旧文案 |
 | 客户端 API 的响应校验/错误分类 | 参考实现，按新 RPC 重写 |
@@ -58,10 +58,10 @@
 - session 的“工具编辑模式”标记与持久化；
 - 全局工具拉取、live Agent 的 `tools.restrict()`、`agent/created` / `tools/change` 自动重算；
 - Helix 视图：`工具 | 预设`；
-- Context Gate 视图：`事件 | 日志`，独立注册且不受工具编辑模式管理；
+- Daybreak Sentinel 视图：`事件 | 日志`，独立注册且不受工具编辑模式管理；
 - “预设”页签：静态工具面、当前 system prompt、提示词文件预览；
-- 工具中文显示名元数据（上下文 kind 的中文名归 Context Gate）；
-- 工具编辑模式开关只影响工具/预设标签，不影响 Context Gate 视图。
+- 工具中文显示名元数据（上下文 kind 的中文名归 Daybreak Sentinel）；
+- 工具编辑模式开关只影响工具/预设标签，不影响 Daybreak Sentinel 视图。
 
 ## 3. 开发顺序
 
@@ -106,10 +106,10 @@ plugins/villv-helix/
 - Helix 挂载的扩展工具保留稳定声明，未启用执行 `UNKNOWN_TOOL`；
 - 普通会话不安装编排限制。
 
-### 第 4 步：Context Gate（拆分后）
+### 第 4 步：Daybreak Sentinel（拆分后）
 
 - 从旧 `context-bus` 只参考队列/TTL/订阅语义，代码重写到独立包；
-- provider 向 `contextGate.registerContextKind()` / `publish()` 注册与发布；
+- provider 向 `daybreakSentinel.registerContextKind()` / `publish()` 注册与发布；
 - per-session 队列、TTL、dedupe、背压、合并注入；
 - 事件/日志两个视图独立于 Helix；
 - 健康统计删除，不再有 status/健康页。
@@ -129,7 +129,7 @@ plugins/villv-helix/
 
 ```text
 Helix:        工具 | 预设
-Context Gate: 事件 | 日志
+Daybreak Sentinel: 事件 | 日志
 ```
 
 - 两组视图分别注册，不互相挤占；
@@ -154,7 +154,7 @@ Context Gate: 事件 | 日志
 - 新工具 `tools/change` 自动进入控制；
 - 编排会话初始只有静态工具；
 - 预设页签数据正确、只读；
-- 工具/预设与 Context Gate 的事件/日志视图各自注册；模式胶囊、中文/英文 locale；
+- 工具/预设与 Daybreak Sentinel 的事件/日志视图各自注册；模式胶囊、中文/英文 locale；
 - typecheck / test / build / bundle 全绿。
 
 ## 4. 待定但不阻塞开发

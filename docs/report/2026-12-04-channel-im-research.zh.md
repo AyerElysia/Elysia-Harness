@@ -9,28 +9,28 @@
 
 - [`docs/architecture.md`](../architecture.md)
 - [`docs/architecture/elyh-plugin-spec.zh.md`](../architecture/elyh-plugin-spec.zh.md)
-- [`docs/architecture/elyh-context-gate.zh.md`](../architecture/elyh-context-gate.zh.md)
+- [`docs/architecture/elyh-daybreak-sentinel.zh.md`](../architecture/elyh-daybreak-sentinel.zh.md)
 - [`docs/plugins/README.md`](../plugins/README.md)
 - [`docs/plugins/channel-im.zh.md`](../plugins/channel-im.zh.md)
-- [`docs/plugins/context-gate.zh.md`](../plugins/context-gate.zh.md)
-- [`plugins/context-gate/src/service.ts`](../../plugins/context-gate/src/service.ts)、`types.ts`、`context-bus.ts`、`client/index.ts`
+- [`docs/plugins/daybreak-sentinel.zh.md`](../plugins/daybreak-sentinel.zh.md)
+- [`plugins/daybreak-sentinel/src/service.ts`](../../plugins/daybreak-sentinel/src/service.ts)、`types.ts`、`context-bus.ts`、`client/index.ts`
 - [`dsh/docs/subsystems/credentials.zh.md`](../../dsh/docs/subsystems/credentials.zh.md)
 - `plugins/_archive-elysium-v1/` 下的 `qq-napcat`、`kook-bot`、`feishu-app`
 
 ## 2. 当前状态
 
 1. `@elysium/channel-im` 目前只有规划文档，没有 `plugins/channel-im/` 代码；当前 Web profile 只挂载
-   `@elysium/villv-helix`、`@elysium/context-gate`、`@elysium/mobius-infinity`。
-2. ContextGate 是现成的上下文事件 manager：
+   `@elysium/villv-helix`、`@elysium/daybreak-sentinel`、`@elysium/mobius-infinity`。
+2. DaybreakSentinel 是现成的上下文事件 manager：
    - `registerContextKind(registration): () => void`
    - `publish(input): Promise<PublishReceipt>`
-   - 类型定义见 [`plugins/context-gate/src/types.ts`](../../plugins/context-gate/src/types.ts#L162-L196)、[`plugins/context-gate/src/types.ts`](../../plugins/context-gate/src/types.ts#L268-L285)。
-3. ContextGate 的 `事件 | 定时 | 日志` 视图只对属于 ElyH 会话群组的会话显示，见
-   [`plugins/context-gate/src/client/index.ts`](../../plugins/context-gate/src/client/index.ts#L150-L183)
-   和 [`plugins/context-gate/src/client/session-state.ts`](../../plugins/context-gate/src/client/session-state.ts)。
-4. ContextGate 的 `publish()` 不读取订阅者的 `params` 回传给源插件；`params` 由每个会话的订阅记录保存。
+   - 类型定义见 [`plugins/daybreak-sentinel/src/types.ts`](../../plugins/daybreak-sentinel/src/types.ts#L162-L196)、[`plugins/daybreak-sentinel/src/types.ts`](../../plugins/daybreak-sentinel/src/types.ts#L268-L285)。
+3. DaybreakSentinel 的 `事件 | 定时 | 日志` 视图只对属于 ElyH 会话群组的会话显示，见
+   [`plugins/daybreak-sentinel/src/client/index.ts`](../../plugins/daybreak-sentinel/src/client/index.ts#L150-L183)
+   和 [`plugins/daybreak-sentinel/src/client/session-state.ts`](../../plugins/daybreak-sentinel/src/client/session-state.ts)。
+4. DaybreakSentinel 的 `publish()` 不读取订阅者的 `params` 回传给源插件；`params` 由每个会话的订阅记录保存。
    因此 managed 模式下源插件无法按订阅者做账号/会话过滤。当前只有 standalone 插件自己的订阅路由能做过滤。
-5. ContextGate 的 `publishDelivery` 是全局设置，默认 `direct`；`direct` 路径不经过队列 dedupe，
+5. DaybreakSentinel 的 `publishDelivery` 是全局设置，默认 `direct`；`direct` 路径不经过队列 dedupe，
    active 事件会对运行中的 Agent `steer`。用户明确表示不强制 `queue`，允许用户自行配置；steer 不会增加轮次。
 6. `maxQueueDepth` 目前只是 kind 注册字段，未看到入队裁剪实现；不能把它当作可靠背压。
 7. 凭据必须使用 `CredentialKey`，两段都匹配 `^[a-z][a-z0-9-]*$`，见
@@ -43,7 +43,7 @@
 
 | 旧插件 | 已有能力 | 主要缺口 |
 |---|---|---|
-| [`qq-napcat`](../../plugins/_archive-elysium-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 ContextGate、无设置页 |
+| [`qq-napcat`](../../plugins/_archive-elysium-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 DaybreakSentinel、无设置页 |
 | [`kook-bot`](../../plugins/_archive-elysium-v1/kook-bot/src/gateway.ts) | Gateway HELLO/PING/PONG/RECONNECT/RESUME、文字/KMarkdown/图片、REST 发送 | 无统一订阅、无多账号、无设置页 |
 | [`feishu-app`](../../plugins/_archive-elysium-v1/feishu-app/src/link.ts) | 飞书长连接、p2p/群文字、tenant token | 从 Elysium 的 `Data/feishu-sdk` 路径加载 SDK、无图片、无统一配置 |
 
@@ -57,7 +57,7 @@
 3. **投递方式可配置**：不强制 `queue`；用户可自己配置 direct/queue。用户认为 steer 可插话且不会增加轮次。
 4. **按推荐执行**：v1 支持文字 + 图片；每平台多账号；设置页使用 `plugins.bundle.config`。
 5. **NapCat**：使用 SSH 服务器上 ElyH 之前使用的那个 NapCat。
-6. **托管模式限制**：接受 ContextGate 的会话群组限制；managed 订阅只在属于会话群组的会话中可见。
+6. **托管模式限制**：接受 DaybreakSentinel 的会话群组限制；managed 订阅只在属于会话群组的会话中可见。
 
 ## 5. 建议的契约草图
 
@@ -116,11 +116,11 @@ channel_reply({
 standalone（默认）
   本插件保存订阅 / pending / 去重 / 重试
   通过 sessionController.prompt 投递到目标 DSH 会话
-  不注册 ContextGate kind
+  不注册 DaybreakSentinel kind
 
-managed（仅 contextGate 服务可用时显示开关）
+managed（仅 daybreakSentinel 服务可用时显示开关）
   本插件只 registerKind + publish
-  ContextGate 保存订阅 / 队列 / 注入
+  DaybreakSentinel 保存订阅 / 队列 / 注入
   不本地投递
 ```
 
@@ -196,7 +196,7 @@ channel-im-state.json
 ## 8. 风险
 
 1. 只入站不闭环；现在已确认要补统一回复工具。
-2. ContextGate 订阅参数不能做源侧过滤，managed 多账号会混流。
+2. DaybreakSentinel 订阅参数不能做源侧过滤，managed 多账号会混流。
 3. `direct` 投递绕过 dedupe，平台重投可能重复；需要在插件侧保留去重。
 4. 飞书 Node SDK 约 30MB unpacked，安装体积较大。
 5. NapCat WebUI API 随版本变化，二维码实现要按实际版本核对。

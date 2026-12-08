@@ -20,7 +20,7 @@ export const name = 'channel-im'
 export const inject = ['attachments', 'credentials']
 
 /** The manager this standalone-capable source declares. */
-export const managedBy = 'contextGate'
+export const managedBy = 'daybreakSentinel'
 
 /** Host configuration. */
 export interface Config {

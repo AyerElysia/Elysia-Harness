@@ -9,7 +9,7 @@
 > [插件开发规范](architecture/elyh-plugin-spec.zh.md) ·
 > [扩展组件架构](architecture/elyh-plugin-architecture.zh.md) ·
 > [工具面与控制面板](architecture/elyh-control-panel.zh.md) ·
-> [上下文事件门](architecture/elyh-context-gate.zh.md) ·
+> [上下文事件门](architecture/elyh-daybreak-sentinel.zh.md) ·
 > [预设管理](architecture/elyh-preset-manager.zh.md) ·
 > [插件文档索引](plugins/README.md) ·
 > [旧实现迁移映射](architecture/elyh-legacy-migration.zh.md)
@@ -119,17 +119,17 @@ Event Adapter 可以是：
 | 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
-| 包 | `@elysium/villv-helix`、`@elysium/context-gate`、`@elysium/mobius-infinity` | 当前启用 |
+| 包 | `@elysium/villv-helix`、`@elysium/daybreak-sentinel`、`@elysium/mobius-infinity` | 当前启用 |
 
 这三个包职责分离：
 
 ```text
 VillV-Helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
-Context-Gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
+Daybreak-Sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 Mobius-Infinity  预设组合 / 预设 UI
 ```
 
-Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Context Gate，不再是独立插件；Context Gate 还拥有会话群组和会话创建。没有“主意识插件”。
+Daybreak Sentinel 是上下文事件平台，独立于 Helix 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
 
 ## 4. 当前运行态
 
@@ -137,7 +137,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 ```text
 @elysium/villv-helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
-@elysium/context-gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
+@elysium/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 @elysium/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
 ```
 
@@ -152,7 +152,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 以上能力只在旧归档实现中存在，不能把旧插件当作当前运行组件描述。
 
-会话群组、Session 工具和会话创建已由 ContextGate 实现。
+会话群组、Session 工具和会话创建已由 DaybreakSentinel 实现。
 第三方插件（插件市场、ModSearch、技能中心、远程 UI 等）属于独立扩展，不归 ElyH 核心架构所有。
 
 ## 5. 工具面语义
@@ -204,9 +204,9 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 `session/event`、`agent/pre-step`、`agent/request`、`llm/stream`、`tools/change`、`tools/pre-execute` 等是宿主 hook。监听者应通过 `ctx.effect` 注册并在卸载时清理。
 
-### Context Gate
+### Daybreak Sentinel
 
-`@elysium/context-gate` 提供上下文事件平台：
+`@elysium/daybreak-sentinel` 提供上下文事件平台：
 
 - 第一层：Provider 注册 kind，并发布标准 envelope（`source`/可选 `origin`、`params`、已准入 `content`、`causationId`）；
 - Session 独立订阅；所有第一层、第二层 kind 都允许多个会话同时订阅；
@@ -219,12 +219,12 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 - 第三层：内置时间引擎，支持相对/绝对/重复/秒级/absence 和 timer preset；
 - 时间事件属于创建它的会话，不订阅；
 - 内置 Session 工具、turn 订阅、`session_create` 和会话群组；
-- 会话群组是跨会话事件/消息/turn 的唯一作用域；无群组会话不显示三个 ContextGate 标签；
+- 会话群组是跨会话事件/消息/turn 的唯一作用域；无群组会话不显示三个 DaybreakSentinel 标签；
 - 视图为 `事件 | 定时 | 日志`；完整顺序是 `工具 | 预设 | 事件 | 定时 | 日志`。
 
-Context Gate 不实现渠道协议、外部附件下载或原生 Schedule 拦截；它自己承载 Session 工具、turn 订阅、会话创建和会话群组，不依赖 Helix 的工具编辑模式。
+Daybreak Sentinel 不实现渠道协议、外部附件下载或原生 Schedule 拦截；它自己承载 Session 工具、turn 订阅、会话创建和会话群组，不依赖 Helix 的工具编辑模式。
 
-健康统计已删除：Helix 与 Context Gate 都不再提供健康页或 `status` 计数接口。
+健康统计已删除：Helix 与 Daybreak Sentinel 都不再提供健康页或 `status` 计数接口。
 
 ## 7. 旧实现如何映射
 
@@ -232,7 +232,7 @@ Context Gate 不实现渠道协议、外部附件下载或原生 Schedule 拦截
 |---|---|
 | `conscious-mind` | `send_text` / `send_voice` 工具 + 入站 Event Adapter + 上下文 Provider + `pass` + 发送 guard |
 | `subconscious` | `session/event` 消费者 + 观察/批次服务 + 可选 Router/Memory Session + 派工工具 |
-| `session-communication` | 合并进 Context Gate：`session_*` 工具 + turn 订阅 + 会话创建 |
+| `session-communication` | 合并进 Daybreak Sentinel：`session_*` 工具 + turn 订阅 + 会话创建 |
 | `session-compaction` | Session compaction policy |
 | `request-archive` | `llm/stream` 事件拦截器 |
 | `context-inspector` | 请求查看 UI / 只读服务 |
@@ -262,12 +262,12 @@ office
 ```
 
 只有当某个扩展依赖其中某工具时，文档才提到它。
-ElyH 的时间事件不使用原生 schedule；它由 Context Gate 自己的 timer engine 管理。
+ElyH 的时间事件不使用原生 schedule；它由 Daybreak Sentinel 自己的 timer engine 管理。
 
 ## 9. 图
 
 - [扩展组件架构](architecture/elyh-plugin-architecture.zh.md) / [PNG](architecture/elyh-plugin-architecture.png)
-- [上下文事件门](architecture/elyh-context-gate.zh.md)
+- [上下文事件门](architecture/elyh-daybreak-sentinel.zh.md)
 - [ElyH 会话群组](architecture/elyh-session-groups.zh.md)
 - [ElyH 会话群组看板](architecture/elyh-session-group-board.zh.md)
 - [插件文档索引](plugins/README.md)

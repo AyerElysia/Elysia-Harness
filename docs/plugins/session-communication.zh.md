@@ -1,16 +1,16 @@
-# Session-Communication（已合并进 ContextGate）
+# Session-Communication（已合并进 DaybreakSentinel）
 
 > 状态：已合并，不再是独立插件，不再单独安装、构建或运行。
 >
-> 新的职责文档见 [`@elysium/context-gate`](context-gate.zh.md)。
+> 新的职责文档见 [`@elysium/daybreak-sentinel`](daybreak-sentinel.zh.md)。
 
 ## 1. 结论
 
 ```text
-@elysium/session-communication  →  合并到 @elysium/context-gate
+@elysium/session-communication  →  合并到 @elysium/daybreak-sentinel
 ```
 
-以下能力归 ContextGate：
+以下能力归 DaybreakSentinel：
 
 - `session_list`
 - `session_read`
@@ -52,7 +52,7 @@ turn 增量订阅
 跨会话定向消息
 ```
 
-合并后职责没有消失，所有者改为 ContextGate，并接受会话群组边界。
+合并后职责没有消失，所有者改为 DaybreakSentinel，并接受会话群组边界。
 
 ## 5. 边界
 
@@ -64,6 +64,6 @@ turn 增量订阅
 
 ## 6. 相关文档
 
-- [ContextGate](context-gate.zh.md)
+- [DaybreakSentinel](daybreak-sentinel.zh.md)
 - [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)
 - [插件文档索引](README.md)

@@ -14,10 +14,10 @@
 | 目录 | `plugins/channel-im/` |
 | 平台 | QQ（NapCat）/ KOOK / 飞书 |
 | 角色 | Event Source + 统一回复 Tool Provider + 设置页 |
-| 管理插件 | `@elysium/context-gate` |
-| managedBy | `contextGate` |
+| 管理插件 | `@elysium/daybreak-sentinel` |
+| managedBy | `daybreakSentinel` |
 | standalone | 是 |
-| manage 开关 | 仅当 ContextGate 服务可用时显示 |
+| manage 开关 | 仅当 DaybreakSentinel 服务可用时显示 |
 
 ## 2. 为什么合并
 
@@ -31,7 +31,7 @@ QQ、KOOK、飞书都是“外部人类消息 ↔ Agent”的同类通道：各�
 - 连接/订阅平台事件；
 - 解析文字、图片和平台允许的元数据；
 - 平台侧去重与 ack；
-- 把入站内容转成标准 ContextGate envelope，并在模型可见内容开头写明来源；
+- 把入站内容转成标准 DaybreakSentinel envelope，并在模型可见内容开头写明来源；
 - 提供**同一个**统一回复工具，模型填渠道对象和回复内容后回复；
 - 在 standalone 模式下维护自己的订阅、pending、去重、重试和 DSH 会话投递；
 - 在 managed 模式下只注册三个事件 kind 并 publish，不本地投递；
@@ -42,7 +42,7 @@ QQ、KOOK、飞书都是“外部人类消息 ↔ Agent”的同类通道：各�
 - 不创建 Session；
 - 不决定模型如何回复；
 - 不写系统提示词；
-- 不拥有 ContextGate 的订阅、队列和注入；
+- 不拥有 DaybreakSentinel 的订阅、队列和注入；
 - 不管理其他插件；
 - 不把平台私有对象直接塞进模型上下文；
 - 不把未支持的平台消息静默截断；不支持的类型明确拒绝或记录。
@@ -82,11 +82,11 @@ dedupeKey: <账号 id>:<会话 id>:<平台消息 id>
 
 规则：
 
-- `activeByDefault: true`；投递方式由用户在 ContextGate 事件页选择，不强制 `queue`。
+- `activeByDefault: true`；投递方式由用户在 DaybreakSentinel 事件页选择，不强制 `queue`。
 - `dedupeKey` 必须包含账号、会话、平台消息 ID，不能只用平台消息 ID。
 - 图片必须经过 `ctx.attachments.admitPromptContent`，只把 durable ref 放进 `content`；不把字节放进 `params`。
 - 不支持的平台消息类型（文件、语音、视频、撤回等）不得静默截断；记录并拒绝该条。
-- managed 的 kind 不声明账号/会话订阅参数。ContextGate 当前不会把订阅者参数回传给 publisher，声明了也无法按订阅过滤；精细过滤只在 standalone 订阅里提供。
+- managed 的 kind 不声明账号/会话订阅参数。DaybreakSentinel 当前不会把订阅者参数回传给 publisher，声明了也无法按订阅过滤；精细过滤只在 standalone 订阅里提供。
 
 ## 6. 统一回复工具
 
@@ -123,23 +123,23 @@ channel_reply({
 ```text
 本插件保存订阅 / pending / 去重 / 重试
 通过 sessionController.prompt 投递到目标 DSH 会话
-不注册 ContextGate kind
-不写 ContextGate 队列
+不注册 DaybreakSentinel kind
+不写 DaybreakSentinel 队列
 ```
 
-standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 ContextGate 的 context annotation 注入。`sessionController.prompt` 的 `mode` 只有 `queue | steer`，内容会以 `source.kind='user'` 进入目标会话。
+standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 DaybreakSentinel 的 context annotation 注入。`sessionController.prompt` 的 `mode` 只有 `queue | steer`，内容会以 `source.kind='user'` 进入目标会话。
 
 ### managed
 
 ```text
 本插件只 registerKind + publish
-订阅、队列、合并、注入由 ContextGate 负责
+订阅、队列、合并、注入由 DaybreakSentinel 负责
 不本地投递
 ```
 
 ### 状态机
 
-| ContextGate 服务 | 持久化 mode | 有效状态 | 设置页开关 | 行为 |
+| DaybreakSentinel 服务 | 持久化 mode | 有效状态 | 设置页开关 | 行为 |
 |---|---|---|---|---|
 | 不存在 | standalone | standalone | 不显示 | 正常独立投递 |
 | 不存在 | managed | standalone | 不显示 | 自动切回独立投递，pending 继续由 standalone 处理 |
@@ -149,7 +149,7 @@ standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 C
 - manager 消失时 managed 自动切回 standalone，并持久化 mode；不再显示托管事件状态。
 - manager 回来时不会自动把 standalone 改成 managed；用户通过设置页开关显式切换。
 - 模式切换时如果还有 pending，拒绝切换，避免同一事件双投递。
-- 注册 kind 前必须 `await contextGate.ready`；`registerContextKind()` 未 ready 时会抛错。
+- 注册 kind 前必须 `await daybreakSentinel.ready`；`registerContextKind()` 未 ready 时会抛错。
 
 ## 8. 设置页
 
@@ -165,7 +165,7 @@ standalone 的投递结果是“DSH 用户输入/一轮用户 turn”，不是 C
 
 - 账号列表、添加/编辑/删除、启用/禁用；
 - 测试连接；
-- managed/standalone 模式卡片，仅在 ContextGate 服务可用时显示 managed 开关；
+- managed/standalone 模式卡片，仅在 DaybreakSentinel 服务可用时显示 managed 开关；
 - 订阅编辑器：平台、账号、会话范围（全部/私聊/群聊/指定会话）、目标 DSH 会话；
 - 状态、最后错误、积压数、最近入站会话；
 - 三平台配置教程（含官方文档链接）与 NapCat 二维码登录入口。
@@ -224,7 +224,7 @@ NapCat 本身不主动把 OneBot 事件推给插件；**必须有一个 WebSocke
 
 - 平台断开：保留 cursor，指数退避重连；KOOK 从 `sn/session_id` 恢复；
 - 准入失败：不 ack，平台可重投；重复失败记录错误；
-- managed 下 ContextGate 不可用：自动切回 standalone，不假装成功；
+- managed 下 DaybreakSentinel 不可用：自动切回 standalone，不假装成功；
 - standalone 下目标 Session 不存在：记录失败，不静默丢弃；
 - 发送失败与状态未知分开；未知状态不自动重发；
 - 卸载：关闭 socket、取消监听、清理 pending、timer、kind、slot 和 Remote 注册。
@@ -264,5 +264,5 @@ NapCat 本身不主动把 OneBot 事件推给插件；**必须有一个 WebSocke
 - [验收文档](channel-im-acceptance.zh.md)
 - [调研记录](../report/2026-12-04-channel-im-research.zh.md)
 - [插件文档索引](README.md)
-- [Context Gate](context-gate.zh.md)
+- [Daybreak Sentinel](daybreak-sentinel.zh.md)
 - [插件开发规范](../architecture/elyh-plugin-spec.zh.md)

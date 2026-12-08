@@ -34,7 +34,7 @@
 | Service / Transport | 为 Tool/Event 提供发送、TTS、ASR、存储、索引等底层能力 |
 | Policy / Gate | 控制工具可见性、执行、确认、压缩策略 |
 | UI | 面板、页面、侧栏、检查器 |
-| Orchestration | 工具面、Context Gate、预设组合 |
+| Orchestration | 工具面、Daybreak Sentinel、预设组合 |
 
 一个包可以同时提供多项，但 README 和测试必须按扩展点写清边界。不要用“某个主体”的插件名掩盖它实际提供的工具或事件。
 
@@ -69,7 +69,7 @@
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
 | **Elysium/VillV-Helix** | `@elysium/villv-helix` / `villv-helix` | `plugins/villv-helix/` | 工具面 / 门禁 |
-| **Elysium/Context-Gate** | `@elysium/context-gate` / `context-gate` | `plugins/context-gate/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
+| **Elysium/Daybreak-Sentinel** | `@elysium/daybreak-sentinel` / `daybreak-sentinel` | `plugins/daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
 | **Elysium/Mobius-Infinity** | `@elysium/mobius-infinity` / `mobius-infinity` | `plugins/mobius-infinity/` | 预设管理 |
 
 规则的边界：
@@ -96,7 +96,7 @@
 支持 standalone 的源插件必须声明一个可选的 manager 服务：
 
 ```text
-managedBy: 'contextGate'        // 示例
+managedBy: 'daybreakSentinel'        // 示例
 ```
 
 #### manager 不存在
@@ -385,13 +385,13 @@ ctx.inject(['villvHelix'], scope => {
 
 ## 7. 上下文事件规范
 
-上下文事件与工具不同：Context Gate 无法从工具注册表推断事件 kind，因此 provider 必须声明并发布。
+上下文事件与工具不同：Daybreak Sentinel 无法从工具注册表推断事件 kind，因此 provider 必须声明并发布。
 
 ### 7.1 注册 kind
 
 ```ts
-ctx.inject(['contextGate'], scope => {
-  const gate = scope.get('contextGate')
+ctx.inject(['daybreakSentinel'], scope => {
+  const gate = scope.get('daybreakSentinel')
   if (gate === undefined) return
 
   scope.effect(() => gate.registerContextKind({
@@ -416,15 +416,15 @@ ctx.inject(['contextGate'], scope => {
 - `description` 是面板和模型都能读的一行说明。
 - `activeByDefault: false` 表示默认不唤醒轮次；主动事件才显式 `true`。
 - 注册必须放在 `ctx.effect` 中，卸载时 kind 一起消失。
-- 重复 kind 是 provider bug，Context Gate 应抛错，不要静默覆盖。
-- 没有 Context Gate 时，provider 应明确降级，不要注册私有总线伪装成面板事件。
+- 重复 kind 是 provider bug，Daybreak Sentinel 应抛错，不要静默覆盖。
+- 没有 Daybreak Sentinel 时，provider 应明确降级，不要注册私有总线伪装成面板事件。
 - `parameters` 是订阅参数 schema；面板渲染，源插件解释。它可以包含来源会话、来源客户端、全部、未来新会话。
 - 时间事件是例外：它属于创建它的会话，不进入 kind 订阅。
 
 ### 7.2 发布事件
 
 ```ts
-await ctx.contextGate.publish({
+await ctx.daybreakSentinel.publish({
   kind: '<plugin>.<event>',
   source: '<plugin>',
   origin: { plugin: '<plugin>', instance: '...', channel: '...', conversation: '...' },
@@ -443,7 +443,7 @@ await ctx.contextGate.publish({
 - `source` 用稳定插件 id，方便事件日志归因；`origin` 携带可选的实例、来源会话和渠道元数据。
 - `summary` 一行，不塞完整 `params` 或隐私字段。
 - `params` 必须 JSON 可序列化、有大小上限；旧 `payload` 仍作为兼容别名接受。
-- `content` 只能放源插件已经准入的用户/上下文内容；Context Gate 不重新过滤，只校验序列化和大小。
+- `content` 只能放源插件已经准入的用户/上下文内容；Daybreak Sentinel 不重新过滤，只校验序列化和大小。
 - `dedupeKey` 用于重试/重复投递；去重作用域是 kind + source。
 - `causationId` 用于因果链，不参与投递过滤。
 - `source` 和 `origin` 不做通用过滤；订阅者订阅 kind 后收到源插件允许发布的所有事件。
@@ -458,19 +458,19 @@ await ctx.contextGate.publish({
 第一层：独立外部插件事件
   → 注册 kind、发布、多会话订阅
 
-第二层：ContextGate 自定义事件
+第二层：DaybreakSentinel 自定义事件
   → 模板/脚本/内部与外部触发
   → 多会话订阅
 
-第三层：ContextGate 时间事件
+第三层：DaybreakSentinel 时间事件
   → timer / timer preset / absence
   → owner 会话
   → 不订阅
 ```
 
-- Event-Scripts 和 Session-Communication 已合并到 ContextGate，不再是独立包。
+- Event-Scripts 和 Session-Communication 已合并到 DaybreakSentinel，不再是独立包。
 - 纯时间事件使用 timer 工具，复杂条件使用 event rule 工具。
-- 原生 DSH Schedule 不作为 ElyH 时间源，也不在 ContextGate 中拦截。
+- 原生 DSH Schedule 不作为 ElyH 时间源，也不在 DaybreakSentinel 中拦截。
 - 时间引擎使用通用 RRULE / 时区库，支持到秒。
 - 会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；详见 [ElyH 会话群组](elyh-session-groups.zh.md)。
 
@@ -482,7 +482,7 @@ Event Adapter 只做适配，不拥有 Agent 生命周期：
 - 生命周期消费者在 `ctx.effect` 中注册，监听器、队列、定时器随插件卸载清理。
 - 请求归档类 hook 失败时应阻断该次模型调用，不静默吞掉。
 - 发送器、TTS、ASR、SQLite、索引是 Service，不直接注册模型工具；Tool Provider 调用它们。
-- 一个 Event Adapter 没有 Context Gate 时也要能明确降级：不注册私有总线伪装成可订阅上下文。
+- 一个 Event Adapter 没有 Daybreak Sentinel 时也要能明确降级：不注册私有总线伪装成可订阅上下文。
 - 事件 `params` 与 `content` 必须可 JSON 序列化；外部附件只保存引用，不把字节复制进上下文。
 
 ## 8. 编排插件规范：Elysium/VillV-Helix
@@ -514,7 +514,7 @@ src/client/*        工具/预设视图、模式胶囊
 ### 8.3 工具编辑模式
 
 - 会话标题栏有一个胶囊：**工具编辑模式**。
-- 关闭：隐藏 `工具 | 预设` 标签；属于会话群组的 Context Gate `事件 | 定时 | 日志` 仍然显示。
+- 关闭：隐藏 `工具 | 预设` 标签；属于会话群组的 Daybreak Sentinel `事件 | 定时 | 日志` 仍然显示。
 - 开启：显示 `工具 | 预设`；所有全局工具初始 deny；预设静态工具保留。
 - 无会话群组：不显示 `事件 | 定时 | 日志`。
 - 模式持久化到 session；切换不新开会话；下一次 step 生效。
@@ -529,7 +529,7 @@ src/client/*        工具/预设视图、模式胶囊
 工具 | 预设
 ```
 
-Context Gate 独立注册：
+Daybreak Sentinel 独立注册：
 
 ```text
 事件 | 定时 | 日志
@@ -541,10 +541,10 @@ Context Gate 独立注册：
 工具 | 预设 | 事件 | 定时 | 日志
 ```
 
-- Context Gate 的视图无条件注册，不受工具编辑模式管理。
-- 工具编辑模式关闭时，Helix 用客户端标签标记隐藏 `工具 | 预设`，而不是隐藏 Context Gate 标签。
+- Daybreak Sentinel 的视图无条件注册，不受工具编辑模式管理。
+- 工具编辑模式关闭时，Helix 用客户端标签标记隐藏 `工具 | 预设`，而不是隐藏 Daybreak Sentinel 标签。
 - 窄屏时横向滚动，不折行。
-- 不在 Helix 中插入 Context Gate 的标签、健康页或上下文状态。
+- 不在 Helix 中插入 Daybreak Sentinel 的标签、健康页或上下文状态。
 
 ### 8.5 各视图职责
 
@@ -552,9 +552,9 @@ Context Gate 独立注册：
 |---|---|---|
 | 工具 | Helix | 当前会话全局工具的实际状态；只写 session 限制 |
 | 预设 | Helix | 当前预设的工具面、系统提示词、注入的提示词文件预览；只读 |
-| 事件 | Context Gate | 当前会话的上下文事件订阅、订阅参数、自定义事件规则 |
-| 定时 | Context Gate | 当前会话 timer、timer preset、absence |
-| 日志 | Context Gate | 当前会话的上下文注入日志 |
+| 事件 | Daybreak Sentinel | 当前会话的上下文事件订阅、订阅参数、自定义事件规则 |
+| 定时 | Daybreak Sentinel | 当前会话 timer、timer preset、absence |
+| 日志 | Daybreak Sentinel | 当前会话的上下文注入日志 |
 
 ### 8.6 会话工具限制
 
@@ -588,11 +588,11 @@ Context Gate 独立注册：
 - 事件 kind、工具 id、包名、插件 id 不翻译。
 - 缺少中文名时显示 id 并记录诊断，不在 UI 里伪造名称。
 
-### 8.9 Context-Gate 独立包
+### 8.9 Daybreak-Sentinel 独立包
 
-`@elysium/context-gate` 是上下文事件平台，不属于 Helix：
+`@elysium/daybreak-sentinel` 是上下文事件平台，不属于 Helix：
 
-- Remote：`contextGate/list`、`contextGate/setContext`，以及 timer/rule/session/group 接口；
+- Remote：`daybreakSentinel/list`、`daybreakSentinel/setContext`，以及 timer/rule/session/group 接口；
 - 管理通用 envelope：`source`/可选 `origin`、`params`、已准入 `content`、`causationId`；
 - 所有第一、二层 kind 都允许多个会话订阅；`source` 只做元数据、日志、去重和因果，不做通用过滤；
 - 订阅参数可包含来源会话、来源客户端、全部、未来新会话；
@@ -600,11 +600,11 @@ Context Gate 独立注册：
 - 内置 timer preset：采用后生成独立实例，不 fan-out；
 - 内置自定义事件引擎：模板、脚本、内部/外部触发器；Event-Scripts 已合并；
 - 拥有 `session_list` / `session_read` / `session_send` / `session_create`；`session_create` 支持群组、预设、工作区和宿主支持的模型配置，且这些工具受会话群组约束；
-- 拥有会话群组数据和群组管理页；无群组会话不显示 Context Gate 三视图；
+- 拥有会话群组数据和群组管理页；无群组会话不显示 Daybreak Sentinel 三视图；
 - 不使用、不导入或不拦截原生 DSH Schedule；
 - 没有 `status`、健康页或健康计数；
 - 不读取 Helix 的 `orchestrated`；
-- 订阅、队列、TTL、dedupe、按 kind 背压、日志独立持久化到 `context-gate-state.json`；
+- 订阅、队列、TTL、dedupe、按 kind 背压、日志独立持久化到 `daybreak-sentinel-state.json`；
 - 默认 `batchMs = 1200`、`maxWaitMs = 5000`；忙时只排队，空闲时合并唤醒；
 - 事件注入在 `agent/pre-step`，不创建 DSH 官方 Agent 群组；
 - UI 在事件/定时/日志三个原生 view 中展示，群组管理页在 ElyH 侧栏。
@@ -646,7 +646,7 @@ Event Adapter 至少覆盖：
 - 编排会话初始只保留预设静态工具；
 - session 放行/关闭正确；
 - Helix 只注册工具/预设视图；
-- Context Gate 的事件/定时/日志视图在工具编辑模式开启/关闭时都可用；
+- Daybreak Sentinel 的事件/定时/日志视图在工具编辑模式开启/关闭时都可用；
 - 预设预览按 session 取数；
 - 切换模式不新开会话；
 - 卸载时清理所有 restriction、监听器、slot。

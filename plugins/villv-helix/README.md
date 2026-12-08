@@ -6,7 +6,7 @@ VillV-Helix owns the **session tool face**: official preset lock, custom-preset 
 
 Per-plugin contract: [`docs/plugins/villv-helix.zh.md`](../../docs/plugins/villv-helix.zh.md).
 
-It does **not** own context events. Those live in [`@elysium/context-gate`](../context-gate/README.md): subscriptions, durable queues, batched injection, and the injection log.
+It does **not** own context events. Those live in [`@elysium/daybreak-sentinel`](../daybreak-sentinel/README.md): subscriptions, durable queues, batched injection, and the injection log.
 
 ## What it owns
 
@@ -53,15 +53,15 @@ another session does not expose a schema, and direct dispatch fails as
 
 ## Context views
 
-The `事件` and `日志` conversation views belong to `@elysium/context-gate`. They are registered independently and stay visible when tool editing mode is off. The `工具` and `预设` tabs are hidden in that mode.
+The `事件` and `日志` conversation views belong to `@elysium/daybreak-sentinel`. They are registered independently and stay visible when tool editing mode is off. The `工具` and `预设` tabs are hidden in that mode.
 
 ## Event API
 
-Providers register and publish through the Context Gate service:
+Providers register and publish through the Daybreak Sentinel service:
 
 ```ts
-ctx.inject(['contextGate'], scope => {
-  const gate = scope.get('contextGate')
+ctx.inject(['daybreakSentinel'], scope => {
+  const gate = scope.get('daybreakSentinel')
   if (gate === undefined) return
   scope.effect(() => gate.registerContextKind({
     kind: 'demo.ping',
@@ -93,4 +93,4 @@ pnpm run build
 pnpm run bundle
 ```
 
-The tests mount the real DSH tool registry and Agent scope through the AgentLoop testkit. Context tests live in `plugins/context-gate/tests`.
+The tests mount the real DSH tool registry and Agent scope through the AgentLoop testkit. Context tests live in `plugins/daybreak-sentinel/tests`.

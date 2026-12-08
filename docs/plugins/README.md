@@ -12,12 +12,12 @@
 | 插件 | 包名 | 当前状态 | 角色 | 管理插件 | 支持 standalone |
 |---|---|---|---|---|---|
 | [VillV-Helix](villv-helix.zh.md) | `@elysium/villv-helix` | 当前启用 | 工具面 / 门禁 / 工具面板 / 会话工具查看与修改 | 无 | 否 |
-| [Context-Gate](context-gate.zh.md) | `@elysium/context-gate` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
+| [Daybreak-Sentinel](daybreak-sentinel.zh.md) | `@elysium/daybreak-sentinel` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
 | [Mobius-Infinity](mobius-infinity.zh.md) | `@elysium/mobius-infinity` | 当前启用 | 预设管理 | 无 | 否 |
-| [Channel-IM](channel-im.zh.md) | `@elysium/channel-im` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Context-Gate | 是 |
-| [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla CLI 接入：两个工具 + 入站事件 + 设置页（CLI 走 `vendor/ayla-cli` submodule） | Context-Gate | 是 |
-| [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Context-Gate | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
-| [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Context-Gate | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
+| [Channel-IM](channel-im.zh.md) | `@elysium/channel-im` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
+| [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla CLI 接入：两个工具 + 入站事件 + 设置页（CLI 走 `vendor/ayla-cli` submodule） | Daybreak-Sentinel | 是 |
+| [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
+| [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
 “规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
 Event-Scripts 不再安装为独立包。
@@ -31,17 +31,17 @@ Channel-IM v1 子文档：[需求文档](channel-im-requirements.zh.md)、[开�
   Channel-IM / Ayla-Channel
   → 多会话订阅
 
-第二层：ContextGate 自定义事件
+第二层：DaybreakSentinel 自定义事件
   模板 / 脚本 / 内部和外部触发
   → 多会话订阅
 
-第三层：ContextGate 时间事件
+第三层：DaybreakSentinel 时间事件
   timer / timer preset / absence
   → 注入 owner 会话
   → 不订阅
 ```
 
-ContextGate 自己同时承载第二层和第三层，并承载会话通信、会话创建和
+DaybreakSentinel 自己同时承载第二层和第三层，并承载会话通信、会话创建和
 会话群组。`session_create` 与人类新建会话一样选择预设、工作区、标题和宿主支持的模型配置，
 但只能在当前会话群组内创建。Channel-IM、Ayla-Channel 是仅有的独立外部源插件。
 
@@ -142,18 +142,18 @@ Mobius-Infinity
   管理预设；不管理事件源。
   没有 manage 开关。
 
-Context-Gate
+Daybreak-Sentinel
   管理上下文事件的订阅、队列和注入。
   自己承载时间引擎、自定义事件引擎、会话工具、会话创建和会话群组。
   是所有支持 standalone 的外部事件源的对应 manager。
   它自身不显示 manage 开关。
 
 Channel-IM / Ayla-Channel
-  manager = Context-Gate
+  manager = Daybreak-Sentinel
   standalone = 自己的入站订阅与投递
 ```
 
-Session-Communication 和 Event-Scripts 已合并进 Context-Gate，不再是独立包。
+Session-Communication 和 Event-Scripts 已合并进 Daybreak-Sentinel，不再是独立包。
 完整的会话群组模型见 [ElyH 会话群组](../architecture/elyh-session-groups.zh.md)，看板契约见 [ElyH 会话群组看板](../architecture/elyh-session-group-board.zh.md)。
 
 ## 6. 每插件文档模板

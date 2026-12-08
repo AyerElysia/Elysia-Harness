@@ -64,7 +64,7 @@ Non-negotiable invariants from that spec:
   definitions, applies per-session `tools.restrict()` masks to global tools,
   locks official preset static tools, gates custom preset static tools through
   `tools/pre-execute`, and renders the tool/preset views. It has no external
-  core dependency. Context events are owned by `@elysium/context-gate`, not by
+  core dependency. Context events are owned by `@elysium/daybreak-sentinel`, not by
   Helix.
 - **Preset management is Elysium/Mobius-Infinity.** `@elysium/mobius-infinity`
   keeps preset management, but no longer exposes a “模型全局注入” switch.
@@ -75,16 +75,16 @@ Non-negotiable invariants from that spec:
   come from plugin metadata and fall back to the tool id when absent. Context
   kinds declare `nameZh` at registration. A new plugin without a Chinese name
   is incomplete.
-- **Context events belong to Context Gate, not the tool face.** Providers call
-  `contextGate.registerContextKind()` and `contextGate.publish()`; registration
-  is disposed with `ctx.effect`. Context Gate also owns the merged custom-event
+- **Context events belong to Daybreak Sentinel, not the tool face.** Providers call
+  `daybreakSentinel.registerContextKind()` and `daybreakSentinel.publish()`; registration
+  is disposed with `ctx.effect`. Daybreak Sentinel also owns the merged custom-event
   script engine, the per-session time engine (relative/absolute/RRULE, timer
   presets, absence), Session tools, turn subscriptions, session creation, and
   ElyH session groups. Time events belong to their creating session and are not
   kind subscriptions. Native DSH Schedule is not an ElyH time source.
 - **Session-Communication and Event-Scripts are not packages.** Their tools,
   internal events, turn subscriptions, session creation, groups, templates, and
-  triggers live in `@elysium/context-gate`; do not add separate bundle rows.
+  triggers live in `@elysium/daybreak-sentinel`; do not add separate bundle rows.
 - **Session groups are the cross-session boundary.** ElyH `会话群组` is not the
   official DSH Agent group. A session has at most one session group. Cross-session
   event creation/targeting, `session_send`, turn sources, and `session_create`
@@ -92,8 +92,8 @@ Non-negotiable invariants from that spec:
   same session basics as human creation: preset/agentPreset, workspace/cwd,
   title, and host-supported model settings. A session without a session group
   does not show `事件 | 定时 | 日志`; the group management page lives in the
-  ElyH sidebar. Context Gate is independent of the session tool editing mode.
-  A provider without Context Gate must degrade explicitly, not invent a private
+  ElyH sidebar. Daybreak Sentinel is independent of the session tool editing mode.
+  A provider without Daybreak Sentinel must degrade explicitly, not invent a private
   bus the UI cannot see.
 - **No plugin-level global injection switches.** The session tool face in
   VillV-Helix is the only place that changes tool visibility. Do not reintroduce
