@@ -6,7 +6,6 @@
     "@deepseek-harness-tui/dsh-tui": "0.20.0",
     "@liustack/modsearch": "5.10.12",
     "dsh-ops": "0.4.1",
-    "dsh-tui-elysia-pet": "file:../../../../vendor/elysia-pet",
     "dsh-tui-find": "0.5.2",
     "dsh-tui-pkg": "0.4.3",
     "dsh-tui-theme": "0.8.0"
@@ -15,7 +14,6 @@
     "profile": {
       "bundles": [
         "@deepseek-ai/dsh-base",
-        "dsh-tui-elysia-pet",
         "@deepseek-harness-tui/dsh-tui",
         "dsh-tui-theme",
         "dsh-tui-pkg",

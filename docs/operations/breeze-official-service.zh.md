@@ -52,7 +52,7 @@ docker stop --timeout 120 breeze-tts2-official
 
 ## 4 构建来源
 
-Dockerfile 位于 `services/breeze-official/Dockerfile`。构建上下文必须是完整官方 Git archive，不使用本地修改后的 AI/breeze-tts 工作树。
+Dockerfile 位于 `archive/services/breeze-official/Dockerfile`。构建上下文必须是完整官方 Git archive，不使用本地修改后的 AI/breeze-tts 工作树。
 
 - 上游 commit：daa6cb2efe5471f09369229f322d20bb956cb3c3。
 - source archive：Elysium/runtime/breeze-official-20261112/source-daa6cb2e.tar。
@@ -70,7 +70,7 @@ default 配置源仍为：
 
 模型只可提供口语与 expression_instruction；参考音频、转写、基础 instruction、CFG 与 seed 由可信配置给出。不在日志或报告复制私人配置内容。声音基线和实际语音回执见 [迁移验收](../report/2026-11-12-breeze-official-service-migration.zh.md)。
 
-`services/breeze-official/verify-client.mts` 调用原 requestBreeze，只打印元数据和哈希；仅限指定本机测试端口和 runtime 新 WAV 路径，不发送聊天消息。运行真实合成前检查无其他推理任务，且有当前测试授权。
+`archive/services/breeze-official/verify-client.mts` 调用原 requestBreeze，只打印元数据和哈希；仅限指定本机测试端口和 runtime 新 WAV 路径，不发送聊天消息。运行真实合成前检查无其他推理任务，且有当前测试授权。
 
 `request-voice-test.mjs` 的 send 模式会递交真实主意识请求，必须有当前用户授权、核实收件会话，并复用稳定 requestId；不要把它当健康探针重复运行。observe 模式只读本次请求及匹配语音工具的结果元数据，不打印凭据或无关历史。
 

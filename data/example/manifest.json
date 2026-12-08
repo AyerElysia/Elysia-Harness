@@ -4,22 +4,12 @@
   "personal": "data/elysia",
   "directories": [
     "chroma_db",
-    "diaries",
-    "elysia_generated_emoji",
     "emoji",
     "emoji_sender",
     "json_storage",
     "life_engine_workspace",
-    "life_storage",
-    "livestream",
-    "media_cache",
-    "new_api_relay",
-    "repair_backups",
     "runtime",
-    "service_logs",
-    "training_data_lake",
-    "tts_ref_studio",
-    "webui"
+    "training_data_lake"
   ],
   "databaseFiles": [
     "Elysium.db",

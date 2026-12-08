@@ -55,8 +55,3 @@
 
     companion:
       skin: elysia
-- id: dsh-tui-elysia-pet
-  config:
-    splashAnimation: drag
-    idleSpeed: 1
-    activateOnLoad: true

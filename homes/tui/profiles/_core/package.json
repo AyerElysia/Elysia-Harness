@@ -34,7 +34,6 @@
     "dsh-tui-theme": "0.8.0",
     "dsh-tui-pkg": "0.4.3",
     "dsh-tui-find": "0.5.2",
-    "@deepseek-ai/dsh-experimental-auto-review": "0.2.1-rc.2",
-    "dsh-tui-elysia-pet": "file:../../../../vendor/elysia-pet"
+    "@deepseek-ai/dsh-experimental-auto-review": "0.2.1-rc.2"
   }
 }

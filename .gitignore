@@ -176,10 +176,10 @@ dsh/**/src/**/*.d.ts.map
 #
 # Unpack and de-submodule where a build needs the tree (`diff -r` against the
 # tarball is the check that the checkout is still the pinned one):
-#   tar xzf breeze-realtime-review/breeze-tts-2-cpp-source.tar.gz \
-#     -C breeze-realtime-review/
-#   rm -f breeze-realtime-review/Breeze-TTS-2.cpp/third_party/{ggml,shine}/.git
-breeze-realtime-review/Breeze-TTS-2.cpp/
+#   tar xzf archive/breeze-realtime-review/breeze-tts-2-cpp-source.tar.gz \
+#     -C archive/breeze-realtime-review/
+#   rm -f archive/breeze-realtime-review/Breeze-TTS-2.cpp/third_party/{ggml,shine}/.git
+archive/breeze-realtime-review/Breeze-TTS-2.cpp/
 
 # ── One machine's listening and measurement output ──────────────────────────
 # A .wav only proves something was played; the .capture.json beside it carries
@@ -187,7 +187,7 @@ breeze-realtime-review/Breeze-TTS-2.cpp/
 # JSON stays tracked. The benchmark runner's raw per-chunk results and the
 # scratch from unpacking a third-party package are the same kind of leftover:
 # conclusions belong in docs/report/, not in history.
-breeze-realtime-review/**/*.wav
+archive/breeze-realtime-review/**/*.wav
 breeze-realtime-benchmark/
 modsearch-review/
 
@@ -200,8 +200,8 @@ homes/*/*.mjs
 # A CMake module copied beside the project that used it is build scratch, not
 # source. Same for the hand-made .bak files left behind when a profile was
 # edited in place: the commit history is the real backup.
-breeze-realtime-review/FindCUDAToolkit.cmake
-breeze-realtime-review/results/
+archive/breeze-realtime-review/FindCUDAToolkit.cmake
+archive/breeze-realtime-review/results/
 *.bak-*
 *.bak
 .backup-*/
