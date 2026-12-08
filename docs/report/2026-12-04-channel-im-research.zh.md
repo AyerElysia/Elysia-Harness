@@ -1,6 +1,6 @@
 # Channel-IM 统一入站插件调研
 
-> 状态：2026-12-04。调研完成，代码未实现；本文是 `@elysia/channel-im` 的调研记录，插件契约见
+> 状态：2026-12-04。调研完成，代码未实现；本文是 `@elysium/channel-im` 的调研记录，插件契约见
 > [`docs/plugins/channel-im.zh.md`](../plugins/channel-im.zh.md)。
 
 ## 1. 调研范围
@@ -15,12 +15,12 @@
 - [`docs/plugins/context-gate.zh.md`](../plugins/context-gate.zh.md)
 - [`plugins/context-gate/src/service.ts`](../../plugins/context-gate/src/service.ts)、`types.ts`、`context-bus.ts`、`client/index.ts`
 - [`dsh/docs/subsystems/credentials.zh.md`](../../dsh/docs/subsystems/credentials.zh.md)
-- `plugins/_archive-elysia-v1/` 下的 `qq-napcat`、`kook-bot`、`feishu-app`
+- `plugins/_archive-elysium-v1/` 下的 `qq-napcat`、`kook-bot`、`feishu-app`
 
 ## 2. 当前状态
 
-1. `@elysia/channel-im` 目前只有规划文档，没有 `plugins/channel-im/` 代码；当前 Web profile 只挂载
-   `@elysia/villv-helix`、`@elysia/context-gate`、`@elysia/mobius-infinity`。
+1. `@elysium/channel-im` 目前只有规划文档，没有 `plugins/channel-im/` 代码；当前 Web profile 只挂载
+   `@elysium/villv-helix`、`@elysium/context-gate`、`@elysium/mobius-infinity`。
 2. ContextGate 是现成的上下文事件 manager：
    - `registerContextKind(registration): () => void`
    - `publish(input): Promise<PublishReceipt>`
@@ -43,9 +43,9 @@
 
 | 旧插件 | 已有能力 | 主要缺口 |
 |---|---|---|
-| [`qq-napcat`](../../plugins/_archive-elysia-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 ContextGate、无设置页 |
-| [`kook-bot`](../../plugins/_archive-elysia-v1/kook-bot/src/gateway.ts) | Gateway HELLO/PING/PONG/RECONNECT/RESUME、文字/KMarkdown/图片、REST 发送 | 无统一订阅、无多账号、无设置页 |
-| [`feishu-app`](../../plugins/_archive-elysia-v1/feishu-app/src/link.ts) | 飞书长连接、p2p/群文字、tenant token | 从 Elysium 的 `Data/feishu-sdk` 路径加载 SDK、无图片、无统一配置 |
+| [`qq-napcat`](../../plugins/_archive-elysium-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 ContextGate、无设置页 |
+| [`kook-bot`](../../plugins/_archive-elysium-v1/kook-bot/src/gateway.ts) | Gateway HELLO/PING/PONG/RECONNECT/RESUME、文字/KMarkdown/图片、REST 发送 | 无统一订阅、无多账号、无设置页 |
+| [`feishu-app`](../../plugins/_archive-elysium-v1/feishu-app/src/link.ts) | 飞书长连接、p2p/群文字、tenant token | 从 Elysium 的 `Data/feishu-sdk` 路径加载 SDK、无图片、无统一配置 |
 
 三个旧插件都从 Elysium 的 TOML 配置读取账号；每平台最多一个账号；没有统一事件模型；
 没有 standalone 订阅编辑器；没有二维码登录；没有 managed/standalone 双模式。

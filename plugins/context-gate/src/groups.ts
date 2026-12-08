@@ -7,7 +7,7 @@
  * Existing persisted documents may still carry an `ownerSessionId`; it is
  * ignored on read and never written again.
  *
- * @module @elysia/context-gate/groups
+ * @module @elysium/context-gate/groups
  */
 
 import type { ContextGateStore } from './state.ts'

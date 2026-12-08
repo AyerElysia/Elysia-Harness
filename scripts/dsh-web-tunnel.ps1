@@ -9,7 +9,7 @@ param(
     [int]$Port = 3299,
     [string]$SshHost = 'ayerelysia@frp.volx.top',
     [string]$SshPort = '6020',
-    [string]$RemoteScript = '/home/ayerelysia/Elysia/Elysium/Elysia-Harness/scripts/dsh-web-start.sh',
+    [string]$RemoteScript = '/home/ayerelysia/Elysia/Elysium/Elysium-Harness/scripts/dsh-web-start.sh',
     [switch]$NoOpen
 )
 

@@ -6,7 +6,7 @@ at `dsh/AGENTS.md`; read those before changing anything inside it.
 ## What "ElyH" means
 
 **ElyH** is the shorthand for this project (this repository directory:
-`Elysium-AyerElysia/Elysium/Elysia-Harness`). Whenever an instruction, doc, or
+`Elysium-AyerElysia/Elysium/Elysium-Harness`). Whenever an instruction, doc, or
 conversation mentions ElyH, it means **this project directory's DSH** — the
 application assembled from this checkout's `dsh/` vendored source, `plugins/`,
 and `homes/`. It does not mean upstream DSH, a global npm package, another
@@ -40,7 +40,7 @@ machine's install, or the desktop profile under the user's `.dsh` directory.
 
 All plugin work follows the project template and acceptance baseline:
 [`docs/architecture/elyh-plugin-spec.zh.md`](docs/architecture/elyh-plugin-spec.zh.md).
-A new plugin needs: a `package.json` whose name is `@elysia/<name>`, the
+A new plugin needs: a `package.json` whose name is `@elysium/<name>`, the
 `dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a `tsconfig.json`
 extending the vendored harness base, and rows in the profile that mount it.
 It also needs its own document under [`docs/plugins/`](docs/plugins/README.md),
@@ -59,14 +59,14 @@ Non-negotiable invariants from that spec:
   `ctx.tools.register()` at mount and dispose at unmount. They do **not** expose
   a `global` switch, do not maintain a private enabled state, and do not need
   the orchestrator to function.
-- **The orchestrator is one plugin.** **Elysia/VillV-Helix** (`@elysia/villv-helix`)
+- **The orchestrator is one plugin.** **Elysium/VillV-Helix** (`@elysium/villv-helix`)
   owns the session tool face in one Host + Client package. It pulls actual tool
   definitions, applies per-session `tools.restrict()` masks to global tools,
   locks official preset static tools, gates custom preset static tools through
   `tools/pre-execute`, and renders the tool/preset views. It has no external
-  core dependency. Context events are owned by `@elysia/context-gate`, not by
+  core dependency. Context events are owned by `@elysium/context-gate`, not by
   Helix.
-- **Preset management is Elysia/Mobius-Infinity.** `@elysia/mobius-infinity`
+- **Preset management is Elysium/Mobius-Infinity.** `@elysium/mobius-infinity`
   keeps preset management, but no longer exposes a “模型全局注入” switch.
 - **No "conscious mind" or "subconscious" plugin types.** Those are product
   narratives. Split old implementations into Tool Provider, Event Adapter,
@@ -84,7 +84,7 @@ Non-negotiable invariants from that spec:
   kind subscriptions. Native DSH Schedule is not an ElyH time source.
 - **Session-Communication and Event-Scripts are not packages.** Their tools,
   internal events, turn subscriptions, session creation, groups, templates, and
-  triggers live in `@elysia/context-gate`; do not add separate bundle rows.
+  triggers live in `@elysium/context-gate`; do not add separate bundle rows.
 - **Session groups are the cross-session boundary.** ElyH `会话群组` is not the
   official DSH Agent group. A session has at most one session group. Cross-session
   event creation/targeting, `session_send`, turn sources, and `session_create`

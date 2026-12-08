@@ -2,7 +2,7 @@
  * Session-header capsule for 工具编辑模式. It reads the session row's mode and
  * flips the Host state; the actual tool mask is installed by the Host.
  *
- * @module @elysia/villv-helix/client/HelixModeCapsule
+ * @module @elysium/villv-helix/client/HelixModeCapsule
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ControlPanelTranslate } from './labels.ts'

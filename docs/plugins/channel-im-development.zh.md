@@ -5,7 +5,7 @@
 
 ## 1. 目标与原则
 
-`@elysia/channel-im` 是一个 Host + Client 同包的 ElyH 插件，负责：
+`@elysium/channel-im` 是一个 Host + Client 同包的 ElyH 插件，负责：
 
 - 三个平台连接与入站归一化；
 - managed / standalone 双模式；

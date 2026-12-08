@@ -6,7 +6,7 @@
  * a face rebuilds every switch from that face, which is what makes selecting
  * `none` switch everything off instead of leaving stale entries.
  *
- * @module @elysia/mobius-infinity/client/tool-face-state
+ * @module @elysium/mobius-infinity/client/tool-face-state
  */
 
 import type { ToolFace } from '../types.ts'

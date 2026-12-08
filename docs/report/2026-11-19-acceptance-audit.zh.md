@@ -1,7 +1,7 @@
 # ElyH 代码实现质量与本地部署验收
 
 > 验收时间 2026-11-19，代码基线 `bd3ecada81`（本地）与 `faad9d4ae3`（服务器工作树）。
-> 范围：仓库内全部 15 个 `@elysia/*` 插件、web profile 挂载链路、本地部署可运行性。
+> 范围：仓库内全部 15 个 `@elysium/*` 插件、web profile 挂载链路、本地部署可运行性。
 > **B 站直播按要求未做任何真实连线/推流/登录**；KOOK、飞书、QQ、Ayla 后端、语音链路同样未做真实平台验收。
 >
 > 本报告只记录可复现的结论；逐插件的原始日志与四份深度评审（channels / misc / session / subconscious）在本机 `tmp/accept/`（未跟踪），不随仓库提交。
@@ -87,8 +87,8 @@
 
 | # | 级别 | 问题 |
 |---|---|---|
-| D1 | **P0** | `homes/web/profiles/web/package.json` **没有声明 `@elysia/subconscious`**（服务器也没有，只靠手工装的 node_modules）。干净 checkout 解析该 mount 行直接 `ERR_MODULE_NOT_FOUND`，潜意识链路不启动。`@elysia/memory` 同理，但它本来就没被挂载。 |
-| D2 | P1 | `homes/web/profiles/web/node_modules` 里的 `@elysia/*` 是 5 天前的 **file: 副本**，不是 link：`conscious-mind` 缺 `skill-capabilities.ts`、`external-reply-guard.ts`，`proactive-system` 2 个文件不同。**「已安装的部署树」≠ 当前代码**。 |
+| D1 | **P0** | `homes/web/profiles/web/package.json` **没有声明 `@elysium/subconscious`**（服务器也没有，只靠手工装的 node_modules）。干净 checkout 解析该 mount 行直接 `ERR_MODULE_NOT_FOUND`，潜意识链路不启动。`@elysium/memory` 同理，但它本来就没被挂载。 |
+| D2 | P1 | `homes/web/profiles/web/node_modules` 里的 `@elysium/*` 是 5 天前的 **file: 副本**，不是 link：`conscious-mind` 缺 `skill-capabilities.ts`、`external-reply-guard.ts`，`proactive-system` 2 个文件不同。**「已安装的部署树」≠ 当前代码**。 |
 | D3 | P1 | 24 处硬编码 `/home/ayerelysia/...` 默认路径；其中 4 个是不可配置的模块常量：`MAIN_SESSION_CWD`（`conscious-mind/src/main-session.ts:49`）、`ROUTER_SESSION_CWD`（`subconscious/src/model.ts:14`）、`LIVESTREAM_SESSION_CWD`（`dsh-livestream/src/dsh/session.ts:19`）、`DEFAULT_MEMORY_SESSION_CWD`（`subconscious/src/dispatch.ts:17`）。Windows 上必须造影子目录才能完整验收这三个 session。 |
 | D4 | P1 | `docs/operations/development.md` 指定的团队测试入口 `dsh/vitest.elysia.config.ts` 已被 `812c78fca2`（vendored sync）删除；`dsh/pnpm-workspace.yaml` 里的 `../plugins/*` 同时被删，而 profile 注释仍声称存在。文档失真。 |
 | D5 | P2 | `plugins/*/node_modules` 缺 `@deepseek-ai/*` 链接（本机 subconscious 原来只有 1 个，服务器 38 个）；`@types/node` 为悬空 junction。本次用 69 个 junction 临时补齐（未跟踪）。 |
@@ -108,7 +108,7 @@
 |---|---|---|
 | A1 | `session-communication/src/participants.ts:17,39` | `ensureExisting` 不存在 → Router 投递永久失败（见 2.2） |
 | A2 | `qq-napcat/src/session.ts:76` + `link.ts:147-149` | WebSocket 帧 `JSON.parse` 无守卫；畸形帧抛 `uncaughtException` → dsh `installFailLoud` 直接 `exit(1)`。评审方用真实 `NapcatLink` 探针复现 `uncaught exceptions: 1`。 |
-| A3 | `homes/web/profiles/web/cordis.patch.yml:112` vs `package.json` | 挂载了未声明的 `@elysia/subconscious`（见 D1） |
+| A3 | `homes/web/profiles/web/cordis.patch.yml:112` vs `package.json` | 挂载了未声明的 `@elysium/subconscious`（见 D1） |
 | A4 | 服务器工作树 | 通过验收的 9 个修复未提交，HEAD 不可复现验收（见 2.1） |
 
 ### 3.2 P1
@@ -165,7 +165,7 @@
 1. **把服务器那 9 个未提交修复提交**（2.1）——否则 HEAD 与验收状态永远分裂。
 2. **修 `participants.ts` 的 Router 接口**：给 `RouterSession` 暴露 `ensureExisting()`（或改调 `ensure()` 并公开发布），并补 router 投递的集成测试（2.2）。
 3. **给 QQ 的帧解析加守卫**，并把畸形帧作为测试用例（A2）。
-4. **把 `@elysia/subconscious` 与 `@elysia/memory` 写进 profile 依赖**，并确认 `link:` 与 `file:` 的取舍一致（D1/D2）。
+4. **把 `@elysium/subconscious` 与 `@elysium/memory` 写进 profile 依赖**，并确认 `link:` 与 `file:` 的取舍一致（D1/D2）。
 5. **Windows 修正**：`desktop-host.ts` 的 POSIX 权限检查、4 个不可配置的 session cwd、24 处硬编码路径（B1/D3）。
 6. **补文档**：删掉已被删除的 `vitest.elysia.config.ts` 引用、修正插件数量与验收数字、同步 guard 行为（D4/3.3）。
 7. **决定 `plugins/memory` 的去留**：删掉或明确标注「由 subconscious 内部实现替代」。
@@ -182,7 +182,7 @@
 ### 7.2 没修的
 
 - **`session_send → router` 的 P0 原样存在**：`plugins/session-communication` 本轮未改动，`subconscious/src` 里 `ensureExisting` 命中数为 0。仍是静默黑洞。
-- **profile 仍未声明 `@elysia/subconscious`**（`git show HEAD:homes/web/profiles/web/package.json` 无该依赖），干净 checkout 解析挂载行依旧失败。
+- **profile 仍未声明 `@elysium/subconscious`**（`git show HEAD:homes/web/profiles/web/package.json` 无该依赖），干净 checkout 解析挂载行依旧失败。
 
 ### 7.3 新发现
 
@@ -233,7 +233,7 @@
 
 ### 8.5 本轮之后仍未修
 
-- 部署面：profile 未声明 `@elysia/subconscious`；tracked profile 引用未定义的 provider `a6`；安装树旧副本。
+- 部署面：profile 未声明 `@elysium/subconscious`；tracked profile 引用未定义的 provider `a6`；安装树旧副本。
 - QQ 畸形帧崩溃、QQ 空 token、飞书无投递未知语义（按要求排后）。
 - `gemini-cascade` 的 Windows POSIX 权限检查；`ayla-app` 无 HTTP 超时；`request-archive` O(N²)；24 处硬编码路径与 4 个不可配置 session cwd。
 - `subconscious` 的 batch 分支仍是无限退避重试（预算只覆盖投递与回传）；事件 worker / 心跳 / 通用 worker 仍未实现。
@@ -248,7 +248,7 @@
 
 ### 9.1 部署面（P0）
 
-- `homes/web/profiles/web/package.json` 补 `@elysia/subconscious: link:../../../../plugins/subconscious`，`pnpm-lock.yaml` 由 pnpm 重新生成（净增 3 行）。此前该插件被 profile 挂载却未声明依赖，干净 checkout 解析失败。
+- `homes/web/profiles/web/package.json` 补 `@elysium/subconscious: link:../../../../plugins/subconscious`，`pnpm-lock.yaml` 由 pnpm 重新生成（净增 3 行）。此前该插件被 profile 挂载却未声明依赖，干净 checkout 解析失败。
 - profile 头部注释纠正：它曾声称 `dsh/pnpm-workspace.yaml` 带 `../plugins/*`，而那条在 0.2.2-rc.2 同步时已删除。
 - provider `a6` / `deepseek-v4.1-flash` 的归属写清：它们是部署值，由运维在未跟踪的 `homes/shared/models.patch.yml` 定义（`models.patch.example.yml` 里补了对应说明）。签入配置不再假装自带 provider。
 - profile 给 subconscious 补上 `memoryWorkspaceDir`（该插件已改为路径必配）。

@@ -3,7 +3,7 @@
  * same declarations the Host composes, so a field rename cannot drift between
  * the two programs.
  *
- * @module @elysia/villv-helix/client/types
+ * @module @elysium/villv-helix/client/types
  */
 
 export type {

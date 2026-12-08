@@ -7,7 +7,7 @@
  * global tool is a dynamic row the session may disable. It owns no request, so
  * a spec can drive every state by props.
  *
- * @module @elysia/villv-helix/client/ControlPanelView
+ * @module @elysium/villv-helix/client/ControlPanelView
  */
 
 import { useState, type ReactNode } from 'react'

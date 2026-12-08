@@ -1,6 +1,6 @@
 {
-  "name": "@elysia/mobius-infinity",
-  "description": "Elysia/Mobius-Infinity (梅比乌斯·无限): register, list, and delete Agent presets that reference prompt files on disk",
+  "name": "@elysium/mobius-infinity",
+  "description": "Elysium/Mobius-Infinity (梅比乌斯·无限): register, list, and delete Agent presets that reference prompt files on disk",
   "version": "0.1.0",
   "private": true,
   "type": "module",

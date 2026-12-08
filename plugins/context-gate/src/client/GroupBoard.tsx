@@ -7,7 +7,7 @@
  * never a current session, a session store, or a group tracker. The container
  * (`GroupPage`) owns reads and mutations; this module renders what it is given.
  *
- * @module @elysia/context-gate/client/GroupBoard
+ * @module @elysium/context-gate/client/GroupBoard
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'

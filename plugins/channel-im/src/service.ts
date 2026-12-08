@@ -1,11 +1,11 @@
 /**
- * Host service of @elysia/channel-im.
+ * Host service of @elysium/channel-im.
  *
  * One service owns account runtimes, the inbound pipeline, the managed
  * ContextGate bridge, standalone subscription delivery, the reply tool's
  * target validation, and the settings page Remote API.
  *
- * @module @elysia/channel-im/service
+ * @module @elysium/channel-im/service
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -8,7 +8,7 @@ Windows 侧执行下述两条命令后，本地 `127.0.0.1:3299` 的转发会在
 
 ```powershell
 Start-Job -ScriptBlock { ssh -N -L 3299:127.0.0.1:3299 -o ServerAliveInterval=30 -o StrictHostKeyChecking=no ayerelysia@frp.volx.top -p 6020 } | Out-Null
-ssh ayerelysia@frp.volx.top -p 6020 "bash /home/ayerelysia/Elysia/Elysium/Elysia-Harness/scripts/dsh-web-start.sh"
+ssh ayerelysia@frp.volx.top -p 6020 "bash /home/ayerelysia/Elysia/Elysium/Elysium-Harness/scripts/dsh-web-start.sh"
 ```
 
 ## 根因

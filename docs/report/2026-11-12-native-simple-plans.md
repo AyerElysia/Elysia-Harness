@@ -23,7 +23,7 @@
 
 ## 真实运行
 
-重载前通过原生鉴权只读 API 确认 16 条 session 均无 running，直播回应 off。核对旧 launcher 3626017 / Web 3626029，uid=1000，cwd=Elysia-Harness/dsh，Node22、完整 argv、父子关系与 3299/3300 端口精确对应。
+重载前通过原生鉴权只读 API 确认 16 条 session 均无 running，直播回应 off。核对旧 launcher 3626017 / Web 3626029，uid=1000，cwd=Elysium-Harness/dsh，Node22、完整 argv、父子关系与 3299/3300 端口精确对应。
 
 仅 SIGTERM 该 Web child，确认原父子退出及端口释放；保留原 argv 与环境，日志追加启动一次。新 launcher 3800957 / Web 3800969。原生鉴权界面可用、固定主意识 live，schedule/catalog 可读，直播管理 API 与 /source 舞台可用；新启动区间未见计划 Host 或主意识预热错误。未新增守护或自启动，未重启 Python Elysium、NapCat 或 Breeze。
 

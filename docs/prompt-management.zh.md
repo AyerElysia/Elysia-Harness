@@ -12,7 +12,7 @@
 
 ### 2.1 固定提示词如何生效
 
-ElyHarn 当前通过 `@elysia/conscious-mind/standing-prompts` 装配固定提示词：
+ElyHarn 当前通过 `@elysium/conscious-mind/standing-prompts` 装配固定提示词：
 
 1. 每个 Agent 作用域登记一个有顺序的文件列表、必需文件列表和 `baseDir`。
 2. 每次组装模型请求时重新读取文件，而不是只在 Session 创建时读取一次。

@@ -3,7 +3,7 @@
  * controls. Ids are code, names are UI metadata; neither is persisted in the
  * state document.
  *
- * @module @elysia/villv-helix/session-tool-ids
+ * @module @elysium/villv-helix/session-tool-ids
  */
 
 /** Model-facing name of the session tool viewer. */

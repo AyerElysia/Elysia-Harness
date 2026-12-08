@@ -13,7 +13,7 @@
 
 ## 本次变更
 
-新增 `@elysia/memory` 包，预留记忆工程边界，不再创建第二套潜意识宿主或私有会话历史。需求草案位于 [plugins/memory/REQUIREMENTS.zh.md](../../plugins/memory/REQUIREMENTS.zh.md)，区分已确认方向、实现建议、未决事项与按现象验收的建议场景。
+新增 `@elysium/memory` 包，预留记忆工程边界，不再创建第二套潜意识宿主或私有会话历史。需求草案位于 [plugins/memory/REQUIREMENTS.zh.md](../../plugins/memory/REQUIREMENTS.zh.md)，区分已确认方向、实现建议、未决事项与按现象验收的建议场景。
 
 占位不获取宿主能力。当前 Web / TUI profile、提示词正文、正式记忆、存储、服务进程与其他未提交修改均不在本轮改动范围；独立 bundle 可供以后显式挂载。暂不迁移旧 Elysium 记忆。
 
@@ -23,7 +23,7 @@
 
 2026-11-12 在 Spark 使用现有 DSH 部署的 Node 22 完成：
 
-- `pnpm --filter @elysia/memory test`：2 项通过，包含真实 Cordis 挂载与卸载。
+- `pnpm --filter @elysium/memory test`：2 项通过，包含真实 Cordis 挂载与卸载。
 - `tsc -p plugins/memory/tsconfig.json --noEmit`：通过；增量记录位于临时目录。
 - `git diff --check`：通过；新包与文档另核对文件清单和空白。
 

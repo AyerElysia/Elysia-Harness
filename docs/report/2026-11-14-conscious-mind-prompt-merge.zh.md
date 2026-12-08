@@ -33,7 +33,7 @@ Web preset 的固定提示词与文件能力名单、固定主意识、插件 pr
 
 原文件没有删除，已逐字保留在：
 
-`/home/ayerelysia/Elysia/Elysium/Elysia-Harness/homes/web/standing-prompt-backups/manual-conscious-prompt-merge-20261114/`
+`/home/ayerelysia/Elysia/Elysium/Elysium-Harness/homes/web/standing-prompt-backups/manual-conscious-prompt-merge-20261114/`
 
 其中包含 `EXISTENCE.md` 与 `TOOLS.md`，权限均保持 `0600`。它们已不在主意识提示词目录和任何当前加载名单中。
 
@@ -44,7 +44,7 @@ Web preset 的固定提示词与文件能力名单、固定主意识、插件 pr
 使用 Node 22 执行：
 
 ```sh
-cd /home/ayerelysia/Elysia/Elysium/Elysia-Harness/plugins/conscious-mind
+cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/plugins/conscious-mind
 ../../dsh/node_modules/.bin/vitest run --maxWorkers=1 --no-file-parallelism
 ```
 
@@ -58,7 +58,7 @@ cd /home/ayerelysia/Elysia/Elysium/Elysia-Harness/plugins/conscious-mind
 
 ### 受控运行重载
 
-重载前确认主意识 Agent 空闲，实时语音插件 active，并通过 LiveKit 只读查询确认活动通话房间为 0。随后仅对 `@elysia/conscious-mind` 调用原生 `pluginManager/setBundleEnabled` 做一次 disable → enable；两次均为 `applied`。
+重载前确认主意识 Agent 空闲，实时语音插件 active，并通过 LiveKit 只读查询确认活动通话房间为 0。随后仅对 `@elysium/conscious-mind` 调用原生 `pluginManager/setBundleEnabled` 做一次 disable → enable；两次均为 `applied`。
 
 重载后：
 

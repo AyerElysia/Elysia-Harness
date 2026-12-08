@@ -2,7 +2,7 @@
  * Shared browser state for the Session currently shown and whether it belongs
  * to an ElyH session group. Context Gate tabs exist only for grouped sessions.
  *
- * @module @elysia/context-gate/client/session-state
+ * @module @elysium/context-gate/client/session-state
  */
 
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'

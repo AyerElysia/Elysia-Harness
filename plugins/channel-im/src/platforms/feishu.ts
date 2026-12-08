@@ -1,7 +1,7 @@
 /**
  * Feishu long-connection adapter and text sender.
  *
- * @module @elysia/channel-im/platforms/feishu
+ * @module @elysium/channel-im/platforms/feishu
  */
 
 import { createRequire } from 'node:module'

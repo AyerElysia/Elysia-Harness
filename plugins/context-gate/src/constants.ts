@@ -1,7 +1,7 @@
 /**
  * Runtime constants shared by the Host and the browser half.
  *
- * @module @elysia/context-gate/constants
+ * @module @elysium/context-gate/constants
  */
 
 /** Reserved parameter value selecting every session that exists now. */

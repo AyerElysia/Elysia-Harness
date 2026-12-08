@@ -351,19 +351,19 @@ function toolRowsOf(definition: PresetDefinition | undefined): FlatRow[] {
 }
 
 describe('package independence', () => {
-  it('is @elysia/mobius-infinity with no capability-core or panel dependency', async () => {
+  it('is @elysium/mobius-infinity with no capability-core or panel dependency', async () => {
     const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
       name?: string
       peerDependencies?: Record<string, string>
       devDependencies?: Record<string, string>
       peerDependenciesMeta?: Record<string, unknown>
     }
-    expect(pkg.name).toBe('@elysia/mobius-infinity')
-    expect(pkg.peerDependencies?.['@elysia/capability-core']).toBeUndefined()
-    expect(pkg.devDependencies?.['@elysia/capability-core']).toBeUndefined()
-    expect(pkg.peerDependencies?.['@elysia/capability-panel']).toBeUndefined()
-    expect(pkg.devDependencies?.['@elysia/capability-panel']).toBeUndefined()
-    expect(pkg.peerDependenciesMeta?.['@elysia/capability-panel']).toBeUndefined()
+    expect(pkg.name).toBe('@elysium/mobius-infinity')
+    expect(pkg.peerDependencies?.['@elysium/capability-core']).toBeUndefined()
+    expect(pkg.devDependencies?.['@elysium/capability-core']).toBeUndefined()
+    expect(pkg.peerDependencies?.['@elysium/capability-panel']).toBeUndefined()
+    expect(pkg.devDependencies?.['@elysium/capability-panel']).toBeUndefined()
+    expect(pkg.peerDependenciesMeta?.['@elysium/capability-panel']).toBeUndefined()
   })
 })
 

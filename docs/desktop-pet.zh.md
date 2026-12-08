@@ -127,7 +127,7 @@ license: AGPL-3.0-or-later
               │
               ▼
 Spark
-  @elysia/desktop-channel（Cordis 插件）
+  @elysium/desktop-channel（Cordis 插件）
   ├─ inboundPending.receive
   ├─ outboundText.register('desktop')
   ├─ outboundVoice.register('desktop')
@@ -140,8 +140,8 @@ Spark
 建议未来代码位置，当前不创建：
 
 ```text
-Elysia-Harness/apps/desktop-pet        本地 Electron 客户端
-Elysia-Harness/plugins/desktop-channel ElyHarn 渠道插件
+Elysium-Harness/apps/desktop-pet        本地 Electron 客户端
+Elysium-Harness/plugins/desktop-channel ElyHarn 渠道插件
 ```
 
 ## 6. 角色与权限边界

@@ -2,7 +2,7 @@
  * Copy dictionary for the session-scoped tool panel. Simplified Chinese is the
  * key source of truth; English is checked against it.
  *
- * @module @elysia/villv-helix/client/locales
+ * @module @elysium/villv-helix/client/locales
  */
 
 /** Dictionary namespace this plugin owns. */

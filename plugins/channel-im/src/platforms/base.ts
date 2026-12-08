@@ -1,7 +1,7 @@
 /**
  * Shared platform-adapter contracts and bounded image download.
  *
- * @module @elysia/channel-im/platforms/base
+ * @module @elysium/channel-im/platforms/base
  */
 
 import type { ChannelAccount } from '../types.ts'

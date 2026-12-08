@@ -3,7 +3,7 @@
  * name; an id this build does not know renders verbatim, because it is Host
  * data the panel must not hide.
  *
- * @module @elysia/villv-helix/client/labels
+ * @module @elysium/villv-helix/client/labels
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'

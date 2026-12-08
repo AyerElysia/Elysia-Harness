@@ -24,7 +24,7 @@ gitdir: ../../.git/modules/third_party/shine
 
 ```text
 $ git -C breeze-realtime-review/Breeze-TTS-2.cpp/third_party/ggml rev-parse --show-toplevel
-/home/ayerelysia/Elysia/Elysium/Elysia-Harness
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness
 ```
 
 为什么忽略而不是重新登记成套娃子模块：这棵树的身份由 tarball 固定（`sha256:3374d57f…8ed9`，
@@ -98,5 +98,5 @@ styles.d.ts  turndown-plugin-gfm.d.ts  use-sync-external-store.d.ts  vite-env.d.
 
 ## 5. 没做的事
 
-- 没动父仓库 `Elysium` 的子模块指针：父仓库仍记着 `Elysia-Harness @ 03f13b906`，而子模块已在
+- 没动父仓库 `Elysium` 的子模块指针：父仓库仍记着 `Elysium-Harness @ 03f13b906`，而子模块已在
   `af3b94ca5e`。这是父仓库的提交，另议。

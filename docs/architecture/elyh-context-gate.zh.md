@@ -1,6 +1,6 @@
 # ElyH Context Gate
 
-> 状态：2026-12-02。`@elysia/context-gate` 是 ElyH 的上下文事件平台：事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及每会话时间事件和自定义事件规则。
+> 状态：2026-12-02。`@elysium/context-gate` 是 ElyH 的上下文事件平台：事件注册、会话订阅、持久队列、TTL/dedupe/背压、批处理与注入，以及每会话时间事件和自定义事件规则。
 >
 > `Event-Scripts` 和 `Session-Communication` 已合并进本插件，不再是独立包。
 > ContextGate 同时拥有会话群组、宿主级会话群组看板、Session 工具和会话创建。

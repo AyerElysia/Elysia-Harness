@@ -3,7 +3,7 @@
  * Only these sessions lock their preset tools; custom presets may override the
  * same ids through Helix's session tools.
  *
- * @module @elysia/villv-helix/presets
+ * @module @elysium/villv-helix/presets
  */
 
 /** Stable ids of the harness-provided agent presets. */

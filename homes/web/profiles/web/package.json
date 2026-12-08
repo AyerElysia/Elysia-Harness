@@ -2,10 +2,10 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@elysia/channel-im": "link:../../../../plugins/channel-im",
-    "@elysia/villv-helix": "link:../../../../plugins/villv-helix",
-    "@elysia/context-gate": "link:../../../../plugins/context-gate",
-    "@elysia/mobius-infinity": "link:../../../../plugins/mobius-infinity",
+    "@elysium/channel-im": "link:../../../../plugins/channel-im",
+    "@elysium/villv-helix": "link:../../../../plugins/villv-helix",
+    "@elysium/context-gate": "link:../../../../plugins/context-gate",
+    "@elysium/mobius-infinity": "link:../../../../plugins/mobius-infinity",
     "@linxin666/dsh-client-ui-skill-explorer": "0.4.20",
     "@linxin666/dsh-remote-web-ui": "0.4.20",
     "@liustack/modsearch": "5.10.14",
@@ -22,10 +22,10 @@
         "dshmarket",
         "@liustack/modsearch",
         "billion-context",
-        "@elysia/villv-helix",
-        "@elysia/context-gate",
-        "@elysia/channel-im",
-        "@elysia/mobius-infinity",
+        "@elysium/villv-helix",
+        "@elysium/context-gate",
+        "@elysium/channel-im",
+        "@elysium/mobius-infinity",
         "@linxin666/dsh-client-ui-skill-explorer"
       ]
     }

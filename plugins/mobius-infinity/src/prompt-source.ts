@@ -3,7 +3,7 @@
  * and the change notice share one read, so the notice always describes the same
  * bytes the prompt will render.
  *
- * @module @elysia/mobius-infinity/prompt-source
+ * @module @elysium/mobius-infinity/prompt-source
  */
 
 import { createHash } from 'node:crypto'

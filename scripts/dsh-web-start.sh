@@ -5,8 +5,8 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_DIR="${ELYSIA_LOG_DIR:-/home/ayerelysia/Elysia/DataInfra/logs}"
-LOG=${ELYSIA_WEB_LOG:-$LOG_DIR/elyharn-web.log}
+LOG_DIR="${ELYSIUM_LOG_DIR:-/home/ayerelysia/Elysia/DataInfra/logs}"
+LOG=${ELYSIUM_WEB_LOG:-$LOG_DIR/elyharn-web.log}
 mkdir -p "$LOG_DIR"
 
 if ss -tlnp 2>/dev/null | grep -q ':3299 '; then

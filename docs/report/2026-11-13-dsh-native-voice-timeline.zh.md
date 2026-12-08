@@ -1,6 +1,6 @@
 # DSH 正式网页：会话内 ASR 与回复（2026-11-13，上海时间）
 
-此前正式 3299 仍只挂旧 OpenAI 通话面板，ASR 级联在独立 18795。截图的旧通话核实已挂断、capture inactive。此次将 `@elysia/gemini-cascade` 本地 ASR 模式热加载到原正式 DSH，禁用旧面板的挂载；保留旧包和持久历史。没有重启正式 Web 或更改主意识，正式 PID 62135 前后一致，主意识可用。旧面板 API 404；正式 Web 登录 200，Cascade `/open` 200 返回原生独立 Session `elysia-gemini-cascade` 和 `local-asr`，错误的直传原声模式在开房前拒绝。新入口只允许已认证的本机回环浏览器。
+此前正式 3299 仍只挂旧 OpenAI 通话面板，ASR 级联在独立 18795。截图的旧通话核实已挂断、capture inactive。此次将 `@elysium/gemini-cascade` 本地 ASR 模式热加载到原正式 DSH，禁用旧面板的挂载；保留旧包和持久历史。没有重启正式 Web 或更改主意识，正式 PID 62135 前后一致，主意识可用。旧面板 API 404；正式 Web 登录 200，Cascade `/open` 200 返回原生独立 Session `elysia-gemini-cascade` 和 `local-asr`，错误的直传原声模式在开房前拒绝。新入口只允许已认证的本机回环浏览器。
 
 ### 消息
 

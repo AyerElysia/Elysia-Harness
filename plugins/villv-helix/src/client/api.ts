@@ -7,7 +7,7 @@
  * the Host answers `list` for that session only. A malformed Host payload
  * becomes a clear error state instead of a render crash.
  *
- * @module @elysia/villv-helix/client/api
+ * @module @elysium/villv-helix/client/api
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'

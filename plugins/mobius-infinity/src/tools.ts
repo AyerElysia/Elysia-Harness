@@ -10,7 +10,7 @@
  * They are registered as ordinary global tools by the Host row and carry no
  * enable flag or private state.
  *
- * @module @elysia/mobius-infinity/tools
+ * @module @elysium/mobius-infinity/tools
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -38,7 +38,7 @@
  * The source never needs a live Agent at subscription time; group membership
  * is the offline-known check, and the sink queues until the subscriber loads.
  *
- * @module @elysia/context-gate/turn-subscriptions
+ * @module @elysium/context-gate/turn-subscriptions
  */
 
 import { randomUUID } from 'node:crypto'

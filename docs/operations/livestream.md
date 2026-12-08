@@ -1,6 +1,6 @@
 # 爱莉直播舞台与直播姬
 
-当前接入目标为 Spark 上的 `@elysia/dsh-livestream`：它从上游 [dsh-livestream 固定提交 6c2f405b5520bea932808c224ba9ca6d65f41756](https://github.com/luckui/dsh-livestream/tree/6c2f405b5520bea932808c224ba9ca6d65f41756/packages/dsh-livestream) 移植原完整控制台、舞台、三个模板及媒体工作流，配合 Windows 本机 B站直播姬发布。实现说明见 [新包 README](../../plugins/dsh-livestream/README.zh.md)。此前自写的简化原型已移到 Spark 私有工程归档。本页描述接入与验收要求，不代表部署或真实声音验收已经完成。
+当前接入目标为 Spark 上的 `@elysium/dsh-livestream`：它从上游 [dsh-livestream 固定提交 6c2f405b5520bea932808c224ba9ca6d65f41756](https://github.com/luckui/dsh-livestream/tree/6c2f405b5520bea932808c224ba9ca6d65f41756/packages/dsh-livestream) 移植原完整控制台、舞台、三个模板及媒体工作流，配合 Windows 本机 B站直播姬发布。实现说明见 [新包 README](../../plugins/dsh-livestream/README.zh.md)。此前自写的简化原型已移到 Spark 私有工程归档。本页描述接入与验收要求，不代表部署或真实声音验收已经完成。
 
 ## 入口与职责
 

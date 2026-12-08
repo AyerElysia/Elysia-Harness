@@ -7,7 +7,7 @@
  * composition, so they are always on and the panel never writes them; every
  * global row is a dynamic tool the session may disable.
  *
- * @module @elysia/villv-helix/client/panel-state
+ * @module @elysium/villv-helix/client/panel-state
  */
 
 import type {

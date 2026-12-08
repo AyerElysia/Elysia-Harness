@@ -3,7 +3,7 @@
  * imports the same declarations the Host composes, so a field rename cannot
  * drift between the two programs.
  *
- * @module @elysia/context-gate/client/types
+ * @module @elysium/context-gate/client/types
  */
 
 export type {

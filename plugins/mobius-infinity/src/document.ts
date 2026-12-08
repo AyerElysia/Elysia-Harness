@@ -5,7 +5,7 @@
  * `agentPresets.register()` is the only writer of roster state, and this file is
  * the manager's source of truth for re-registration.
  *
- * @module @elysia/mobius-infinity/document
+ * @module @elysium/mobius-infinity/document
  */
 
 import { randomUUID } from 'node:crypto'

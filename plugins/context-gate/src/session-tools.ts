@@ -3,7 +3,7 @@
  * history reading, direct messaging, and Session creation with the same
  * basics as the human new-conversation flow.
  *
- * @module @elysia/context-gate/session-tools
+ * @module @elysium/context-gate/session-tools
  */
 
 import { randomUUID } from 'node:crypto'

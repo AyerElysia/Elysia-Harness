@@ -1,6 +1,6 @@
 # 本机打开实时通话
 
-适用 Spark 的 `@elysia/voice-call` Web 面板。用户已明确同意复用本机现有代理作为本项通话的专用 OpenAI 出口；不得扩展为修改系统代理、全局 Node dispatcher、其他模型路由或公开代理端口。
+适用 Spark 的 `@elysium/voice-call` Web 面板。用户已明确同意复用本机现有代理作为本项通话的专用 OpenAI 出口；不得扩展为修改系统代理、全局 Node dispatcher、其他模型路由或公开代理端口。
 
 ## 连接形态
 

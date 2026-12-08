@@ -7,7 +7,7 @@
  * catalog, so a stored id always resolves to the same module and configuration
  * the create page showed.
  *
- * @module @elysia/mobius-infinity/definition
+ * @module @elysium/mobius-infinity/definition
  */
 
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -15,7 +15,7 @@ import type { PresetRecord } from './document.ts'
 import { toolRowsFor } from './tool-catalog.ts'
 
 /** Subpath of this package the preset child row mounts. */
-export const PROMPT_FILES_PLUGIN = '@elysia/mobius-infinity/prompt-files'
+export const PROMPT_FILES_PLUGIN = '@elysium/mobius-infinity/prompt-files'
 
 /** Loader row id of the optional workspace-instructions child. */
 export const AGENT_INSTRUCTIONS_ROW_ID = 'agent-instructions'

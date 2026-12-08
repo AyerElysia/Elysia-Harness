@@ -1,7 +1,7 @@
 /**
  * Browser-side Remote adapter for Channel-IM.
  *
- * @module @elysia/channel-im/client/api
+ * @module @elysium/channel-im/client/api
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'

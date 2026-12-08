@@ -7,7 +7,7 @@
  * covers two open browser tabs/windows. The Host remains the source of truth
  * and emits `villv-helix/change` for server-side consumers.
  *
- * @module @elysia/villv-helix/client/capability-events
+ * @module @elysium/villv-helix/client/capability-events
  */
 
 /** Browser event dispatched after a capability switch changes the Host state. */

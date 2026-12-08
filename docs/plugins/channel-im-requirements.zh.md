@@ -5,7 +5,7 @@
 
 ## 1. 文档目的
 
-本文定义 `@elysia/channel-im` v1 的产品需求。v1 的目标是让飞书、KOOK、QQ（NapCat）三个渠道共用同一个插件：
+本文定义 `@elysium/channel-im` v1 的产品需求。v1 的目标是让飞书、KOOK、QQ（NapCat）三个渠道共用同一个插件：
 
 - 把外部消息统一送入 ElyH；
 - 用同一个回复工具把 Agent 的回复送回原渠道；

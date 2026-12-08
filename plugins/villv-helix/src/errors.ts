@@ -4,7 +4,7 @@
  * The Remote layer prefixes each code with `villvHelix/`, so a browser half can
  * tell a stale render (a locked static tool) from a real failure.
  *
- * @module @elysia/villv-helix/errors
+ * @module @elysium/villv-helix/errors
  */
 
 /** Every refusal the Host answers with a stable code. */

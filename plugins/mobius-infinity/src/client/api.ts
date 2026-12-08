@@ -3,7 +3,7 @@
  * vendored harness has no generated `ctx.remote` namespace, so this module
  * speaks the same `/api` channel the generated wrappers use.
  *
- * @module @elysia/mobius-infinity/client/api
+ * @module @elysium/mobius-infinity/client/api
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'

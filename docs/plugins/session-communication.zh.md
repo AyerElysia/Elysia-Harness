@@ -2,12 +2,12 @@
 
 > 状态：已合并，不再是独立插件，不再单独安装、构建或运行。
 >
-> 新的职责文档见 [`@elysia/context-gate`](context-gate.zh.md)。
+> 新的职责文档见 [`@elysium/context-gate`](context-gate.zh.md)。
 
 ## 1. 结论
 
 ```text
-@elysia/session-communication  →  合并到 @elysia/context-gate
+@elysium/session-communication  →  合并到 @elysium/context-gate
 ```
 
 以下能力归 ContextGate：
@@ -23,7 +23,7 @@
 ## 2. 不再存在
 
 ```text
-@elysia/session-communication 独立包
+@elysium/session-communication 独立包
 Session-Communication standalone 模式
 Session-Communication manage 开关
 Session-Communication 独立 turn 订阅存储

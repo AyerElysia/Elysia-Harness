@@ -1,7 +1,7 @@
 /**
  * KOOK Gateway adapter and text sender.
  *
- * @module @elysia/channel-im/platforms/kook
+ * @module @elysium/channel-im/platforms/kook
  */
 
 import type { AccountStatus, AttachmentSource, ConversationRef, KookAccount, MessageMeta, ReplyTarget } from '../types.ts'

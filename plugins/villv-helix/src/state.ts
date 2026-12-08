@@ -10,7 +10,7 @@
  * context bus (per-session `contexts`/`events`, top-level `queues`) are ignored
  * on read and dropped on the next write; they are not migrated.
  *
- * @module @elysia/villv-helix/state
+ * @module @elysium/villv-helix/state
  */
 
 import { randomUUID } from 'node:crypto'

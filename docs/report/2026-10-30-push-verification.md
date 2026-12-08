@@ -7,7 +7,7 @@
 - Spark 上 ElyHarn 主进程 PID `2521909` 于 `2026-10-30 18:32:24` 启动；检查时仍存活并监听 `127.0.0.1:3299`。
 - 核心源码修改时间早于该进程：`plugins/conscious-mind/src/main-session.ts` 为 `18:26:49`；`plugins/conscious-mind/src/send-voice.ts` 为 `18:32:20`。该时间对比仅针对这两份源码，不扩展为所有后续修改均已在此进程加载。
 - 只读解压现有主 session 归档，未调用模型、发送平台消息、创建会话或重启服务。归档路径：
-  `/home/ayerelysia/Elysia/Elysium/Elysia-Harness/homes/web/sessions/--home-ayerelysia-Elysia-Elysium-Elysia-Harness-homes-web-conscious-mind--/elysia-conscious-mind/session.v4.jsonl.zstd`
+  `/home/ayerelysia/Elysia/Elysium/Elysium-Harness/homes/web/sessions/--home-ayerelysia-Elysia-Elysium-Elysium-Harness-homes-web-conscious-mind--/elysia-conscious-mind/session.v4.jsonl.zstd`
 - 归档最后修改于 `18:39:43`。进程启动后的记录包含 33 个事件、2 个完成轮次；两个 `turn/end` 的 `reason.kind` 均为 `completed`。
 
 | 时间 | 事件 seq | 工具及渠道 | 结果 |

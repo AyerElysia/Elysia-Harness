@@ -2,7 +2,7 @@
  * Localized copy for the Host's refusal codes. A code the page does not know
  * falls back to the Host message, so a newer Host still explains itself.
  *
- * @module @elysia/mobius-infinity/client/errors
+ * @module @elysium/mobius-infinity/client/errors
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'

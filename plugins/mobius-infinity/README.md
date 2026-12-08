@@ -1,6 +1,6 @@
-# @elysia/mobius-infinity
+# @elysium/mobius-infinity
 
-**Display identity:** Elysia/Mobius-Infinity · 梅比乌斯 · 无限
+**Display identity:** Elysium/Mobius-Infinity · 梅比乌斯 · 无限
 
 Create, list, and delete Agent presets that reference prompt files on disk, and
 choose the tools each preset composes.
@@ -15,7 +15,7 @@ fixed compaction group. The manager never creates or switches a session.
 |---|---|
 | Host service `presetManager` | Merges the preset roster with its own document, registers definitions, persists, deletes, probes tool availability, owns custom tool faces |
 | Model tools `preset_list` / `preset_create` | Ordinary global tools registered at mount and disposed at unmount. No catalog, no enable flag, no private state, and no capability core. Both delegate validation and writes to the Host service; Chinese display names are optional orchestrator metadata and their absence changes nothing |
-| Child `@elysia/mobius-infinity/prompt-files` | Renders the configured files as the complete system prompt; reports file changes |
+| Child `@elysium/mobius-infinity/prompt-files` | Renders the configured files as the complete system prompt; reports file changes |
 | Web sidebar entry + `presets` main panel | Lists presets; deletes the manager-owned ones; navigates to the create page |
 | Create page | Metadata, prompt files, and the tool-face configuration |
 
@@ -32,7 +32,7 @@ plugins:
   - id: agent-instructions
     name: '@deepseek-ai/dsh-agent-instructions'
   - id: prompt-files
-    name: '@elysia/mobius-infinity/prompt-files'
+    name: '@elysium/mobius-infinity/prompt-files'
     config:
       identity: <required preset identity>
       root: <absolute prompt root>
@@ -377,11 +377,11 @@ The profile owns the dependency edge and the bundle row:
 ```json
 {
   "dependencies": {
-    "@elysia/mobius-infinity": "link:../../../../plugins/mobius-infinity"
+    "@elysium/mobius-infinity": "link:../../../../plugins/mobius-infinity"
   },
   "dsh": {
     "profile": {
-      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@elysia/mobius-infinity"]
+      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@elysium/mobius-infinity"]
     }
   }
 }

@@ -5,7 +5,7 @@
  * payload is owner-defined JSON. No secret is ever written to the state file or
  * returned to the Client.
  *
- * @module @elysia/channel-im/credentials
+ * @module @elysium/channel-im/credentials
  */
 
 import type { Context } from '@deepseek-ai/cordis'

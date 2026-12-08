@@ -2,7 +2,7 @@
  * Client-safe payloads of the preset manager. Types only: no runtime code, so
  * the browser half can import this module without pulling Host dependencies.
  *
- * @module @elysia/mobius-infinity/types
+ * @module @elysium/mobius-infinity/types
  */
 
 /** One prompt file the manager can offer for a preset, relative to its root. */

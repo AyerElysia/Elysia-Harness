@@ -155,10 +155,10 @@
 
 本地源码锚点，均以 Spark 原仓为准：
 
-- `Elysia-Harness/plugins/conscious-mind/src/send-voice.ts:13`、`:36`、`:88`：工具签名、一次合成后投递和结果分类。
-- `Elysia-Harness/plugins/conscious-mind/src/breeze-tts.ts:66`、`:138`、`:210`、`:226`：默认音色、总预算、固定输入与 PCM/WAV 消费。
-- `Elysia-Harness/plugins/dsh-livestream/src/body/breeze.ts:99`：复用完整音频。
-- `Elysia-Harness/plugins/kook-bot/src/client.ts:132`：语音发送与限定文件回退。
+- `Elysium-Harness/plugins/conscious-mind/src/send-voice.ts:13`、`:36`、`:88`：工具签名、一次合成后投递和结果分类。
+- `Elysium-Harness/plugins/conscious-mind/src/breeze-tts.ts:66`、`:138`、`:210`、`:226`：默认音色、总预算、固定输入与 PCM/WAV 消费。
+- `Elysium-Harness/plugins/dsh-livestream/src/body/breeze.ts:99`：复用完整音频。
+- `Elysium-Harness/plugins/kook-bot/src/client.ts:132`：语音发送与限定文件回退。
 - `Elysium/plugins/tts_voice_plugin/services/tts_service.py:1179`、`:1456`、`:1587`：旧健康、请求与 PCM/WAV 契约。
 - `AI/breeze-tts` 的 `git show --stat 3486e7a`、`git rev-parse`、指定容器 inspect 的挂载/image 字段、只读端口与两项 GET 查询；未读取环境凭据或私人音频。
 

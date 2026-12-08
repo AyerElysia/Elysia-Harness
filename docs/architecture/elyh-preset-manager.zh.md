@@ -1,12 +1,12 @@
 # ElyH 预设管理
 
-> 状态：2026-11-26。当前实现是 `@elysia/mobius-infinity`，旧 `preset-manager` 与
+> 状态：2026-11-26。当前实现是 `@elysium/mobius-infinity`，旧 `preset-manager` 与
 > `capability-core` 组合已归档。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 
 ## 1. 职责
 
-`@elysia/mobius-infinity` 管理：
+`@elysium/mobius-infinity` 管理：
 
 - Agent preset 元数据；
 - 提示词文件（SOUL / USER / MEMORY 等）；

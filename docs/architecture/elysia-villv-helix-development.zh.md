@@ -1,12 +1,12 @@
-# Elysia/VillV-Helix 开发步骤与迁移边界
+# Elysium/VillV-Helix 开发步骤与迁移边界
 
 > 状态：2026-11-26。主体开发已完成；本文保留为迁移边界和后续扩展顺序。
 > 当前架构见 [ElyH 扩展能力架构](../architecture.md)，当前工具面语义见
 > [工具面与控制面板](elyh-control-panel.zh.md)。
 > 规范见 [ElyH 插件开发规范](elyh-plugin-spec.zh.md)。
-> 插件身份：**Elysia/VillV-Helix** / `@elysia/villv-helix` / `villv-helix`（Vill-V of Helix）。
+> 插件身份：**Elysium/VillV-Helix** / `@elysium/villv-helix` / `villv-helix`（Vill-V of Helix）。
 >
-> **2026-11-26 更新**：上下文事件订阅、注入队列与日志已拆到独立 `@elysia/context-gate`；健康统计已删除。
+> **2026-11-26 更新**：上下文事件订阅、注入队列与日志已拆到独立 `@elysium/context-gate`；健康统计已删除。
 > 本文中涉及“Helix 事件总线 / 日志 / 健康 / 单排全部标签”的段落是拆分前历史步骤，以
 > [Context Gate](elyh-context-gate.zh.md) 和 [工具面文档](elyh-control-panel.zh.md) 为准。
 
@@ -15,11 +15,11 @@
 目标不是把 `capability-core` 和 `capability-panel` 继续修补，而是写一个新的单一插件：
 
 ```text
-@elysia/villv-helix
+@elysium/villv-helix
   Host：工具编辑状态、工具限制、预设预览数据
   Client：工具/预设视图、模式胶囊
 
-@elysia/context-gate
+@elysium/context-gate
   Host：上下文 kind 订阅、持久队列、合并注入、注入日志
   Client：事件/日志视图
 ```
@@ -54,7 +54,7 @@
 
 ### 2.3 必须新建
 
-- 一个完整包 `@elysia/villv-helix`，Host + Client 同包；
+- 一个完整包 `@elysium/villv-helix`，Host + Client 同包；
 - session 的“工具编辑模式”标记与持久化；
 - 全局工具拉取、live Agent 的 `tools.restrict()`、`agent/created` / `tools/change` 自动重算；
 - Helix 视图：`工具 | 预设`；
@@ -83,7 +83,7 @@ plugins/villv-helix/
 ```
 
 - 包名、插件 id、profile dependency、bundle row；
-- 不引入 `@elysia/capability-core`；
+- 不引入 `@elysium/capability-core`；
 - 先只做空 Host + 空 Client，确保能挂载/卸载。
 
 ### 第 2 步：工具编辑模式
@@ -161,7 +161,7 @@ Context Gate: 事件 | 日志
 
 - 编排会话是否要为基础 global 工具保留 allowlist（当前先不做，按“除静态工具外全部 deny”实现）；
 - “预设”页签的 system prompt 是显示最终组装结果，还是分段展示；先显示最终结果 + 文件列表；
-- 预设管理插件改名后的正式身份：**Elysia/Mobius-Infinity** / `@elysia/mobius-infinity` / `mobius-infinity`；保留预设管理职责，删除旧的全局注入开关。旧 `preset-manager` 文档只作前端参考。
+- 预设管理插件改名后的正式身份：**Elysium/Mobius-Infinity** / `@elysium/mobius-infinity` / `mobius-infinity`；保留预设管理职责，删除旧的全局注入开关。旧 `preset-manager` 文档只作前端参考。
 - 编排会话的 session 标记最终用 dedicated preset 还是 metadata，先按实现成本最低的方案落地。
 
 ## 5. 不要做的事

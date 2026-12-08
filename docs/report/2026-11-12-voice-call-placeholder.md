@@ -1,12 +1,12 @@
 # Voice-call 占位与需求交付记录
 
 日期：2026-11-12（Asia/Shanghai）。
-范围：Spark 原仓 /home/ayerelysia/Elysia/Elysium/Elysia-Harness。
+范围：Spark 原仓 /home/ayerelysia/Elysia/Elysium/Elysium-Harness。
 任务：用户仅授权建立占位和需求文档，不实施全双工通话。
 
 ## 交付
 
-- plugins/voice-call/package.json：预留 @elysia/voice-call 独立包。
+- plugins/voice-call/package.json：预留 @elysium/voice-call 独立包。
 - plugins/voice-call/tsconfig.json、cordis.patch.yml：沿用仓库插件结构，但不接入任何运行 profile。
 - plugins/voice-call/src/index.ts：仅 name 与空 apply，导入/挂载无业务动作。
 - plugins/voice-call/tests/placeholder.spec.ts：元数据、无行为入口及 Cordis 挂载/卸载/再次挂载。
@@ -21,7 +21,7 @@
 - 使用现有 tsc --project plugins/voice-call/tsconfig.json --noEmit，增量缓存写入专属 /tmp 目录：通过。
 - 第二次过滤运行测试同样 3 项通过；其附带安装行为见下方说明。
 - 独立只读审查覆盖全部 7 个插件文件：未发现阻断项。
-- 检查 Web/TUI homes 下无 @elysia/voice-call 挂载引用。
+- 检查 Web/TUI homes 下无 @elysium/voice-call 挂载引用。
 - 不执行全仓构建、真实模型/通话/音频测试；这些均不在占位验收范围。
 
 ## 运行与数据边界

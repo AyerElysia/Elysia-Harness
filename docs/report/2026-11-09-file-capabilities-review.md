@@ -1,6 +1,6 @@
 # 2026-11-09 文件能力提交前审查
 
-审查起点为 Elysia-Harness 0b0a237698，原未提交内容的工程快照在本机私有
+审查起点为 Elysium-Harness 0b0a237698，原未提交内容的工程快照在本机私有
 /tmp/elysium-commit-review-20261109-6az6yno_/harness。
 本次仅修改工程源码、测试、依赖元数据和文档，不读取或改写真实主体提示词、工作区资料、会话或历史。
 
@@ -28,7 +28,7 @@ Web profile 仅纳入可复现插件装配，本机 UI notice、临时公网隧�
 
 - 最终正常 Vitest 配置：conscious-mind 10 文件、57 用例通过。
 - conscious-mind、KOOK、QQ、飞书、request-archive 五插件 TypeScript 无输出检查零诊断。
-- pnpm install --filter @elysia/conscious-mind --offline --ignore-scripts --frozen-lockfile 成功，
+- pnpm install --filter @elysium/conscious-mind --offline --ignore-scripts --frozen-lockfile 成功，
   锁文件策略校验通过；仅开发工作区依赖链接，未安装 Web profile 运行副本。
 - 配置 YAML、包 exports、peer/importer 元数据及精确暂存内容由主代理另行核对。
 - cwd 沙箱测试必须在 checkout 内自有唯一临时夹具中运行，因为系统 /tmp 是 DSH 既有可写根；

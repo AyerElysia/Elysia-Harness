@@ -12,7 +12,7 @@
 
 ## 最终定向验证
 
-执行地点：Spark 原仓 `Elysia-Harness/plugins/voice-call`。2026-11-12 04:25:53（UTC+8）执行离线阶段整包检查（此前误写12:25，属于重复时区换算，现已更正）：
+执行地点：Spark 原仓 `Elysium-Harness/plugins/voice-call`。2026-11-12 04:25:53（UTC+8）执行离线阶段整包检查（此前误写12:25，属于重复时区换算，现已更正）：
 
 ```sh
 ../../dsh/node_modules/.bin/vitest run --maxWorkers=1 --no-file-parallelism

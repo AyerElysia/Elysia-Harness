@@ -1,10 +1,10 @@
 /**
- * Host entry of @elysia/channel-im.
+ * Host entry of @elysium/channel-im.
  *
  * Mounts the Channel-IM service, registers the single channel_reply tool, and
  * supplies its Chinese display name to the optional tool face.
  *
- * @module @elysia/channel-im
+ * @module @elysium/channel-im
  */
 
 import type { Context } from '@deepseek-ai/cordis'

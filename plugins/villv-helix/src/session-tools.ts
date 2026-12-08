@@ -9,7 +9,7 @@
  * neither schema nor dispatch. Registration itself is a load-time contribution;
  * the Host state remains the only owner of enablement.
  *
- * @module @elysia/villv-helix/session-tools
+ * @module @elysium/villv-helix/session-tools
  */
 
 import type { Context } from '@deepseek-ai/cordis'

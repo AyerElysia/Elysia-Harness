@@ -1,5 +1,5 @@
 /**
- * Host entry of Elysia/Context-Gate: mount the context-event service, its time
+ * Host entry of Elysium/Context-Gate: mount the context-event service, its time
  * engine, its merged custom-event rule engine, and their model tools. The
  * browser half is declared by `dsh.client`; the Conversation views talk to the
  * `contextGate` Remote namespace served here.
@@ -12,7 +12,7 @@
  *
  * Native DSH Schedule is not imported, mounted, or intercepted.
  *
- * @module @elysia/context-gate
+ * @module @elysium/context-gate
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -5,7 +5,7 @@
  * `GroupPicker` and `GroupTracker` remain for the new-conversation hero and
  * the conversation header, where membership of the creating session matters.
  *
- * @module @elysia/context-gate/client/GroupPage
+ * @module @elysium/context-gate/client/GroupPage
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'

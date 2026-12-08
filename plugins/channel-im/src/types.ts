@@ -5,7 +5,7 @@
  * crosses the Remote channel or is written to the state document. Secrets are
  * never part of these types.
  *
- * @module @elysia/channel-im/types
+ * @module @elysium/channel-im/types
  */
 
 /** Supported external channels. */

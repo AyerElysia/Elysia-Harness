@@ -6,7 +6,7 @@
 # session delivery. Secrets live in ctx.credentials, never in this config.
 - insert:
     - id: elysia-channel-im
-      name: '@elysia/channel-im'
+      name: '@elysium/channel-im'
       config:
         stateDir: !!js dshHomePath('channel-im')
         replyApproval: false

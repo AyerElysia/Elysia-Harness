@@ -5,7 +5,7 @@
 
 ## 1. 验收目标
 
-证明 `@elysia/channel-im` v1 满足需求文档中的功能与非功能要求，至少覆盖：
+证明 `@elysium/channel-im` v1 满足需求文档中的功能与非功能要求，至少覆盖：
 
 - 飞书、KOOK、QQ（NapCat）三平台入站文字/图片；
 - 入站上下文直接显示来源和回复对象；
@@ -23,7 +23,7 @@
 
 | 项 | 值 |
 |---|---|
-| 仓库 | `E:\Elysium-AyerElysia\Elysium\Elysia-Harness` |
+| 仓库 | `E:\Elysium-AyerElysia\Elysium\Elysium-Harness` |
 | 插件目录 | `plugins/channel-im/` |
 | Web profile | `homes/web/profiles/web` |
 | 启动命令 | 按项目现有 Web 启动方式；确认当前 GUI 地址 |
@@ -53,7 +53,7 @@
 
 ## 3. 验收前准备
 
-1. 安装并启用 `@elysia/channel-im`；确认 Settings 左侧出现“消息入站”。
+1. 安装并启用 `@elysium/channel-im`；确认 Settings 左侧出现“消息入站”。
 2. 确认 ContextGate 已启用；准备一个 ElyH 会话群组和至少两个测试 Session。
 3. 准备飞书测试应用：权限、事件订阅、版本发布、机器人入群。
 4. 准备 KOOK 测试 Bot：邀请到测试频道。
@@ -218,7 +218,7 @@ pnpm install
 | 单元测试 | 通过 | 6 个 spec、14 个 test 全部通过，含 QQ Adapter 端到端 spec |
 | Host build | 通过 | `tsc -p tsconfig.build.json` 无输出，生成 `lib/index.js`、`lib/service.js` 等 |
 | Client bundle | 通过 | `tsdown` 生成 `lib/client.js`（约 49.5 kB） |
-| Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysia/channel-im/client.js` |
+| Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysium/channel-im/client.js` |
 | 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后 tab 顺序为订阅/概览/飞书/KOOK/QQ/配置教程；managed 下订阅隐藏，显示已注册事件 3/3 |
 | Host 服务状态 | 通过 | `channelIm/state` 返回 `managerAvailable:true`、`managerStatus:ready`、`gateDelivery:direct` |
 | QQ 反向监听 | 通过 | 本地 `127.0.0.1:8098` 监听；模拟 OneBot 客户端可连接并收到 `get_login_info` |

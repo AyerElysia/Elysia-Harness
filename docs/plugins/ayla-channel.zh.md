@@ -1,4 +1,4 @@
-# @elysia/ayla-channel
+# @elysium/ayla-channel
 
 > 状态：规划。Ayla 单独成包，不与 QQ/KOOK/飞书混在一起。
 >
@@ -8,11 +8,11 @@
 
 | 项 | 值 |
 |---|---|
-| 包名 | `@elysia/ayla-channel` |
+| 包名 | `@elysium/ayla-channel` |
 | 插件 id | `ayla-channel` |
 | 目录 | `plugins/ayla-channel/`（规划） |
 | 角色 | Event Source + 出站 Sender |
-| 管理插件 | `@elysia/context-gate` |
+| 管理插件 | `@elysium/context-gate` |
 | standalone | 是 |
 | manage 开关 | 仅当 Context-Gate 挂载时出现 |
 

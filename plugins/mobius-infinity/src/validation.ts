@@ -4,7 +4,7 @@
  * the id shape, the display name, the absolute root, containment of each file,
  * and at least one non-empty body.
  *
- * @module @elysia/mobius-infinity/validation
+ * @module @elysium/mobius-infinity/validation
  */
 
 import { readFile, readdir, realpath, stat } from 'node:fs/promises'

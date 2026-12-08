@@ -1,7 +1,7 @@
 /**
  * NapCat OneBot v11 WebSocket adapter and text sender.
  *
- * @module @elysia/channel-im/platforms/qq
+ * @module @elysium/channel-im/platforms/qq
  */
 
 import { WebSocket, WebSocketServer, type WebSocket as WsSocket } from 'ws'

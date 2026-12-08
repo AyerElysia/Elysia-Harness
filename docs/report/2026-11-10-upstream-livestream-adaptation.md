@@ -2,7 +2,7 @@
 
 ## 范围与来源
 
-按用户要求，直播功能从自写的 @elysia/livestream 切换为 @elysia/dsh-livestream，继续使用 Spark 本地 Breeze，Windows 本机 B站直播姬负责推流和混音。
+按用户要求，直播功能从自写的 @elysium/livestream 切换为 @elysium/dsh-livestream，继续使用 Spark 本地 Breeze，Windows 本机 B站直播姬负责推流和混音。
 
 原始代码为 https://github.com/luckui/dsh-livestream 的 6c2f405b5520bea932808c224ba9ca6d65f41756。UPSTREAM.json 记录 98 个导入文件的原 Git blob/SHA256；原版控制台、舞台、三套模板、视频、管理流程及许可证保留。原大肥鱼人物资产不导入；爱莉角色当前使用明确的工程占位图，原图片/视频角色包加载能力保留。
 

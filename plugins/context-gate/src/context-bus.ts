@@ -22,7 +22,7 @@
  * steering an idle Agent only when the event is active and waiting passively
  * otherwise; they never land in the next-turn list.
  *
- * @module @elysia/context-gate/context-bus
+ * @module @elysium/context-gate/context-bus
  */
 
 import type { Context } from '@deepseek-ai/cordis'

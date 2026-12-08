@@ -3,7 +3,7 @@
  * enum both read this list, so adding a family cannot update one and miss the
  * other.
  *
- * @module @elysia/mobius-infinity/tool-face-kinds
+ * @module @elysium/mobius-infinity/tool-face-kinds
  */
 
 import type { ToolFaceKind } from './types.ts'

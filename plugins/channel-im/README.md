@@ -1,6 +1,6 @@
-# @elysia/channel-im
+# @elysium/channel-im
 
-**Display identity:** Elysia/Channel-IM · 消息入站
+**Display identity:** Elysium/Channel-IM · 消息入站
 
 One ElyH plugin for Feishu, KOOK, and QQ(NapCat) inbound messages, with a single
 `channel_reply` tool, managed ContextGate events, standalone subscriptions, and
@@ -23,7 +23,7 @@ a Settings → 消息入站 page.
 ```yaml
 plugins:
   - id: elysia-channel-im
-    name: '@elysia/channel-im'
+    name: '@elysium/channel-im'
     config:
       stateDir: !!js dshHomePath('channel-im')
 ```

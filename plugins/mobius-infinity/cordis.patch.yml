@@ -1,4 +1,4 @@
-# Host row of Elysia/Mobius-Infinity, the preset manager.
+# Host row of Elysium/Mobius-Infinity, the preset manager.
 #
 # The manager document lives under the harness home, beside `sessions/` and
 # `storages/`, so deleting a home removes the roster it owns with it. The
@@ -13,6 +13,6 @@
 # directory was moved to `mobius-infinity` with the roster intact.
 - insert:
     - id: elysia-mobius-infinity
-      name: '@elysia/mobius-infinity'
+      name: '@elysium/mobius-infinity'
       config:
         stateDir: !!js dshHomePath('mobius-infinity')

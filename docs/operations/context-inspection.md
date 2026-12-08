@@ -5,7 +5,7 @@
 
 ## 会话内的上下文查看器
 
-Web profile 挂载独立的 @elysia/context-inspector 插件。打开目标会话后，
+Web profile 挂载独立的 @elysium/context-inspector 插件。打开目标会话后，
 切换顶部“上下文”，默认读取该会话最近归档的实际框架请求，并显示采集时间、
 provider、模型、消息数、工具数、request ID 和是否为代理循环调用。
 
@@ -39,7 +39,7 @@ request-archive 在原 JSON 原子发布后更新每会话最新指针，指针�
 
 ## 输入框下方的上下文用量
 
-@elysia/context-inspector 通过原生 conversation.composer.dock 插槽提供“当前估算”。
+@elysium/context-inspector 通过原生 conversation.composer.dock 插槽提供“当前估算”。
 当前保留 surface 的系统、工具、消息使用同一计数器，总量严格等于三项相加。
 重写或压缩替换会立即移除旧节点价格，不从旧请求实报加减历史残差。
 主会话不会为了更新仪表而调用模型或发平台消息。
@@ -106,7 +106,7 @@ dsh/packages/client/ui-chat/src/client/contract/chat-visibility.ts。
 ## 逐次模型输入归档
 
 当前运行配置写入：
-/home/ayerelysia/Elysia/Elysium/Elysia-Harness/homes/web/requests/
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness/homes/web/requests/
 
 这是本项目 request-archive 插件提供的能力，不是 DSH 原生逐次 HTTP 抓包。
 每个 JSON 的 request.messages、request.tools、request.toolHistory 和生成参数对应

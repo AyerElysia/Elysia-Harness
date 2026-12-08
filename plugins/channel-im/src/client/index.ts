@@ -1,7 +1,7 @@
 /**
- * Browser half of @elysia/channel-im: the bundle configuration page.
+ * Browser half of @elysium/channel-im: the bundle configuration page.
  *
- * @module @elysia/channel-im/client
+ * @module @elysium/channel-im/client
  */
 
 import type { Context } from '@deepseek-ai/cordis'

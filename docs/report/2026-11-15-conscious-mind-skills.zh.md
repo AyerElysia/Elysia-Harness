@@ -46,7 +46,7 @@ resolve(config.workspaceDir ?? resolve(config.baseDir, '../workspace'), 'skills'
 
 ```yaml
 - id: elysia-skill-capabilities
-  name: '@elysia/conscious-mind/skill-capabilities'
+  name: '@elysium/conscious-mind/skill-capabilities'
   config:
     rootDir: /home/ayerelysia/Elysia/Data/workspace/skills
 ```
@@ -115,11 +115,11 @@ resolve(config.workspaceDir ?? resolve(config.baseDir, '../workspace'), 'skills'
 bash scripts/dsh-web-restart.sh
 ```
 
-Web 服务于 3299 端口恢复；`@elysia/conscious-mind` 与 `@elysia/gemini-cascade` 均恢复 enabled/active，主 Agent available、`running: false`，语音没有活动房间。本次没有重启旧 Python Elysium。
+Web 服务于 3299 端口恢复；`@elysium/conscious-mind` 与 `@elysium/gemini-cascade` 均恢复 enabled/active，主 Agent available、`running: false`，语音没有活动房间。本次没有重启旧 Python Elysium。
 
 ## 6. 真实模型验收
 
-验收使用无副作用的 `deployment-probe`，正文含 `ELYSIA_SKILL_PROBE_20261115`，没有脚本、文件写入或外部发送要求。不是只检查插件列表或静态工具 Schema，而是让真实模型完成轮次并检查耐久 Session 轨迹。
+验收使用无副作用的 `deployment-probe`，正文含 `ELYSIUM_SKILL_PROBE_20261115`，没有脚本、文件写入或外部发送要求。不是只检查插件列表或静态工具 Schema，而是让真实模型完成轮次并检查耐久 Session 轨迹。
 
 | 目标 | Session | requestId | 结果 |
 |---|---|---|---|

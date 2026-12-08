@@ -35,7 +35,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 
 ## 2. 当前运行组件
 
-### `@elysia/villv-helix`
+### `@elysium/villv-helix`
 
 - **职责**：会话级工具面、门禁、工具面板
 - **不是**：工具提供者、会话创建者、主意识插件
@@ -54,7 +54,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
   - 创建或切换 Session；
   - 用私有布尔值代替宿主工具状态。
 
-### `@elysia/context-gate`
+### `@elysium/context-gate`
 
 - **职责**：上下文事件 kind、通用 envelope（origin/params/content/causation）、session 订阅、持久队列、TTL/dedupe/按 kind 背压、下一 step 注入、注入日志；内置时间引擎、自定义事件引擎、Session 工具、turn 订阅、会话创建和会话群组
 - **模型工具**：`timer_create`、`absence_create`、`event_rule_create`、`event_rule_test`、`session_create`、`session_list`、`session_send`、`context_list`、`context_cancel`（其余能力由 UI/Remote 承接）
@@ -67,7 +67,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 
 详见 [Context Gate](elyh-context-gate.zh.md)。
 
-### `@elysia/mobius-infinity`
+### `@elysium/mobius-infinity`
 
 - **职责**：预设组合、提示词文件、工具组、预设 UI
 - **模型工具**：`preset_list`、`preset_create`

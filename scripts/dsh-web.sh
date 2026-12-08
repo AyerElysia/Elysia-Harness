@@ -20,16 +20,16 @@ export DSH_AGENTS_HOME="$ROOT/homes/web/agents"
 # KOOK channel: the bot account still comes from Elysium's existing adapter
 # config. Since 2026-10-23 the Python kook_adapter is disabled, and KOOK is
 # handed to ElyHarn: the gateway listens by default. One token keeps one
-# socket — running several surfaces, start the others with ELYSIA_KOOK_LISTEN=0.
-export ELYSIA_KOOK_CONFIG="${ELYSIA_KOOK_CONFIG:-$ROOT/../config/plugins/kook_adapter/config.toml}"
-export ELYSIA_KOOK_LISTEN="${ELYSIA_KOOK_LISTEN:-1}"
+# socket — running several surfaces, start the others with ELYSIUM_KOOK_LISTEN=0.
+export ELYSIUM_KOOK_CONFIG="${ELYSIUM_KOOK_CONFIG:-$ROOT/../config/plugins/kook_adapter/config.toml}"
+export ELYSIUM_KOOK_LISTEN="${ELYSIUM_KOOK_LISTEN:-1}"
 
 # Livestream environment defaults. The upstream plugin keeps room and response
 # state in its local settings. The stage stays on loopback; the desktop connects
 # through a local SSH forward.
-export ELYSIA_LIVE_ROOM="${ELYSIA_LIVE_ROOM:-31581575}"
-export ELYSIA_STAGE_PORT="${ELYSIA_STAGE_PORT:-3300}"
-export ELYSIA_STAGE_HOST="${ELYSIA_STAGE_HOST:-127.0.0.1}"
+export ELYSIUM_LIVE_ROOM="${ELYSIUM_LIVE_ROOM:-31581575}"
+export ELYSIUM_STAGE_PORT="${ELYSIUM_STAGE_PORT:-3300}"
+export ELYSIUM_STAGE_HOST="${ELYSIUM_STAGE_HOST:-127.0.0.1}"
 
 # Ayla channel: the plugin dials this backend and opens no port of its own.
 # The mounted channel stays idle until its configured credentials are complete.

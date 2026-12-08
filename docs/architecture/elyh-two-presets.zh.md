@@ -36,10 +36,10 @@
     order: 10
     plugins:
       - id: prompt-files
-        name: '@elysia/preset-manager/prompt-files'
+        name: '@elysium/preset-manager/prompt-files'
         config:
           identity: 你是爱莉希雅的主意识。
-          root: 'E:\Elysium-AyerElysia\Elysium\Elysia-Harness\data\elysia'
+          root: 'E:\Elysium-AyerElysia\Elysium\Elysium-Harness\data\elysia'
           files:
             - SOUL.md
             - USER.md
@@ -91,10 +91,10 @@
     order: 20
     plugins:
       - id: prompt-files
-        name: '@elysia/preset-manager/prompt-files'
+        name: '@elysium/preset-manager/prompt-files'
         config:
           identity: 你是爱莉希雅的中枢潜意识 Router。
-          root: 'E:\Elysium-AyerElysia\Elysium\Elysia-Harness\data\elysia'
+          root: 'E:\Elysium-AyerElysia\Elysium\Elysium-Harness\data\elysia'
           files:
             - SOUL.md
             - USER.md

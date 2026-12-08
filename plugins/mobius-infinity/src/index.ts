@@ -1,5 +1,5 @@
 /**
- * Host half of Elysia/Mobius-Infinity, the preset manager: it owns a small
+ * Host half of Elysium/Mobius-Infinity, the preset manager: it owns a small
  * document of presets that reference prompt files on disk, registers each one as
  * a runtime preset definition, and lists/deletes them. It never creates a
  * session and never selects a preset for an existing session.
@@ -14,7 +14,7 @@
  * capability core; the Chinese display names are optional metadata for the
  * orchestrator when it is present.
  *
- * @module @elysia/mobius-infinity
+ * @module @elysium/mobius-infinity
  */
 
 import { randomUUID } from 'node:crypto'

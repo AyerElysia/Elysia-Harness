@@ -1,7 +1,7 @@
 /**
  * Typed Host failures of the Channel-IM plugin.
  *
- * @module @elysia/channel-im/errors
+ * @module @elysium/channel-im/errors
  */
 
 /** Stable error codes carried over the Remote channel. */

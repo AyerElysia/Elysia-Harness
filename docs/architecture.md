@@ -3,7 +3,7 @@
 > 状态：2026-11-26。本文是当前架构的唯一总览。
 >
 > 旧文档中“主意识插件”“潜意识插件”“capability-core/capability-panel”的写法已经过时；旧代码已归档到
-> [`plugins/_archive-elysia-v1/`](../plugins/_archive-elysia-v1/README.md)。旧文只作为迁移参考，不再定义当前实现。
+> [`plugins/_archive-elysium-v1/`](../plugins/_archive-elysium-v1/README.md)。旧文只作为迁移参考，不再定义当前实现。
 >
 > 相关文档：
 > [插件开发规范](architecture/elyh-plugin-spec.zh.md) ·
@@ -119,7 +119,7 @@ Event Adapter 可以是：
 | 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
-| 包 | `@elysia/villv-helix`、`@elysia/context-gate`、`@elysia/mobius-infinity` | 当前启用 |
+| 包 | `@elysium/villv-helix`、`@elysium/context-gate`、`@elysium/mobius-infinity` | 当前启用 |
 
 这三个包职责分离：
 
@@ -136,9 +136,9 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 当前 Web profile 实际挂载的 ElyH 插件：
 
 ```text
-@elysia/villv-helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
-@elysia/context-gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
-@elysia/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
+@elysium/villv-helix      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
+@elysium/context-gate     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
+@elysium/mobius-infinity  预设组合 / preset_list / preset_create / 预设 UI
 ```
 
 当前**没有**挂载：
@@ -157,7 +157,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 ## 5. 工具面语义
 
-工具面由 `@elysia/villv-helix` 管理，分为：
+工具面由 `@elysium/villv-helix` 管理，分为：
 
 ### 官方预设静态工具
 
@@ -206,7 +206,7 @@ Context Gate 是上下文事件平台，独立于 Helix 的工具编辑模式，
 
 ### Context Gate
 
-`@elysia/context-gate` 提供上下文事件平台：
+`@elysium/context-gate` 提供上下文事件平台：
 
 - 第一层：Provider 注册 kind，并发布标准 envelope（`source`/可选 `origin`、`params`、已准入 `content`、`causationId`）；
 - Session 独立订阅；所有第一层、第二层 kind 都允许多个会话同时订阅；

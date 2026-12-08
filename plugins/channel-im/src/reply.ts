@@ -1,7 +1,7 @@
 /**
  * The single unified channel_reply tool.
  *
- * @module @elysia/channel-im/reply
+ * @module @elysium/channel-im/reply
  */
 
 import type { Context } from '@deepseek-ai/cordis'

@@ -8,7 +8,7 @@
  * is absent here — or that only work inside an isolated group the manager does
  * not build — stay out of the list, and the README states the exclusions.
  *
- * @module @elysia/mobius-infinity/tool-catalog
+ * @module @elysium/mobius-infinity/tool-catalog
  */
 
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'

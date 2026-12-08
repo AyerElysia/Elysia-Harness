@@ -3,4 +3,4 @@
   name: '@elysia/gemini-cascade'
   config:
     enabled: true
-    promptsDir: /home/ayerelysia/Elysia/Elysium/Elysia-Harness/homes/web/standing-prompts
+    promptsDir: /home/ayerelysia/Elysia/Elysium/Elysium-Harness/homes/web/standing-prompts

@@ -3,7 +3,7 @@
  * universe; the panel groups it by what each tool is for so a long list stays
  * navigable. Order is stable and each category is independently collapsible.
  *
- * @module @elysia/villv-helix/client/categories
+ * @module @elysium/villv-helix/client/categories
  */
 
 import type { ToolEntry } from './types.ts'

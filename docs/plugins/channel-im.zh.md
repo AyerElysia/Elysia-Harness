@@ -1,20 +1,20 @@
-# @elysia/channel-im
+# @elysium/channel-im
 
 > 状态：2026-12-04 代码已实现，Host/Client 本地门禁与设置页渲染通过；按用户决定，真实平台/NapCat 扫码不作为本轮验收条件。调研记录见
 > [`docs/report/2026-12-04-channel-im-research.zh.md`](../report/2026-12-04-channel-im-research.zh.md)。
 >
-> 本文是 `@elysia/channel-im` 的插件契约；工具、事件和状态均已落地，验收结果见验收文档。
+> 本文是 `@elysium/channel-im` 的插件契约；工具、事件和状态均已落地，验收结果见验收文档。
 
 ## 1. 身份
 
 | 项 | 值 |
 |---|---|
-| 包名 | `@elysia/channel-im` |
+| 包名 | `@elysium/channel-im` |
 | 插件 id | `channel-im` |
 | 目录 | `plugins/channel-im/` |
 | 平台 | QQ（NapCat）/ KOOK / 飞书 |
 | 角色 | Event Source + 统一回复 Tool Provider + 设置页 |
-| 管理插件 | `@elysia/context-gate` |
+| 管理插件 | `@elysium/context-gate` |
 | managedBy | `contextGate` |
 | standalone | 是 |
 | manage 开关 | 仅当 ContextGate 服务可用时显示 |

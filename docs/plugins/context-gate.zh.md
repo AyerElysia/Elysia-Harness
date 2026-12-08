@@ -1,4 +1,4 @@
-# @elysia/context-gate
+# @elysium/context-gate
 
 > 状态：2026-12-02；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、全局会话群组、Session 工具、会话创建和宿主级会话群组看板。
 >
@@ -9,8 +9,8 @@
 
 | 项 | 值 |
 |---|---|
-| 显示名 | Elysia/Context-Gate（爱莉希雅 · 门扉） |
-| 包名 | `@elysia/context-gate` |
+| 显示名 | Elysium/Context-Gate（爱莉希雅 · 门扉） |
+| 包名 | `@elysium/context-gate` |
 | 插件 id | `context-gate` |
 | 目录 | `plugins/context-gate/` |
 | Host + Web | 是 |

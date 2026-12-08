@@ -21,7 +21,7 @@
 2026-11-09 在 Spark 使用现有 Node 22 和单 worker 执行：
 
 ```sh
-cd /home/ayerelysia/Elysia/Elysium/Elysia-Harness/dsh
+cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh
 export PATH="/home/ayerelysia/.local/share/node-v22/bin:$PATH"
 node node_modules/vitest/vitest.mjs run --config vitest.elysia.config.ts \
   --maxWorkers=1 --no-file-parallelism ../plugins/kook-bot/tests/kook.spec.ts

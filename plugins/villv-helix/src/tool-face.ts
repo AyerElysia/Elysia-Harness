@@ -4,7 +4,7 @@
  * model-facing update may touch, so the editable set can never drift from the
  * switches a human sees.
  *
- * @module @elysia/villv-helix/tool-face
+ * @module @elysium/villv-helix/tool-face
  */
 
 import type { ToolEntry } from './types.ts'

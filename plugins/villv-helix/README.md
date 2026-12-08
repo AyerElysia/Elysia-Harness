@@ -1,12 +1,12 @@
-# @elysia/villv-helix
+# @elysium/villv-helix
 
-**Display identity:** Elysia/VillV-Helix · 维尔薇 · 螺旋
+**Display identity:** Elysium/VillV-Helix · 维尔薇 · 螺旋
 
 VillV-Helix owns the **session tool face**: official preset lock, custom-preset static gating, managed extension tools, the tool panel, the tool-editing-mode capsule, and two model-facing session tool controls.
 
 Per-plugin contract: [`docs/plugins/villv-helix.zh.md`](../../docs/plugins/villv-helix.zh.md).
 
-It does **not** own context events. Those live in [`@elysia/context-gate`](../context-gate/README.md): subscriptions, durable queues, batched injection, and the injection log.
+It does **not** own context events. Those live in [`@elysium/context-gate`](../context-gate/README.md): subscriptions, durable queues, batched injection, and the injection log.
 
 ## What it owns
 
@@ -53,7 +53,7 @@ another session does not expose a schema, and direct dispatch fails as
 
 ## Context views
 
-The `事件` and `日志` conversation views belong to `@elysia/context-gate`. They are registered independently and stay visible when tool editing mode is off. The `工具` and `预设` tabs are hidden in that mode.
+The `事件` and `日志` conversation views belong to `@elysium/context-gate`. They are registered independently and stay visible when tool editing mode is off. The `工具` and `预设` tabs are hidden in that mode.
 
 ## Event API
 

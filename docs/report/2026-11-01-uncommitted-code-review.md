@@ -2,7 +2,7 @@
 
 ## 范围与证据
 
-在 Spark 的 Elysium/Elysia-Harness 原仓库整理，起点为 914db933d39bc35a4c302c4e76e9b6dbc36c6f36。
+在 Spark 的 Elysium/Elysium-Harness 原仓库整理，起点为 914db933d39bc35a4c302c4e76e9b6dbc36c6f36。
 证据来自本次工作区差异、对应源码与配置、插件测试和 TypeScript 无输出检查。
 主体文件只读，既有主 session id、cwd、header 与历史均未迁移或改写。
 

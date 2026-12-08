@@ -1,7 +1,7 @@
 /**
  * Constants shared by the Channel-IM Host and client halves.
  *
- * @module @elysia/channel-im/constants
+ * @module @elysium/channel-im/constants
  */
 
 import type { Channel } from './types.ts'

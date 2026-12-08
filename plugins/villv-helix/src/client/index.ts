@@ -1,9 +1,9 @@
 /**
  * Browser half: two native Conversation views named 工具 and 预设. Each renders
  * the session's tool face; there is no intermediate 能力 page and no drawer.
- * Context subscriptions and the injection log live in `@elysia/context-gate`.
+ * Context subscriptions and the injection log live in `@elysium/context-gate`.
  *
- * @module @elysia/villv-helix/client
+ * @module @elysium/villv-helix/client
  */
 
 import type { Context } from '@deepseek-ai/cordis'

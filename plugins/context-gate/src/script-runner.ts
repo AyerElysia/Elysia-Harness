@@ -9,7 +9,7 @@
  * worker process boundary, the memory limit, and the termination timeout are
  * what contain a failing script.
  *
- * @module @elysia/context-gate/script-runner
+ * @module @elysium/context-gate/script-runner
  */
 
 import { Worker } from 'node:worker_threads'

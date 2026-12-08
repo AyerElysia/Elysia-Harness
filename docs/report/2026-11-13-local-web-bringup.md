@@ -18,12 +18,12 @@
 
 | 差异 | 处理 |
 |---|---|
-| 插件源码里写死 `/home/ayerelysia/...`（standing prompts、主意识 workspace、直播会话 cwd、Breeze 配置） | 用 junction 把该前缀映射到真实位置：`/home/ayerelysia/Elysia/Data/standing-prompts` → `homes/web/standing-prompts`、`.../Elysium/Elysia-Harness` → 仓库根、`.../Elysium/config` → `../config`、`.../Data/workspace` → 空目录。Windows 上 `/home/...` 落在 `E:\home\...`。脚本：`tmp/local-web/setup-shim.ps1`（幂等，只建 junction）。 |
+| 插件源码里写死 `/home/ayerelysia/...`（standing prompts、主意识 workspace、直播会话 cwd、Breeze 配置） | 用 junction 把该前缀映射到真实位置：`/home/ayerelysia/Elysia/Data/standing-prompts` → `homes/web/standing-prompts`、`.../Elysium/Elysium-Harness` → 仓库根、`.../Elysium/config` → `../config`、`.../Data/workspace` → 空目录。Windows 上 `/home/...` 落在 `E:\home\...`。脚本：`tmp/local-web/setup-shim.ps1`（幂等，只建 junction）。 |
 | standing prompts 属于本人内容、不进 Git | 从 Spark 只读同步 6 个文件到 `homes/web/standing-prompts`（该目录被 .gitignore 覆盖）。 |
 | 直播舞台默认 3300，与远端实例的转发冲突 | 本机覆盖层把 `stagePort` 改到 3402。 |
 | `gemini-cascade` 在 `apply()` 里用 POSIX 属主校验 bridge key（`file.uid !== process.getuid?.()`） | Windows 上 `lstat` 恒为 mode 0666 / uid 0、`getuid` 为 undefined，必然抛 `invalid_bridge_key`。改为「无 `process.getuid` 的平台上跳过属主校验」，其余校验（普通文件、大小 ≤129、64 位 hex）保留。改动 5 行，见下。 |
 | bridge key 只在 Spark 上 | 复制到 `E:\home\ayerelysia\Elysia\DataInfra\voice-cascade\bridge.key`（本机用户目录，不进仓库）。没有 18794 broker 时通话仍会 502，这属于服务侧缺失，不影响挂载。 |
-| 渠道（KOOK / QQ / 飞书）只应有一个实例持有 socket | 本机启动脚本不设 `ELYSIA_KOOK_CONFIG` / `ELYSIA_NAPCAT_CONFIG` / `ELYSIA_FEISHU_CONFIG`，并置 `ELYSIA_KOOK_LISTEN=0`；三行因此 disabled，远端实例继续持有。 |
+| 渠道（KOOK / QQ / 飞书）只应有一个实例持有 socket | 本机启动脚本不设 `ELYSIUM_KOOK_CONFIG` / `ELYSIUM_NAPCAT_CONFIG` / `ELYSIUM_FEISHU_CONFIG`，并置 `ELYSIUM_KOOK_LISTEN=0`；三行因此 disabled，远端实例继续持有。 |
 | 模型 provider 的 `D1API_API_KEY` | 复用本机桌面版凭据库 `~/.dsh/.credentials.yaml` 里的同名 key，启动脚本读取后只放进环境变量，不落文件、不打印。 |
 | `homes/shared/models.patch.yml`、`homes/web/cordis.patch.yml` 是机器本地文件（被 ignore） | 与远端同源同步一份到本机，否则默认模型为空、没有 d1api。 |
 | 插件 `lib/client.js`（浏览器侧模块）不在 Git 里 | 逐个 `node build.mjs` / `build-client.mjs` / `tsdown` 构建：ayla-app、context-inspector、dsh-livestream、gemini-cascade、voice-call。缺一个，对应侧栏入口就不会出现。 |

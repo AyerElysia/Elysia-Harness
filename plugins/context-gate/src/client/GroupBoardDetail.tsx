@@ -5,7 +5,7 @@
  * overlay, Escape handling, and the previous-focus restore; a repeated-class
  * rule repositions its card to the right edge.
  *
- * @module @elysia/context-gate/client/GroupBoardDetail
+ * @module @elysium/context-gate/client/GroupBoardDetail
  */
 
 import type { ReactNode } from 'react'

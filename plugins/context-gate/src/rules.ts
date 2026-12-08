@@ -13,7 +13,7 @@
  * generated events: the internal listeners only see DSH lifecycle events, not
  * published context events.
  *
- * @module @elysia/context-gate/rules
+ * @module @elysium/context-gate/rules
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto'

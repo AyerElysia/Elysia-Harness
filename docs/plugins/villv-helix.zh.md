@@ -1,4 +1,4 @@
-# @elysia/villv-helix
+# @elysium/villv-helix
 
 > 状态：当前启用。本文是工具面插件的正式文档；包级快速说明见
 > [`plugins/villv-helix/README.md`](../../plugins/villv-helix/README.md)。
@@ -7,8 +7,8 @@
 
 | 项 | 值 |
 |---|---|
-| 显示名 | Elysia/VillV-Helix（维尔薇 · 螺旋） |
-| 包名 | `@elysia/villv-helix` |
+| 显示名 | Elysium/VillV-Helix（维尔薇 · 螺旋） |
+| 包名 | `@elysium/villv-helix` |
 | 插件 id | `villv-helix` |
 | 目录 | `plugins/villv-helix/` |
 | Host + Web | 是 |

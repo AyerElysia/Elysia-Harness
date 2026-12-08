@@ -10,7 +10,7 @@
  * Timers inject into their owner only. They are not subscribable kinds, and a
  * timer fire never feeds the absence `lastSeen` map.
  *
- * @module @elysia/context-gate/time-engine
+ * @module @elysium/context-gate/time-engine
  */
 
 import { randomUUID } from 'node:crypto'

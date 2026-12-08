@@ -39,7 +39,7 @@ Spark 已有 DSH 原生 Skill 目录和加载机制。候选稿应放在扫描�
 2. 复用现有记忆 Session 和派工闭环交付有界回顾任务。让主意识能提出回顾，并控制每次送给记忆 Session 的材料范围。
 3. 把 Wiki 维护指南作为学习 Session 的首个案例，验证候选、对照测试、采用、发布和回退。用真实的使用结果判断改进是否成立。
 
-Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识的原生 Skills 加载能力，以及派工文档第 20 节记录的「Router 派工、记忆 Session 写日记、Report 回传」实测。`@elysia/memory` 的 README 仍将其列为占位。统一 Wiki、学习 Session 和指南发布流程是本次讨论提出的设计。[记忆插件](../../../plugins/memory/README.md) · [记忆 Session 需求](../../../plugins/subconscious/sessions/memory/REQUIREMENTS.zh.md) · [派工与验收](../../../plugins/subconscious/DISPATCH.zh.md) · [主意识 Skills](../../../plugins/conscious-mind/SKILLS-PLAN.zh.md)
+Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识的原生 Skills 加载能力，以及派工文档第 20 节记录的「Router 派工、记忆 Session 写日记、Report 回传」实测。`@elysium/memory` 的 README 仍将其列为占位。统一 Wiki、学习 Session 和指南发布流程是本次讨论提出的设计。[记忆插件](../../../plugins/memory/README.md) · [记忆 Session 需求](../../../plugins/subconscious/sessions/memory/REQUIREMENTS.zh.md) · [派工与验收](../../../plugins/subconscious/DISPATCH.zh.md) · [主意识 Skills](../../../plugins/conscious-mind/SKILLS-PLAN.zh.md)
 
 待确定的事项是 `MEMORY.md` 与 Wiki 短索引的分工、旧文件纳管方式、哪些回顾适合经 Router 触发，以及谁作为爱莉的授权窗口采用 Skill 的正式版本。
 

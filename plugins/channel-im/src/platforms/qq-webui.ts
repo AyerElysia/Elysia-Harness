@@ -1,7 +1,7 @@
 /**
  * NapCat WebUI client, local discovery, and one-click OneBot configuration.
  *
- * @module @elysia/channel-im/platforms/qq-webui
+ * @module @elysium/channel-im/platforms/qq-webui
  */
 
 import { createHash } from 'node:crypto'

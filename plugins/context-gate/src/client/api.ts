@@ -7,7 +7,7 @@
  * one scope, and the Host answers only for that session. A malformed Host
  * payload becomes a clear error state instead of a render crash.
  *
- * @module @elysia/context-gate/client/api
+ * @module @elysium/context-gate/client/api
  */
 
 import type { ClientConnectionRpc } from '@deepseek-ai/dsh-client-connection/client'

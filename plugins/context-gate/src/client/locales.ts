@@ -2,7 +2,7 @@
  * Copy dictionary for the three context views. Simplified Chinese is the key
  * source of truth; English is checked against it.
  *
- * @module @elysia/context-gate/client/locales
+ * @module @elysium/context-gate/client/locales
  */
 
 /** Dictionary namespace this plugin owns. */

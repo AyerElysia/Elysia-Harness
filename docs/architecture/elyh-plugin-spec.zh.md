@@ -1,7 +1,7 @@
 # ElyH 插件开发规范（v3.2）
 
 > 状态：2026-11-28。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
-> `plugins/_archive-elysia-v1/`，只作为迁移参考。
+> `plugins/_archive-elysium-v1/`，只作为迁移参考。
 >
 > 本文是今后 `plugins/*` 的模板与验收基线。与本文冲突时，以本文为准。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)，组件展开见
@@ -53,13 +53,13 @@
 - 不要为了“以后可能复用”提前拆包；出现第二个真正独立的消费者时再评估。
 - `villv-helix` 是一个完整的 Host + Client 编排插件，不是外部 core 的消费者。
 
-### 2.1 Elysia 主题插件命名
+### 2.1 Elysium 主题插件命名
 
 主题插件使用统一身份格式：
 
 ```text
-显示名：Elysia/<Character>-<Signet>
-包名：@elysia/<character>-<signet>
+显示名：Elysium/<Character>-<Signet>
+包名：@elysium/<character>-<signet>
 插件 id：<character>-<signet>
 目录：plugins/<character>-<signet>/
 ```
@@ -68,23 +68,23 @@
 
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
-| **Elysia/VillV-Helix** | `@elysia/villv-helix` / `villv-helix` | `plugins/villv-helix/` | 工具面 / 门禁 |
-| **Elysia/Context-Gate** | `@elysia/context-gate` / `context-gate` | `plugins/context-gate/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
-| **Elysia/Mobius-Infinity** | `@elysia/mobius-infinity` / `mobius-infinity` | `plugins/mobius-infinity/` | 预设管理 |
+| **Elysium/VillV-Helix** | `@elysium/villv-helix` / `villv-helix` | `plugins/villv-helix/` | 工具面 / 门禁 |
+| **Elysium/Context-Gate** | `@elysium/context-gate` / `context-gate` | `plugins/context-gate/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
+| **Elysium/Mobius-Infinity** | `@elysium/mobius-infinity` / `mobius-infinity` | `plugins/mobius-infinity/` | 预设管理 |
 
 规则的边界：
 
 - 显示名使用角色与刻印的品牌写法；包名和 id 使用小写、连字符。
 - 官方英文拼写可以与显示名不同：Vill-V of Helix、Mobius / Infinity；显示名由产品决定。
-- 主题命名只用于 Elysia 系列；普通功能插件仍可使用功能性名字。
+- 主题命名只用于 Elysium 系列；普通功能插件仍可使用功能性名字。
 - 同一插件不能在文档、包名、插件 id 之间混用旧名字。
 
 预设管理插件也按主题命名：
 
 ```text
-显示名：Elysia/Mobius-Infinity
+显示名：Elysium/Mobius-Infinity
 中文名：梅比乌斯 · 无限
-包名：@elysia/mobius-infinity
+包名：@elysium/mobius-infinity
 插件 id：mobius-infinity
 目录：plugins/mobius-infinity/
 ```
@@ -202,7 +202,7 @@ plugins/<name>/
 
 ```json
 {
-  "name": "@elysia/<name>",
+  "name": "@elysium/<name>",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -259,7 +259,7 @@ plugins/<name>/
 
 - 没有 Web 页面时删除 `exports["./client"]`、客户端 `files`、`dsh.client` 和 `tsdown.config.ts`。
 - `peerDependencies` 只列真正需要的运行时服务；`devDependencies` 用 `link:` 指向 `dsh/`。
-- 不再声明 `@elysia/capability-core` 或 `@elysia/capability-panel` 依赖。
+- 不再声明 `@elysium/capability-core` 或 `@elysium/capability-panel` 依赖。
 - 工具插件不安装编排插件也能运行；编排插件只是可选的会话管理层。
 
 ## 5. cordis.patch.yml
@@ -268,7 +268,7 @@ plugins/<name>/
 # <name>: one bundle row owns Host and (optional) browser half.
 - insert:
     - id: elysia-<name>
-      name: '@elysia/<name>'
+      name: '@elysium/<name>'
       config:
         stateDir: !!js dshHomePath('<name>')
 ```
@@ -485,24 +485,24 @@ Event Adapter 只做适配，不拥有 Agent 生命周期：
 - 一个 Event Adapter 没有 Context Gate 时也要能明确降级：不注册私有总线伪装成可订阅上下文。
 - 事件 `params` 与 `content` 必须可 JSON 序列化；外部附件只保存引用，不把字节复制进上下文。
 
-## 8. 编排插件规范：Elysia/VillV-Helix
+## 8. 编排插件规范：Elysium/VillV-Helix
 
 ### 8.1 身份
 
 ```text
-显示名：Elysia/VillV-Helix
+显示名：Elysium/VillV-Helix
 中文名：维尔薇 · 螺旋
 Official identity：Vill-V of Helix
-English package：@elysia/villv-helix
+English package：@elysium/villv-helix
 Plugin id：villv-helix
 目录：plugins/villv-helix/
 ```
 
-官方英文写法是 **Vill-V of Helix**；显示名使用 **Elysia/VillV-Helix**，包名使用小写 `@elysia/villv-helix`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
+官方英文写法是 **Vill-V of Helix**；显示名使用 **Elysium/VillV-Helix**，包名使用小写 `@elysium/villv-helix`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
 
 ### 8.2 一个包
 
-`@elysia/villv-helix` 是**一个插件包**：
+`@elysium/villv-helix` 是**一个插件包**：
 
 ```text
 src/index.ts        Host：会话模式、工具限制、预设预览数据
@@ -590,7 +590,7 @@ Context Gate 独立注册：
 
 ### 8.9 Context-Gate 独立包
 
-`@elysia/context-gate` 是上下文事件平台，不属于 Helix：
+`@elysium/context-gate` 是上下文事件平台，不属于 Helix：
 
 - Remote：`contextGate/list`、`contextGate/setContext`，以及 timer/rule/session/group 接口；
 - 管理通用 envelope：`source`/可选 `origin`、`params`、已准入 `content`、`causationId`；

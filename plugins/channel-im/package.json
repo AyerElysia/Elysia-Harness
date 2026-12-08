@@ -1,5 +1,5 @@
 {
-  "name": "@elysia/channel-im",
+  "name": "@elysium/channel-im",
   "description": "ElyH IM channel: unified Feishu / KOOK / QQ(NapCat) inbound messages, one channel_reply tool, managed and standalone modes",
   "version": "0.1.0",
   "private": true,

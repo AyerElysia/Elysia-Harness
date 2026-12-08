@@ -2,7 +2,7 @@
  * Localized copy for the Host's refusal codes. A code these views do not know
  * falls back to the Host message, so a newer Host still explains itself.
  *
- * @module @elysia/context-gate/client/errors
+ * @module @elysium/context-gate/client/errors
  */
 
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'

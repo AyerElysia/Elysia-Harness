@@ -1,7 +1,7 @@
 /**
  * Locale dictionaries of the Channel-IM settings page.
  *
- * @module @elysia/channel-im/client/locales
+ * @module @elysium/channel-im/client/locales
  */
 
 export const NS = 'channelIm'
@@ -122,7 +122,7 @@ export const zh = {
   tutorialStandalone: '独立模式 / 订阅',
   tutorialStandaloneBody: '1. ContextGate 未启用时，插件自动使用独立模式；侧栏只显示“订阅”配置。\n2. 在“订阅”页添加订阅，选择渠道、账号过滤、会话范围和目标 DSH 会话。\n3. 目标会话必须已经存在；消息会作为用户输入进入该会话，并可能触发一轮回复。\n4. 同一消息只会投递一次；批处理窗口用于把连续消息合并。',
   tutorialManaged: '托管模式',
-  tutorialManagedBody: '1. 先启用 @elysia/context-gate，并把目标会话加入 ElyH 会话群组。\n2. 在“消息入站”顶部打开托管模式；插件会注册飞书、KOOK、QQ 三个可订阅事件。\n3. 在 ContextGate 的“事件”页订阅对应 kind；事件页只对属于群组的会话显示。\n4. 托管模式下不再使用本地“订阅”；切回独立模式后才会恢复。',
+  tutorialManagedBody: '1. 先启用 @elysium/context-gate，并把目标会话加入 ElyH 会话群组。\n2. 在“消息入站”顶部打开托管模式；插件会注册飞书、KOOK、QQ 三个可订阅事件。\n3. 在 ContextGate 的“事件”页订阅对应 kind；事件页只对属于群组的会话显示。\n4. 托管模式下不再使用本地“订阅”；切回独立模式后才会恢复。',
   loadFailed: '加载失败',
   saveFailed: '保存失败',
   discoveryFailed: '自动发现失败',
@@ -250,7 +250,7 @@ export const en: Record<ChannelImLocaleKey, string> = {
   tutorialStandalone: 'Standalone / subscriptions',
   tutorialStandaloneBody: '1. Without ContextGate, the plugin runs standalone and the “Subscriptions” page is available.\n2. Add a subscription and choose its channel, account filter, conversation scope, and target DSH session.\n3. The target session must already exist; messages become user input there and may start a turn.\n4. Each message is delivered once; the batching window merges consecutive messages.',
   tutorialManaged: 'Managed mode',
-  tutorialManagedBody: '1. Enable @elysia/context-gate and add the target session to an ElyH session group.\n2. Turn on managed mode at the top of “Message inbound”; the plugin registers three subscribable events for Feishu, KOOK, and QQ.\n3. Subscribe to the matching kinds on the ContextGate Events page; that page only appears for sessions in a group.\n4. Managed mode does not use local subscriptions; switch back to standalone to use them.',
+  tutorialManagedBody: '1. Enable @elysium/context-gate and add the target session to an ElyH session group.\n2. Turn on managed mode at the top of “Message inbound”; the plugin registers three subscribable events for Feishu, KOOK, and QQ.\n3. Subscribe to the matching kinds on the ContextGate Events page; that page only appears for sessions in a group.\n4. Managed mode does not use local subscriptions; switch back to standalone to use them.',
   loadFailed: 'Load failed',
   saveFailed: 'Save failed',
   discoveryFailed: 'Discovery failed',

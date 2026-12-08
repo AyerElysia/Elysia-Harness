@@ -1,6 +1,6 @@
 {
-  "name": "@elysia/context-gate",
-  "description": "Elysia/Context-Gate (爱莉希雅·门扉): provider context kinds, generic event envelopes, per-session subscriptions and queues, one merged snapshot per step, the per-session time engine, and the merged custom-event rule engine",
+  "name": "@elysium/context-gate",
+  "description": "Elysium/Context-Gate (爱莉希雅·门扉): provider context kinds, generic event envelopes, per-session subscriptions and queues, one merged snapshot per step, the per-session time engine, and the merged custom-event rule engine",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -1,4 +1,4 @@
-# Elysia-Harness: the repository around a vendored DSH checkout.
+# Elysium-Harness: the repository around a vendored DSH checkout.
 #
 # `dsh/` is a plain folder holding DSH source. Its own ignore rules arrive with
 # the source, so this file covers what this repository adds on top of it.
@@ -222,4 +222,4 @@ homes/*/capability-core/
 homes/*/capability-host/
 homes/*/preset-manager/
 # Local profile backups kept by the archived v1 package.
-plugins/_archive-elysia-v1/_profile-backups/
+plugins/_archive-elysium-v1/_profile-backups/

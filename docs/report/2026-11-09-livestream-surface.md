@@ -4,7 +4,7 @@
 
 ## 做了什么
 
-新增插件 `plugins/livestream`（`@elysia/livestream`），爱莉希雅的直播表面。**一条独立的 session**，和聊天那条不共用历史。
+新增插件 `plugins/livestream`（`@elysium/livestream`），爱莉希雅的直播表面。**一条独立的 session**，和聊天那条不共用历史。
 
 社区里 `luckui/dsh-livestream`（MIT）已经做了完整的直播插件，但它有两个部件在 dgx-spark 上跑不了：`obs.ts` 全是 Windows 注册表 + `obs64.exe`，而本机 apt 版 OBS 30.0.2 **不带 obs-browser**；TTS 走火山引擎，会换掉爱莉的音色。所以读了它的架构（`core/platforms/bilibili` 的协议分层、`attention/` 注意力调度、`memory/` 观众记忆）之后自己写，只保留设计，不复制代码。
 
@@ -60,7 +60,7 @@ B站弹幕 WebSocket → 协议解包（zlib/brotli）→ 事件解码
 
 ## 部署边界
 
-`ELYSIA_LIVE_ROOM` 为空时插件在 profile 里 `disabled`，正常重启不会连 B站、不占 3300。舞台默认只绑 `127.0.0.1`；对外看走 `scripts/stage-tunnel.sh`（cloudflared quick tunnel），不经过也没有 GUI 的 token。
+`ELYSIUM_LIVE_ROOM` 为空时插件在 profile 里 `disabled`，正常重启不会连 B站、不占 3300。舞台默认只绑 `127.0.0.1`；对外看走 `scripts/stage-tunnel.sh`（cloudflared quick tunnel），不经过也没有 GUI 的 token。
 
 ## 验证
 

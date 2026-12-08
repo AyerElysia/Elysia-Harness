@@ -5,7 +5,7 @@
  * the chat-only one) replaces the whole switch set instead of merging into it.
  * A Back action returns to the manager list without creating anything.
  *
- * @module @elysia/mobius-infinity/client/PresetCreatePage
+ * @module @elysium/mobius-infinity/client/PresetCreatePage
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'

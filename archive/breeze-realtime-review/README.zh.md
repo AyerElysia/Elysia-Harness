@@ -5,7 +5,7 @@
 远端工程根目录：
 
 ```text
-/home/ayerelysia/Elysia/Elysium/Elysia-Harness/breeze-realtime-review
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness/breeze-realtime-review
 ```
 
 本文记录 Spark 上的工程和复测步骤。下文列出的上游源码、工具脚本、模型、编译产物与试听证据都由 Spark 本机保管。
@@ -19,7 +19,7 @@
 - 普通聊天和 `send_voice` 仍使用 7862／7863，未改变其模型、推理模式或完整 WAV 返回契约。
 - 通话仍使用独立 Session `elysia-voice-call`、`gpt-realtime-2.1-mini`、SOUL-only、空业务工具、单通话、最多 10 分钟；只有用户显式开始才获取麦克风并创建付费 Realtime 连接。
 
-启动及运维见 `services/breeze-elysia-cpp/README.zh.md`，插件集成见 `plugins/voice-call/README.md`。
+启动及运维见 `archive/services/breeze-elysium-cpp/README.zh.md`，插件集成见 `plugins/voice-call/README.md`。
 
 ## 2. 权重谱系与校验
 
@@ -40,8 +40,8 @@ sha256sum /home/ayerelysia/AI/models/breeze-tts-2-elysia-cpp/*.gguf
 这些文件由现有爱莉微调模型转换而来，不是用参考音频临时克隆一个通用模型，也不是重新训练。用户已实际试听定制 Q8 长、短句并反馈“效果很好，不错”。试听文件在：
 
 ```text
-/home/ayerelysia/Elysia/Elysium/Elysia-Harness/breeze-realtime-benchmark/elysia-cpp-q8-short.wav
-/home/ayerelysia/Elysia/Elysium/Elysia-Harness/breeze-realtime-benchmark/elysia-cpp-q8-long.wav
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness/breeze-realtime-benchmark/elysia-cpp-q8-short.wav
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness/breeze-realtime-benchmark/elysia-cpp-q8-long.wav
 ```
 
 ## 3. C++ 源码、镜像与构建
@@ -70,7 +70,7 @@ CUDA_CUDART=/opt/cuda/lib64/libcudart.so.13
 ```sh
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
   --entrypoint python \
-  -v /home/ayerelysia/Elysia/Elysium/Elysia-Harness/breeze-realtime-review/Breeze-TTS-2.cpp:/work:ro \
+  -v /home/ayerelysia/Elysia/Elysium/Elysium-Harness/breeze-realtime-review/Breeze-TTS-2.cpp:/work:ro \
   -v /home/ayerelysia/AI/models/breeze-tts-2-elysia:/model:ro \
   -v /home/ayerelysia/AI/models/breeze-tts-2-elysia-cpp:/out \
   sha256:30d6ea28f36ed09b262eeb2eac0f9e1ca4081166179a24bd32b5c87308ef880a \

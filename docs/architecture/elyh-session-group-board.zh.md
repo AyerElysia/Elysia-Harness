@@ -130,7 +130,7 @@ ElyH 侧栏的 `会话群组` 选项卡承载本看板页。
 
 ## 9. Board API
 
-以下方法属于 `@elysia/context-gate` 的 Remote 面；全部不接收调用方会话 id。
+以下方法属于 `@elysium/context-gate` 的 Remote 面；全部不接收调用方会话 id。
 
 | 方法 | 请求要点 | 返回 |
 |---|---|---|

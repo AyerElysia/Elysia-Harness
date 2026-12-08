@@ -4,7 +4,7 @@
  * One JSON file under the plugin home. Writes are serialized and atomic. Secrets
  * are never accepted by this module; callers use `ctx.credentials` separately.
  *
- * @module @elysia/channel-im/state
+ * @module @elysium/channel-im/state
  */
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'

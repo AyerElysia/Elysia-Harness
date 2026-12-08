@@ -2,7 +2,7 @@
  * Coded failures of the preset manager. The code is the discriminator on both
  * sides of the Remote boundary; the message carries the operator-facing detail.
  *
- * @module @elysia/mobius-infinity/errors
+ * @module @elysium/mobius-infinity/errors
  */
 
 /** Every refusal the manager can answer. */

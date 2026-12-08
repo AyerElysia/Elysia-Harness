@@ -86,7 +86,7 @@ profile安装的conscious-mind采用逐文件硬链副本；新增src/current-ti
 
 第二版真实主意识 Web 自检的 requestId=`2026-11-16T15-49-48-328Z-371b274a`。请求中正文非空的可见时钟数量为 1，来源仅为 `elysia-calendar-context`，文本严格为 `2026/11/16 23:49`；本次新增非空时钟事件数量也为 1。模型回复“极简时间检查完成”，`toolEvents=[]`，没有工具调用或外部渠道投递。验证以当前真实模型请求的可见投影为准，不要求整个等待窗口没有其他主意识活动。
 
-验收后主意识与 `@elysia/gemini-cascade` 均为 enabled/active，主 Agent `agentAvailable=true`、`running=false`；LiveKit 仍为 `activeCallRooms=0`、`occupied=false`。四个 Office Skills 的作用域屏蔽保持原状，本次未回退 Skills 相关实现。
+验收后主意识与 `@elysium/gemini-cascade` 均为 enabled/active，主 Agent `agentAvailable=true`、`running=false`；LiveKit 仍为 `activeCallRooms=0`、`occupied=false`。四个 Office Skills 的作用域屏蔽保持原状，本次未回退 Skills 相关实现。
 
 ## 2026-11-17：同一轮的工具步骤不再重复注入
 

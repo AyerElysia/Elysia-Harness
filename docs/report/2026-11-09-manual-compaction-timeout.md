@@ -78,7 +78,7 @@ start与end序号连续，中间没有compaction/summary或surface replacement�
 
 诊断开始时Web为1394346/1394325，17:33:30+08启动，owner ayerelysia。
 调查期间该进程被任务外替换，新1487763/1487742于17:46:37+08启动，
-cwd仍为Elysia-Harness/dsh，127.0.0.1:3299监听正常。
+cwd仍为Elysium-Harness/dsh，127.0.0.1:3299监听正常。
 本次与子代理没有发送signal、启动命令或安装恢复机制；
 不能把这次后来的替换解释成本次17:39摘要失败的已知原因。
 

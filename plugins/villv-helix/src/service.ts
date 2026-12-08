@@ -8,7 +8,7 @@
  * with the real `tools.restrict()` API. Preset-owned static tools stay visible
  * and locked; the panel never writes them.
  *
- * @module @elysia/villv-helix/service
+ * @module @elysium/villv-helix/service
  */
 
 import type { Context } from '@deepseek-ai/cordis'

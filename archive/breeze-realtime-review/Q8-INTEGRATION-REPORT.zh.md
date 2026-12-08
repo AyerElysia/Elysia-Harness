@@ -10,9 +10,9 @@
 
 ## 工程与服务
 
-- 工程：`/home/ayerelysia/Elysia/Elysium/Elysia-Harness/breeze-realtime-review`
+- 工程：`/home/ayerelysia/Elysia/Elysium/Elysium-Harness/breeze-realtime-review`
 - 完整说明：`breeze-realtime-review/README.zh.md`
-- 服务管理：`services/breeze-elysia-cpp/`
+- 服务管理：`archive/services/breeze-elysium-cpp/`
 - 容器：`breeze-elysia-cpp-q8`
 - 固定镜像：`sha256:30d6ea28f36ed09b262eeb2eac0f9e1ca4081166179a24bd32b5c87308ef880a`
 - 服务：仅 `127.0.0.1:7865`，`restart=no`，`--ws-port -1`

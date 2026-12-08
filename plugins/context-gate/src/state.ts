@@ -13,7 +13,7 @@
  * Unknown document fields are ignored on read: a document written by a later
  * build that adds fields remains readable.
  *
- * @module @elysia/context-gate/state
+ * @module @elysium/context-gate/state
  */
 
 import { randomUUID } from 'node:crypto'

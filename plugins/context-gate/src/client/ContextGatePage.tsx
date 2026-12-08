@@ -6,7 +6,7 @@
  * here depends on 工具编辑模式 or on tool management, so the views work for any
  * session.
  *
- * @module @elysia/context-gate/client/ContextGatePage
+ * @module @elysium/context-gate/client/ContextGatePage
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'

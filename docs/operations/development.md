@@ -1,6 +1,6 @@
 # ElyHarn 开发与提交
 
-源码目录：`/home/ayerelysia/Elysia/Elysium/Elysia-Harness`。先完整阅读祖先与仓库的 `AGENTS.md`，如有本机 `COLLABORATION.md` 也先阅读，再检查工作树与文件归属。
+源码目录：`/home/ayerelysia/Elysia/Elysium/Elysium-Harness`。先完整阅读祖先与仓库的 `AGENTS.md`，如有本机 `COLLABORATION.md` 也先阅读，再检查工作树与文件归属。
 
 ## 工具与定向测试
 
@@ -9,7 +9,7 @@ Spark 当前使用 Node `v22.20.0` 和 pnpm `11.28.5`；pnpm 版本与 `dsh/pack
 插件位于 `plugins/*`，不在 DSH 默认测试范围内。使用专用配置：
 
 ```sh
-cd /home/ayerelysia/Elysia/Elysium/Elysia-Harness/dsh
+cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh
 export PATH=/home/ayerelysia/.local/share/node-v22/bin:/usr/local/bin:/usr/bin:/bin
 pnpm exec vitest run --config vitest.elysia.config.ts --maxWorkers=1 --no-file-parallelism
 ```

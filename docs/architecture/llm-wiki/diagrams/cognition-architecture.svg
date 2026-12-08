@@ -26,7 +26,7 @@
 <text x="829" y="327" font-size="18" font-weight="400" fill="#465b73" text-anchor="start">她决定建页、修订或暂不整理</text>
 <text x="829" y="356" font-size="18" font-weight="400" fill="#465b73" text-anchor="start">由她写正文、短入口和关联</text>
 <rect x="1168" y="228" width="342" height="208" rx="16" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.5"/>
-<text x="1189" y="264" font-size="24" font-weight="700" fill="#5f4986" text-anchor="start">@elysia/memory 保存</text>
+<text x="1189" y="264" font-size="24" font-weight="700" fill="#5f4986" text-anchor="start">@elysium/memory 保存</text>
 <text x="1189" y="298" font-size="18" font-weight="400" fill="#465b73" text-anchor="start">宿主校验权限、来源和版本冲突</text>
 <text x="1189" y="327" font-size="18" font-weight="400" fill="#465b73" text-anchor="start">正文、短入口与版本一起提交</text>
 <text x="1189" y="356" font-size="18" font-weight="400" fill="#465b73" text-anchor="start">保存执笔会话、所用依据与旧版</text>

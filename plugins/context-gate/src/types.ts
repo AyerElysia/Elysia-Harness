@@ -6,7 +6,7 @@
  * because it crosses the Remote channel or is written to the state document.
  * Registration-only fields may carry callbacks; those never reach the wire.
  *
- * @module @elysia/context-gate/types
+ * @module @elysium/context-gate/types
  */
 
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'

@@ -6,7 +6,7 @@
  * The window event covers components in one document; the BroadcastChannel
  * covers two open browser tabs/windows. The Host remains the source of truth.
  *
- * @module @elysia/context-gate/client/context-events
+ * @module @elysium/context-gate/client/context-events
  */
 
 /** Browser event dispatched after a context subscription changes. */

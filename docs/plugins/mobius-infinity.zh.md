@@ -1,4 +1,4 @@
-# @elysia/mobius-infinity
+# @elysium/mobius-infinity
 
 > 状态：当前启用。本文是预设管理插件的正式文档；包级说明见
 > [`plugins/mobius-infinity/README.md`](../../plugins/mobius-infinity/README.md)。
@@ -7,8 +7,8 @@
 
 | 项 | 值 |
 |---|---|
-| 显示名 | Elysia/Mobius-Infinity（梅比乌斯 · 无限） |
-| 包名 | `@elysia/mobius-infinity` |
+| 显示名 | Elysium/Mobius-Infinity（梅比乌斯 · 无限） |
+| 包名 | `@elysium/mobius-infinity` |
 | 插件 id | `mobius-infinity` |
 | 目录 | `plugins/mobius-infinity/` |
 | Host + Web | 是 |

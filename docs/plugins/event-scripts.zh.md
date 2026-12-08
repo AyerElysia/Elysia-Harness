@@ -2,12 +2,12 @@
 
 > 状态：已合并，不再是独立插件，不再单独安装、单独构建或单独运行。
 >
-> 新的职责文档见 [`@elysia/context-gate`](context-gate.zh.md)。
+> 新的职责文档见 [`@elysium/context-gate`](context-gate.zh.md)。
 
 ## 1. 结论
 
 ```text
-@elysia/event-scripts  →  合并到 @elysia/context-gate
+@elysium/event-scripts  →  合并到 @elysium/context-gate
 ```
 
 以下能力已归 ContextGate：
@@ -25,7 +25,7 @@
 ## 2. 不再存在
 
 ```text
-@elysia/event-scripts 独立包
+@elysium/event-scripts 独立包
 Event-Scripts standalone 模式
 Event-Scripts manage 开关
 Event-Scripts 独立 scheduler

@@ -1,5 +1,5 @@
 /**
- * Host entry of Elysia/VillV-Helix: mount the session-scoped tool-panel
+ * Host entry of Elysium/VillV-Helix: mount the session-scoped tool-panel
  * service. The browser half is declared by `dsh.client`; the Conversation view
  * talks to the `villvHelix` Remote namespace served here.
  *
@@ -8,7 +8,7 @@
  * the calling session's explicit enablement; the plugin has no global/preset
  * switch and does not depend on a capability core.
  *
- * @module @elysia/villv-helix
+ * @module @elysium/villv-helix
  */
 
 import type { Context } from '@deepseek-ai/cordis'

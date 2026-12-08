@@ -1,11 +1,11 @@
 # ElyH 工具面与控制面板
 
-> 状态：2026-11-26。当前实现是 `@elysia/villv-helix`，不再是 `capability-core` + `capability-panel` 的共享 core 方案。
+> 状态：2026-11-26。当前实现是 `@elysium/villv-helix`，不再是 `capability-core` + `capability-panel` 的共享 core 方案。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
 
 ## 1. 职责
 
-`@elysia/villv-helix` 是**会话级工具面、执行门禁和工具面板**。
+`@elysium/villv-helix` 是**会话级工具面、执行门禁和工具面板**。
 
 它不是：
 
@@ -13,7 +13,7 @@
 - 业务工具提供者；
 - Session 创建者；
 - 预设管理器；
-- 上下文事件管理器（已拆到 `@elysia/context-gate`）。
+- 上下文事件管理器（已拆到 `@elysium/context-gate`）。
 
 它不注册 `send_text`、`send_voice`、`session_*` 等业务工具。业务工具由各自的 Tool Provider 注册；Helix 只负责当前会话的可见性与执行门禁。
 
@@ -102,7 +102,7 @@ Helix 只注册两个原生 Conversation view：
 工具 | 预设
 ```
 
-上下文事件的两个视图由 `@elysia/context-gate` 注册：
+上下文事件的两个视图由 `@elysium/context-gate` 注册：
 
 ```text
 事件 | 日志
@@ -133,7 +133,7 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 
 上下文订阅、队列、注入日志不再属于 Helix。
 
-由 `@elysia/context-gate` 提供：
+由 `@elysium/context-gate` 提供：
 
 ```text
 事件 — kind 订阅、TTL、积压
@@ -153,7 +153,7 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 - 预设引用的提示词文件；
 - 提示词文件内容预览。
 
-不在此页编辑预设、提示词或文件。预设管理属于 `@elysia/mobius-infinity`。
+不在此页编辑预设、提示词或文件。预设管理属于 `@elysium/mobius-infinity`。
 
 ## 7. 状态与边界
 
@@ -174,4 +174,4 @@ UI 不伪造工具状态：显示的是 Host 实际快照。
 - 模式切换只影响下一步，不新开 session；
 - 卸载后恢复所有 restriction、监听器和 slot。
 
-当前实现与 `@elysia/villv-helix` 的源码、测试和 README 为准。
+当前实现与 `@elysium/villv-helix` 的源码、测试和 README 为准。

@@ -1,6 +1,6 @@
-# @elysia/context-gate
+# @elysium/context-gate
 
-**Display identity:** Elysia/Context-Gate · 爱莉希雅 · 门扉
+**Display identity:** Elysium/Context-Gate · 爱莉希雅 · 门扉
 
 Context Gate is the ElyH context-event platform. It owns provider-registered event kinds, generic event envelopes, per-session subscriptions and queues, TTL, dedupe, unbounded per-session queues, batched idle-time injection, the injection log, the per-session time engine, the merged custom-event rule engine, the global ElyH session-group collection, and the host-level session-group board.
 

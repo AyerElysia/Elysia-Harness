@@ -5,7 +5,7 @@
  * anchors depend on independent column scrolling, board scrolling, resizing,
  * and column reorder; CSS cannot express those edges.
  *
- * @module @elysia/context-gate/client/GroupFlowRail
+ * @module @elysium/context-gate/client/GroupFlowRail
  */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'

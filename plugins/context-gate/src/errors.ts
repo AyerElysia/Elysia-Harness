@@ -4,7 +4,7 @@
  * The Remote layer prefixes each code with `contextGate/`, so the browser half
  * can tell a stale render (an unregistered kind) from a real failure.
  *
- * @module @elysia/context-gate/errors
+ * @module @elysium/context-gate/errors
  */
 
 /** Every refusal the Host answers with a stable code. */

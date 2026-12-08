@@ -3,7 +3,7 @@
  * tab (事件 / 定时 / 日志). Each view is a pure render of loaded Host data plus
  * the gestures the container wires, so a spec can drive every state by props.
  *
- * @module @elysia/context-gate/client/ContextGateView
+ * @module @elysium/context-gate/client/ContextGateView
  */
 
 import { useEffect, useId, useState, type ReactNode } from 'react'

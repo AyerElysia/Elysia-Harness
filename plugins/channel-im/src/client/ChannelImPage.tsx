@@ -4,7 +4,7 @@
  * Registered as the Settings → 消息入站 section; the page talks to the Host only
  * through the Channel-IM Remote namespace.
  *
- * @module @elysia/channel-im/client/ChannelImPage
+ * @module @elysium/channel-im/client/ChannelImPage
  */
 
 import { useEffect, useState, type ReactNode } from 'react'

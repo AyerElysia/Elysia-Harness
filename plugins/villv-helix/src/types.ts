@@ -9,7 +9,7 @@
  * rows; every globally registered tool is a dynamic row that the session may
  * disable. Preset-level scope rows do not exist.
  *
- * @module @elysia/villv-helix/types
+ * @module @elysium/villv-helix/types
  */
 
 /** The panel's only addressable scope: the session whose view renders it. */

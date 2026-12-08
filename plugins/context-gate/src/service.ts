@@ -7,7 +7,7 @@
  * delivery bus attaches to every live Agent through a global pre-step
  * listener; there is no enable flag and no per-session mode check.
  *
- * @module @elysia/context-gate/service
+ * @module @elysium/context-gate/service
  */
 
 import type { Context } from '@deepseek-ai/cordis'

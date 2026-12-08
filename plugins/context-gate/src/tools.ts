@@ -6,7 +6,7 @@
  * `timer_*`; a condition or script over internal/external events uses
  * `event_rule_*`. A pure time rule must not be modelled as an event rule.
  *
- * @module @elysia/context-gate/tools
+ * @module @elysium/context-gate/tools
  */
 
 import type { Context } from '@deepseek-ai/cordis'

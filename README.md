@@ -1,4 +1,4 @@
-# Elysia-Harness
+# Elysium-Harness
 
 Elysia's harness work: a vendored [DeepSeek-Harness](https://github.com/deepseek-ai/deepseek-harness)
 (DSH) checkout, the plugins she runs on it, and one harness home per surface.
@@ -48,7 +48,7 @@ DSH_HOME="$PWD/homes/tui" dsh/... --profile tui
 
 This project is built on DeepSeek-Harness. It is not produced, endorsed, or
 supported by DeepSeek. DeepSeek-Harness is a trademark of DeepSeek; the name
-`Elysia-Harness` is this project's own and carries no such claim.
+`Elysium-Harness` is this project's own and carries no such claim.
 
 Practices that apply inside `dsh/` come from upstream and are documented in
 `dsh/AGENTS.md`.
