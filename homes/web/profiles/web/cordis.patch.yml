@@ -48,3 +48,7 @@
 # The main-owner plan gate mounts the same native Schedule Host after setup.
 - id: schedule
   disabled: true
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: light
