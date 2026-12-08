@@ -50,11 +50,11 @@
         requestImagePixelBudget: 4194304
         requestImageMaxBytes: 1048576
 
-# The web profile declares its own providers in its own patch
-# (`homes/web/profiles/web/cordis.patch.yml`), not here: the Settings page writes
-# only that profile patch, and a home-layer row with the same id would shadow the
-# edited one. This file therefore serves the other surfaces and shared overrides.
-# Keep provider ids unique across the two layers.
+# The web surface declares its providers in the untracked home layer
+# (`homes/web/cordis.patch.yml`), not in the tracked profile patch: provider ids,
+# endpoints, and default-model choices describe one machine, while the profile
+# patch carries only the plugin composition a clone reproduces. This file serves
+# the other surfaces and shared overrides. Keep provider ids unique per layer.
 #
 # Which model a surface starts with. Omit to keep the bundle default.
 - id: agent-default-model

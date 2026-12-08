@@ -57,9 +57,9 @@ homes/web/conscious-mind
 homes/*/standing-prompt-backups/
 
 # ── Machine-local model configuration ───────────────────────────────────────
-# These are operator-local: the home layer may be empty when the tracked profile
-# patch owns model providers, and the shared file is a machine-specific source
-# for surfaces that still use it. Neither belongs in history.
+# Provider ids, endpoints, and default-model choices are operator-local. They
+# live in the per-surface home patch (`homes/<surface>/cordis.patch.yml`) or in
+# the shared file; the tracked profile patch stays plugin composition only.
 homes/*/cordis.patch.yml
 homes/shared/models.patch.yml
 # The example is the contract: a clone reads it to build its own real file.

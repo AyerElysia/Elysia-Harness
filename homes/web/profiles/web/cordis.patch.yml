@@ -7,10 +7,10 @@
 # plugins remain: modsearch, remote-web-ui, market, billion-context. Core
 # DSH/Web rows stay.
 #
-# Provider ids and model ids below are deployment values, not tracked ones:
-# they must be declared by the operator in the untracked home-level
-# `homes/shared/models.patch.yml`. A checkout without that file mounts nothing
-# but fails to resolve the model at the first request.
+# Provider ids, endpoints, and default-model choices are deployment values, not
+# tracked ones: they live in the untracked per-surface home layer
+# `homes/web/cordis.patch.yml`. A checkout without that file mounts nothing but
+# fails to resolve the model at the first request.
 
 # ModSearch supplies real structured search results without an official key.
 # web_fetch continues to use the original anonymous HTTP provider.
@@ -48,28 +48,3 @@
 # The main-owner plan gate mounts the same native Schedule Host after setup.
 - id: schedule
   disabled: true
-- id: llm-pi-ai
-  name: "@deepseek-ai/dsh-llm-pi-ai"
-  config:
-    providers:
-      d1:
-        apiKeyEnv: D1_API_KEY
-        api: openai-completions
-        baseURL: https://d1api.xin/v1
-        models:
-          - id: deepseek-v4.1-flash-1017
-            name: deepseek-v4.1-flash-1017
-            input:
-              - text
-              - image
-            reasoningEfforts:
-              off: null
-              low: low
-              high: high
-              max: max
-- id: agent-default-model
-  name: "@deepseek-ai/dsh-agent-default-model"
-  config:
-    provider: d1
-    model: deepseek-v4.1-flash-1017
-    reasoningEffort: max
