@@ -14,8 +14,11 @@ import type { GroupService } from './groups.ts'
 import type {
   DeliveryMode, SessionCreateResult, SessionInfo, SessionMessage, SessionMessageEnvelope, SessionMessageSource, SessionSendResult,
 } from './types.ts'
-import { SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION } from './constants.ts'
-import { RELAY_SOURCE } from './context-bus.ts'
+import {
+  LEGACY_SESSION_ENVELOPE_SECTION, LEGACY_TURN_ENVELOPE_SECTION,
+  SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION,
+} from './constants.ts'
+import { LEGACY_RELAY_SOURCE, RELAY_SOURCE } from './context-bus.ts'
 import { DaybreakSentinelError } from './errors.ts'
 
 /** Minimal structural Session summary used by the list. */
@@ -480,7 +483,8 @@ function classifyMessage(
 ): { readonly source: SessionMessageSource; readonly envelope?: SessionMessageEnvelope } {
   if (role === 'assistant') return { source: 'assistant' }
   if (!isRecord(data) || !isRecord(data['source'])) return { source: 'human' }
-  if (data['source']['kind'] !== RELAY_SOURCE) return { source: 'human' }
+  const sourceKind = data['source']['kind']
+  if (sourceKind !== RELAY_SOURCE && sourceKind !== LEGACY_RELAY_SOURCE) return { source: 'human' }
   const envelope = envelopeFromSource(data['source'])
   return envelope === undefined
     ? { source: 'context' }
@@ -496,7 +500,11 @@ function envelopeFromSource(source: Readonly<Record<string, unknown>>): SessionM
   const sections = source['sections']
   if (!Array.isArray(sections)) return undefined
   for (const section of sections) {
-    if (!isRecord(section) || (section['name'] !== SESSION_ENVELOPE_SECTION && section['name'] !== TURN_ENVELOPE_SECTION)
+    const envelopeSections: readonly unknown[] = [
+      SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION,
+      LEGACY_SESSION_ENVELOPE_SECTION, LEGACY_TURN_ENVELOPE_SECTION,
+    ]
+    if (!isRecord(section) || !envelopeSections.includes(section['name'])
       || typeof section['text'] !== 'string') continue
     try {
       const parsed: unknown = JSON.parse(section['text'])

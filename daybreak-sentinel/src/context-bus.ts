@@ -49,8 +49,14 @@ declare module '@deepseek-ai/dsh-llm' {
 /** Source kind of every relay message: the wake-up and the merged snapshot. */
 export const RELAY_SOURCE = 'daybreak-sentinel-context-relay'
 
+/** Source kind written by releases before the Daybreak Sentinel rename. */
+export const LEGACY_RELAY_SOURCE = 'context-gate-context-relay'
+
 /** Section name the merged snapshot contributes. */
 export const RELAY_SECTION = 'daybreak-sentinel-context-relay'
+
+/** Section name written by releases before the rename. */
+export const LEGACY_RELAY_SECTION = 'context-gate-context-relay'
 
 /** Traffic defaults for kinds that do not declare their own. */
 export interface ContextDefaults {
@@ -803,7 +809,9 @@ export class ContextBus {
   private retireSnapshots(agent: ContextAgent): void {
     for (const seq of [...agent.session.surface.nodes]) {
       const event = agent.session.eventAt(seq)
-      if (event?.type !== 'user/message' || event.data.source.kind !== RELAY_SOURCE) continue
+      if (event?.type !== 'user/message') continue
+      const sourceKind = event.data.source.kind as string
+      if (sourceKind !== RELAY_SOURCE && sourceKind !== LEGACY_RELAY_SOURCE) continue
       agent.session.append('user/message', createUserMessage({
         content: [],
         source: { kind: RELAY_SOURCE, form: 'snapshot', sections: [] },
