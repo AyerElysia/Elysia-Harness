@@ -17,7 +17,7 @@ machine's install, or the desktop profile under the user's `.dsh` directory.
 | Path | Owns |
 |---|---|
 | `dsh/` | Vendored DSH source. Treat as a dependency: prefer adapting around it over patching it, and record any patch that is unavoidable. |
-| `<plugin>/` | Our packages at the repository root (`daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`). Each is a Cordis plugin with a `dsh.bundle.patch`, so it mounts and unmounts independently. |
+| `<plugin>/` | Our packages at the repository root (`daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`), each a git submodule pinned in `.gitmodules`. Clone with `--recurse-submodules`; each is a Cordis plugin with a `dsh.bundle.patch`, so it mounts and unmounts independently. |
 | `homes/web`, `homes/tui` | One harness home per surface. Profile definitions are tracked; sessions, logs, credentials, and installed plugin deps are not. |
 | `homes/shared` | Configuration both surfaces read, such as model providers. |
 | `docs/` | Architecture notes. `docs/architecture.md` is the current ElyH extension architecture: Tool Provider, Event Adapter, Service, Policy, and UI over the DSH base. It is not a session-level "conscious mind" design. Read it before adding a tool, channel ingress, context provider, or orchestration behavior. |
@@ -117,6 +117,7 @@ Non-negotiable invariants from that spec:
   `build`, and `bundle` (when it has a client).
 
 ```powershell
+git submodule update --init --recursive
 cd <name>
 pnpm install        # when dependencies changed
 pnpm run typecheck

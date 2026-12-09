@@ -1,0 +1,16 @@
+[submodule "daybreak-sentinel"]
+	path = daybreak-sentinel
+	url = https://github.com/TriSeTide/dsh-daybreak-sentinel.git
+	branch = main
+[submodule "flawless-ego"]
+	path = flawless-ego
+	url = https://github.com/TriSeTide/dsh-flawless-ego.git
+	branch = main
+[submodule "hoarding-calico"]
+	path = hoarding-calico
+	url = https://github.com/TriSeTide/dsh-hoarding-calico.git
+	branch = main
+[submodule "relentless-sword"]
+	path = relentless-sword
+	url = https://github.com/TriSeTide/dsh-relentless-sword.git
+	branch = main

@@ -15,6 +15,10 @@ homes/               Two harness homes. web/ and tui/ mount different bundles an
                      keep separate session histories; both read model providers
                      from shared/.
 archive/             Frozen material: v1 plugins, Breeze services, benchmarks.
+
+The four plugin directories are git submodules pinned in `.gitmodules`. Clone
+with `git clone --recurse-submodules`, or after a normal clone run
+`git submodule update --init --recursive`.
 ```
 
 `dsh/` is a dependency, not the subject. Keeping the source in one folder means an
