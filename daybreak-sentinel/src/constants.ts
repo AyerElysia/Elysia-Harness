@@ -33,8 +33,6 @@ export const SESSION_MESSAGE_SOURCE = 'daybreak-sentinel.session'
 
 /** Message-source section carrying one cross-session envelope as JSON. */
 export const SESSION_ENVELOPE_SECTION = 'daybreak-sentinel-session-envelope'
-/** Session-envelope section written before the Daybreak Sentinel rename. */
-export const LEGACY_SESSION_ENVELOPE_SECTION = 'context-gate-session-envelope'
 
 /** Kind written into a subscriber queue for one completed source turn message. */
 export const TURN_MESSAGE_KIND = 'agent.turn.message'
@@ -44,8 +42,6 @@ export const TURN_MESSAGE_SOURCE = 'daybreak-sentinel.turn'
 
 /** Message-source section carrying one turn envelope as JSON. */
 export const TURN_ENVELOPE_SECTION = 'daybreak-sentinel-turn-envelope'
-/** Turn-envelope section written before the Daybreak Sentinel rename. */
-export const LEGACY_TURN_ENVELOPE_SECTION = 'context-gate-turn-envelope'
 
 /** Kind prefix of a generated custom event; the suffix is the sanitized rule id. */
 export const RULE_KIND_PREFIX = 'agent.script.'

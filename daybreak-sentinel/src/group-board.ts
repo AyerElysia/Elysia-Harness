@@ -15,11 +15,8 @@ import type {
   GroupBoardEntryDetail, GroupBoardEntryKind, GroupBoardFlow, GroupBoardJson, GroupBoardPeer,
   GroupBoardSchedule, GroupBoardTrigger, GroupBoardTriggerSubscription,
 } from './group-board-types.ts'
-import {
-  ABSENCE_EVENT_KIND, LEGACY_SESSION_ENVELOPE_SECTION, LEGACY_TURN_ENVELOPE_SECTION,
-  RULE_KIND_PREFIX, SESSION_ENVELOPE_SECTION, TIMER_EVENT_KIND, TURN_ENVELOPE_SECTION,
-} from './constants.ts'
-import { LEGACY_RELAY_SECTION, LEGACY_RELAY_SOURCE, RELAY_SECTION, RELAY_SOURCE } from './context-bus.ts'
+import { ABSENCE_EVENT_KIND, RULE_KIND_PREFIX, SESSION_ENVELOPE_SECTION, TIMER_EVENT_KIND, TURN_ENVELOPE_SECTION } from './constants.ts'
+import { RELAY_SECTION, RELAY_SOURCE } from './context-bus.ts'
 import { ruleKind } from './rules.ts'
 import { DaybreakSentinelError } from './errors.ts'
 import type { TimerSchedule } from './types.ts'
@@ -1004,7 +1001,7 @@ function classifyUserMessage(data: unknown): {
   if (!isRecord(data) || !isRecord(data['source'])) return { kind: 'human-input' }
   const source = data['source']
   const sourceKind = source['kind']
-  if (sourceKind === RELAY_SOURCE || sourceKind === LEGACY_RELAY_SOURCE) {
+  if (sourceKind === RELAY_SOURCE) {
     const links = envelopesFromSource(source)
     const first = links[0]
     if (first === undefined) {
@@ -1038,11 +1035,9 @@ function relayContextKind(source: Readonly<Record<string, unknown>>): string | u
   if (!Array.isArray(sections)) return undefined
   for (const section of sections) {
     if (!isRecord(section) || typeof section['name'] !== 'string') continue
-    for (const relaySection of [RELAY_SECTION, LEGACY_RELAY_SECTION]) {
-      const prefix = relaySection + ':'
-      if (section['name'].startsWith(prefix) && section['name'].length > prefix.length) {
-        return section['name'].slice(prefix.length)
-      }
+    const prefix = RELAY_SECTION + ':'
+    if (section['name'].startsWith(prefix) && section['name'].length > prefix.length) {
+      return section['name'].slice(prefix.length)
     }
   }
   return undefined
@@ -1054,11 +1049,7 @@ function envelopesFromSource(source: Readonly<Record<string, unknown>>): readonl
   if (!Array.isArray(sections)) return []
   const links: InboundLink[] = []
   for (const section of sections) {
-    const envelopeSections: readonly unknown[] = [
-      SESSION_ENVELOPE_SECTION, TURN_ENVELOPE_SECTION,
-      LEGACY_SESSION_ENVELOPE_SECTION, LEGACY_TURN_ENVELOPE_SECTION,
-    ]
-    if (!isRecord(section) || !envelopeSections.includes(section['name'])
+    if (!isRecord(section) || (section['name'] !== SESSION_ENVELOPE_SECTION && section['name'] !== TURN_ENVELOPE_SECTION)
       || typeof section['text'] !== 'string') continue
     const parsed = parseJsonObject(section['text'])
     if (parsed === undefined) continue
@@ -1071,9 +1062,7 @@ function envelopesFromSource(source: Readonly<Record<string, unknown>>): readonl
     const senderTitle = parsed['senderTitle']
     const replyTo = parsed['replyTo']
     const turn = parsed['turn']
-    const kind = parsed['kind'] === 'turn'
-      || section['name'] === TURN_ENVELOPE_SECTION
-      || section['name'] === LEGACY_TURN_ENVELOPE_SECTION ? 'turn' as const : undefined
+    const kind = parsed['kind'] === 'turn' || section['name'] === TURN_ENVELOPE_SECTION ? 'turn' as const : undefined
     links.push({
       envelope: {
         ...(kind === undefined ? {} : { kind }),
