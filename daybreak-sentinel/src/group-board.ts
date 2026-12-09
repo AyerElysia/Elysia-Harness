@@ -25,7 +25,7 @@ import type { TimerSchedule } from './types.ts'
 export const BOARD_ENTRY_LIMIT = 100
 
 /** Session events read for one column snapshot. */
-export const BOARD_EVENT_WINDOW = 240
+export const BOARD_EVENT_WINDOW = 10_000
 
 /** Session events read for one older page or detail rebuild. */
 export const BOARD_PAGE_EVENT_WINDOW = 1_000
