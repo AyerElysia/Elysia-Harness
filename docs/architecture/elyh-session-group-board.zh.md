@@ -2,7 +2,7 @@
 
 > 状态：2026-12-02 决策固化。会话群组是全局集合，会话群组看板是 ElyH 侧栏的宿主级页面；本文定义看板的数据模型、条目、数据流、API、刷新与非目标。
 >
-> 会话群组本身见 [ElyH 会话群组](elyh-session-groups.zh.md)；插件契约见 [Daybreak Sentinel 插件](../plugins/daybreak-sentinel.zh.md)。
+> 会话群组本身见 [ElyH 会话群组](elyh-session-groups.zh.md)；插件契约见 [Daybreak Sentinel 插件](../daybreak-sentinel.zh.md)。
 
 ## 1. 定位
 

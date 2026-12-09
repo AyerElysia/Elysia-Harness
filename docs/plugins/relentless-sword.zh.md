@@ -1,7 +1,7 @@
 # @elysium/relentless-sword
 
 > 状态：当前启用。本文是工具面插件的正式文档；包级快速说明见
-> [`plugins/relentless-sword/README.md`](../../plugins/relentless-sword/README.md)。
+> [`relentless-sword/README.md`](../../relentless-sword/README.md)。
 
 ## 1. 身份
 
@@ -10,7 +10,7 @@
 | 显示名 | Elysium/Relentless-Sword（无烬之剑） |
 | 包名 | `@elysium/relentless-sword` |
 | 插件 id | `relentless-sword` |
-| 目录 | `plugins/relentless-sword/` |
+| 目录 | `relentless-sword/` |
 | Host + Web | 是 |
 | 管理插件 | 无 |
 | standalone | 否 |
@@ -150,7 +150,7 @@ updatedAt
 ## 8. 测试
 
 ```powershell
-cd plugins/relentless-sword
+cd relentless-sword
 pnpm run typecheck
 pnpm test
 pnpm run build

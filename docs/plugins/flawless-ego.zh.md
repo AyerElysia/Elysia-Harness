@@ -1,7 +1,7 @@
 # @elysium/flawless-ego
 
 > 状态：当前启用。本文是预设管理插件的正式文档；包级说明见
-> [`plugins/flawless-ego/README.md`](../../plugins/flawless-ego/README.md)。
+> [`flawless-ego/README.md`](../../flawless-ego/README.md)。
 
 ## 1. 身份
 
@@ -10,7 +10,7 @@
 | 显示名 | Elysium/Flawless-Ego（无瑕之人） |
 | 包名 | `@elysium/flawless-ego` |
 | 插件 id | `flawless-ego` |
-| 目录 | `plugins/flawless-ego/` |
+| 目录 | `flawless-ego/` |
 | Host + Web | 是 |
 | 管理插件 | 无 |
 | standalone | 否 |
@@ -72,7 +72,7 @@ Relentless-Sword    负责当前会话的可见性、静态锁定和执行门禁
 ## 8. 测试
 
 ```powershell
-cd plugins/flawless-ego
+cd flawless-ego
 pnpm run typecheck
 pnpm test
 pnpm run build

@@ -6,7 +6,7 @@ Flawless-Ego manages the Agent preset roster: it creates, lists, and deletes
 presets that reference prompt files on disk, and it selects the tool group each
 preset composes.
 
-Its contract lives in [`docs/plugins/flawless-ego.zh.md`](../../docs/plugins/flawless-ego.zh.md). A managed preset is the prompt files it
+Its contract lives in [`docs/flawless-ego.zh.md`](../docs/flawless-ego.zh.md). A managed preset is the prompt files it
 names, the normal time context, the tool group the operator configured, and the
 fixed compaction group. The manager never creates or switches a session.
 
@@ -352,8 +352,8 @@ selection order is render order.
 ## Develop
 
 ```sh
-cd plugins/flawless-ego
-pnpm install          # one project-local workspace; `link:` deps reach ../../dsh
+cd flawless-ego
+pnpm install          # one project-local workspace; `link:` deps reach ../dsh
 pnpm test             # vitest, 82 specs
 pnpm run typecheck    # tsc --noEmit
 pnpm run build        # emits lib/host/
@@ -378,7 +378,7 @@ The profile owns the dependency edge and the bundle row:
 ```json
 {
   "dependencies": {
-    "@elysium/flawless-ego": "link:../../../../plugins/flawless-ego"
+    "@elysium/flawless-ego": "link:../../../../flawless-ego"
   },
   "dsh": {
     "profile": {
@@ -389,7 +389,7 @@ The profile owns the dependency edge and the bundle row:
 ```
 
 Then run `pnpm install` in the profile directory, and build the browser half once
-inside the package (`cd plugins/flawless-ego && pnpm run bundle`) so
+inside the package (`cd flawless-ego && pnpm run bundle`) so
 `lib/client.js` exists — the package is its own workspace root, so the profile
 cannot filter it. The Host row comes from this package's `cordis.patch.yml`,
 which uses the `flawless-ego` state directory; the old `preset-manager`

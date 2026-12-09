@@ -142,4 +142,4 @@ preset
 - 预设删除后无残留文件、监听器或 row；
 - 不影响当前已存在 Session 的 preset/header。
 
-当前实现细节以 `plugins/flawless-ego/README.md` 和源码为准。
+当前实现细节以 `flawless-ego/README.md` 和源码为准。

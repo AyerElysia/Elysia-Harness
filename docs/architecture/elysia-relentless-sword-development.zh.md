@@ -74,7 +74,7 @@
 ### 第 1 步：新包骨架
 
 ```text
-plugins/relentless-sword/
+relentless-sword/
   package.json
   cordis.patch.yml
   src/index.ts

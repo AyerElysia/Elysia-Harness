@@ -7,7 +7,7 @@ gates custom-preset static tools, mounts managed extension suites, and renders
 the tool panel, the tool-editing-mode capsule, and the two model-facing session
 tool controls.
 
-Its contract lives in [`docs/plugins/relentless-sword.zh.md`](../../docs/plugins/relentless-sword.zh.md).
+Its contract lives in [`docs/relentless-sword.zh.md`](../docs/relentless-sword.zh.md).
 Context events are owned by `@elysium/daybreak-sentinel`, not by this plugin:
 subscriptions, durable queues, batched injection, and the injection log belong
 there.
@@ -89,7 +89,7 @@ Do not register context kinds or queues in Relentless-Sword.
 ## Verification
 
 ```powershell
-cd plugins/relentless-sword
+cd relentless-sword
 pnpm install
 pnpm run typecheck
 pnpm test
@@ -97,4 +97,4 @@ pnpm run build
 pnpm run bundle
 ```
 
-The tests mount the real DSH tool registry and Agent scope through the AgentLoop testkit. Context tests live in `plugins/daybreak-sentinel/tests`.
+The tests mount the real DSH tool registry and Agent scope through the AgentLoop testkit. Context tests live in `daybreak-sentinel/tests`.

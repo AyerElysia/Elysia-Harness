@@ -1,7 +1,7 @@
 # Hoarding-Calico 统一入站插件调研
 
 > 状态：2026-12-04。调研完成，代码未实现；本文是 `@elysium/hoarding-calico` 的调研记录，插件契约见
-> [`docs/plugins/hoarding-calico.zh.md`](../plugins/hoarding-calico.zh.md)。
+> [`docs/hoarding-calico.zh.md`](../hoarding-calico.zh.md)。
 
 ## 1. 调研范围
 
@@ -11,23 +11,23 @@
 - [`docs/architecture/elyh-plugin-spec.zh.md`](../architecture/elyh-plugin-spec.zh.md)
 - [`docs/architecture/elyh-daybreak-sentinel.zh.md`](../architecture/elyh-daybreak-sentinel.zh.md)
 - [`docs/plugins/README.md`](../plugins/README.md)
-- [`docs/plugins/hoarding-calico.zh.md`](../plugins/hoarding-calico.zh.md)
-- [`docs/plugins/daybreak-sentinel.zh.md`](../plugins/daybreak-sentinel.zh.md)
-- [`plugins/daybreak-sentinel/src/service.ts`](../../plugins/daybreak-sentinel/src/service.ts)、`types.ts`、`context-bus.ts`、`client/index.ts`
+- [`docs/hoarding-calico.zh.md`](../hoarding-calico.zh.md)
+- [`docs/daybreak-sentinel.zh.md`](../daybreak-sentinel.zh.md)
+- [`daybreak-sentinel/src/service.ts`](../../daybreak-sentinel/src/service.ts)、`types.ts`、`context-bus.ts`、`client/index.ts`
 - [`dsh/docs/subsystems/credentials.zh.md`](../../dsh/docs/subsystems/credentials.zh.md)
-- `plugins/_archive-elysium-v1/` 下的 `qq-napcat`、`kook-bot`、`feishu-app`
+- `archive/_archive-elysium-v1/` 下的 `qq-napcat`、`kook-bot`、`feishu-app`
 
 ## 2. 当前状态
 
-1. `@elysium/hoarding-calico` 目前只有规划文档，没有 `plugins/hoarding-calico/` 代码；当前 Web profile 只挂载
+1. `@elysium/hoarding-calico` 目前只有规划文档，没有 `hoarding-calico/` 代码；当前 Web profile 只挂载
    `@elysium/relentless-sword`、`@elysium/daybreak-sentinel`、`@elysium/flawless-ego`。
 2. Daybreak Sentinel 是现成的上下文事件 manager：
    - `registerContextKind(registration): () => void`
    - `publish(input): Promise<PublishReceipt>`
-   - 类型定义见 [`plugins/daybreak-sentinel/src/types.ts`](../../plugins/daybreak-sentinel/src/types.ts#L162-L196)、[`plugins/daybreak-sentinel/src/types.ts`](../../plugins/daybreak-sentinel/src/types.ts#L268-L285)。
+   - 类型定义见 [`daybreak-sentinel/src/types.ts`](../../daybreak-sentinel/src/types.ts#L162-L196)、[`daybreak-sentinel/src/types.ts`](../../daybreak-sentinel/src/types.ts#L268-L285)。
 3. Daybreak Sentinel 的 `事件 | 定时 | 日志` 视图只对属于 ElyH 会话群组的会话显示，见
-   [`plugins/daybreak-sentinel/src/client/index.ts`](../../plugins/daybreak-sentinel/src/client/index.ts#L150-L183)
-   和 [`plugins/daybreak-sentinel/src/client/session-state.ts`](../../plugins/daybreak-sentinel/src/client/session-state.ts)。
+   [`daybreak-sentinel/src/client/index.ts`](../../daybreak-sentinel/src/client/index.ts#L150-L183)
+   和 [`daybreak-sentinel/src/client/session-state.ts`](../../daybreak-sentinel/src/client/session-state.ts)。
 4. Daybreak Sentinel 的 `publish()` 不读取订阅者的 `params` 回传给源插件；`params` 由每个会话的订阅记录保存。
    因此 managed 模式下源插件无法按订阅者做账号/会话过滤。当前只有 standalone 插件自己的订阅路由能做过滤。
 5. Daybreak Sentinel 的 `publishDelivery` 是全局设置，默认 `direct`；`direct` 路径不经过队列 dedupe，
@@ -43,9 +43,9 @@
 
 | 旧插件 | 已有能力 | 主要缺口 |
 |---|---|---|
-| [`qq-napcat`](../../plugins/_archive-elysium-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 Daybreak Sentinel、无设置页 |
-| [`kook-bot`](../../plugins/_archive-elysium-v1/kook-bot/src/gateway.ts) | Gateway HELLO/PING/PONG/RECONNECT/RESUME、文字/KMarkdown/图片、REST 发送 | 无统一订阅、无多账号、无设置页 |
-| [`feishu-app`](../../plugins/_archive-elysium-v1/feishu-app/src/link.ts) | 飞书长连接、p2p/群文字、tenant token | 从 Elysium 的 `Data/feishu-sdk` 路径加载 SDK、无图片、无统一配置 |
+| [`qq-napcat`](../../archive/_archive-elysium-v1/qq-napcat/src/link.ts) | OneBot 反向/正向 WebSocket、私聊/群聊文字、回执、文本回复 | 无图片/附件、无二维码、无多账号、无 Daybreak Sentinel、无设置页 |
+| [`kook-bot`](../../archive/_archive-elysium-v1/kook-bot/src/gateway.ts) | Gateway HELLO/PING/PONG/RECONNECT/RESUME、文字/KMarkdown/图片、REST 发送 | 无统一订阅、无多账号、无设置页 |
+| [`feishu-app`](../../archive/_archive-elysium-v1/feishu-app/src/link.ts) | 飞书长连接、p2p/群文字、tenant token | 从 Elysium 的 `Data/feishu-sdk` 路径加载 SDK、无图片、无统一配置 |
 
 三个旧插件都从 Elysium 的 TOML 配置读取账号；每平台最多一个账号；没有统一事件模型；
 没有 standalone 订阅编辑器；没有二维码登录；没有 managed/standalone 双模式。

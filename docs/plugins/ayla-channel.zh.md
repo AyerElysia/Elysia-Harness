@@ -10,7 +10,7 @@
 |---|---|
 | 包名 | `@elysium/ayla-channel` |
 | 插件 id | `elysia-ayla-channel` |
-| 目录 | `plugins/ayla-channel/` |
+| 目录 | `ayla-channel/` |
 | 角色 | Event Source + Tool Provider + 出站 Sender |
 | 管理插件 | `@elysium/daybreak-sentinel`（`managedBy = 'daybreakSentinel'`） |
 | standalone | 是 |
@@ -46,7 +46,7 @@
 ## 3. 包内结构
 
 ```text
-plugins/ayla-channel/
+ayla-channel/
 ├── package.json          # @elysium/ayla-channel，dsh.bundle.patch → cordis.patch.yml
 ├── cordis.patch.yml      # 一条 row：id elysia-ayla-channel
 ├── tsconfig.json
@@ -258,7 +258,7 @@ ctx.inject(['relentlessSword'], scope => {
 
 ## 11. 边界与迁移
 
-- **不迁移旧数据**：`ayla-app` 已归档到 `plugins/_archive-elysium-v1/ayla-app`，
+- **不迁移旧数据**：`ayla-app` 已归档到 `archive/_archive-elysium-v1/ayla-app`，
   其 REST 工具面（20 个）作废。新的工具面只有两个。
 - **不复用旧凭据**：旧插件把 refresh token 存在 `$DSH_HOME/ayla-app/refresh.json`；
   新插件用 CLI 的 session，路径不同，需重新登录一次。

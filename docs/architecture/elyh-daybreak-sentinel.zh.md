@@ -5,8 +5,8 @@
 > `Event-Scripts` 和 `Session-Communication` 已合并进本插件，不再是独立包。
 > Daybreak Sentinel 同时拥有会话群组、宿主级会话群组看板、Session 工具和会话创建。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)。
-> 包内实现见 [`plugins/daybreak-sentinel/README.md`](../../plugins/daybreak-sentinel/README.md)。
-> 每插件契约见 [`docs/plugins/daybreak-sentinel.zh.md`](../plugins/daybreak-sentinel.zh.md)。
+> 包内实现见 [`daybreak-sentinel/README.md`](../../daybreak-sentinel/README.md)。
+> 每插件契约见 [`docs/daybreak-sentinel.zh.md`](../daybreak-sentinel.zh.md)。
 
 ## 1. 三层事件模型
 

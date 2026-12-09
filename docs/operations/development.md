@@ -6,7 +6,7 @@
 
 Spark 当前使用 Node `v22.20.0` 和 pnpm `11.28.5`；pnpm 版本与 `dsh/package.json` 的 `packageManager` 一致。工具位于 `/home/ayerelysia/.local/share/node-v22/bin`。
 
-插件位于 `plugins/*`，不在 DSH 默认测试范围内。使用专用配置：
+插件位于仓库根目录的 `<plugin>/`，不在 DSH 默认测试范围内。使用专用配置：
 
 ```sh
 cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh
@@ -14,7 +14,7 @@ export PATH=/home/ayerelysia/.local/share/node-v22/bin:/usr/local/bin:/usr/bin:/
 pnpm exec vitest run --config vitest.elysia.config.ts --maxWorkers=1 --no-file-parallelism
 ```
 
-只检查某个插件时，在命令末尾追加其路径，例如 `../plugins/conscious-mind/tests`。配置发现 `../plugins/*/tests/**/*.spec.ts`；不能把零测试收集当作通过。定向单元测试只验证对应契约，不代替真实模型、平台投递、重启恢复或完整构建验收。
+只检查某个插件时，在命令末尾追加其路径，例如 `../<plugin>/tests`。配置发现 `../*/tests/**/*.spec.ts`；不能把零测试收集当作通过。定向单元测试只验证对应契约，不代替真实模型、平台投递、重启恢复或完整构建验收。
 
 ## 改动边界
 

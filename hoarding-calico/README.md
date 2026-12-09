@@ -82,4 +82,4 @@ Every message starts with a source line and a copyable reply target:
 - NapCat WebUI API varies by version; one-click/discovery falls back to manual
   OneBot settings.
 
-Per-plugin contract: [`docs/plugins/hoarding-calico.zh.md`](../../docs/plugins/hoarding-calico.zh.md).
+Per-plugin contract: [`docs/hoarding-calico.zh.md`](../docs/hoarding-calico.zh.md).

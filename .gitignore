@@ -12,7 +12,10 @@
 # Reproducible from dsh/pnpm-lock.yaml plus a build.
 **/node_modules/
 dsh/**/lib/
-plugins/*/lib/
+/daybreak-sentinel/lib/
+/flawless-ego/lib/
+/hoarding-calico/lib/
+/relentless-sword/lib/
 **/*.tsbuildinfo
 **/.pnpm-store/
 **/.cache/
@@ -23,7 +26,10 @@ dsh/.dsh-report/
 # The plugins are importers in dsh/pnpm-lock.yaml, so that workspace lockfile
 # already pins them. One written inside a plugin is the leftover of running
 # `pnpm install` in the wrong directory, not a second source of truth.
-plugins/*/pnpm-lock.yaml
+/daybreak-sentinel/pnpm-lock.yaml
+/flawless-ego/pnpm-lock.yaml
+/hoarding-calico/pnpm-lock.yaml
+/relentless-sword/pnpm-lock.yaml
 
 # ── Per-surface harness homes ───────────────────────────────────────────────
 # Everything a surface writes at runtime.
@@ -110,8 +116,6 @@ data/elysia/
 *.orig
 *.bak
 # Local staged copies used by subconscious refactor verification.
-plugins/subconscious-intake-check/
-plugins/subconscious-tools-work/
 
 tmp/
 .DS_Store
@@ -222,4 +226,4 @@ homes/*/capability-core/
 homes/*/capability-host/
 homes/*/preset-manager/
 # Local profile backups kept by the archived v1 package.
-plugins/_archive-elysium-v1/_profile-backups/
+archive/_archive-elysium-v1/_profile-backups/

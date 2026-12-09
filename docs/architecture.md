@@ -3,7 +3,7 @@
 > 状态：2026-11-26。本文是当前架构的唯一总览。
 >
 > 旧文档中“主意识插件”“潜意识插件”“capability-core/capability-panel”的写法已经过时；旧代码已归档到
-> [`plugins/_archive-elysium-v1/`](../plugins/_archive-elysium-v1/README.md)。旧文只作为迁移参考，不再定义当前实现。
+> [`archive/_archive-elysium-v1/`](../archive/_archive-elysium-v1/README.md)。旧文只作为迁移参考，不再定义当前实现。
 >
 > 相关文档：
 > [插件开发规范](architecture/elyh-plugin-spec.zh.md) ·

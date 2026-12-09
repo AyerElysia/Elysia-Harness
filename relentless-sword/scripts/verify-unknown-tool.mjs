@@ -1,7 +1,7 @@
 /**
  * Acceptance probe for the special-tool face.
  *
- * Run from plugins/relentless-sword:
+ * Run from relentless-sword:
  *   node scripts/verify-unknown-tool.mjs
  *
  * Checks:

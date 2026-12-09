@@ -3,7 +3,7 @@
 > 状态：2026-12-02；事件 envelope、订阅、队列、注入、日志、时间引擎、自定义事件规则、三视图、全局会话群组、Session 工具、会话创建和宿主级会话群组看板。
 >
 > 本文是 Daybreak Sentinel 的正式契约；包级快速说明见
-> [`plugins/daybreak-sentinel/README.md`](../../plugins/daybreak-sentinel/README.md)。
+> [`daybreak-sentinel/README.md`](../../daybreak-sentinel/README.md)。
 
 ## 1. 身份
 
@@ -12,7 +12,7 @@
 | 显示名 | Elysium/Daybreak-Sentinel（黎明之哨） |
 | 包名 | `@elysium/daybreak-sentinel` |
 | 插件 id | `daybreak-sentinel` |
-| 目录 | `plugins/daybreak-sentinel/` |
+| 目录 | `daybreak-sentinel/` |
 | Host + Web | 是 |
 | 角色 | 上下文事件 manager + 时间引擎 + 自定义事件引擎 + 会话工具 + 会话群组与看板 |
 | 管理插件 | 自身 |
@@ -496,7 +496,7 @@ Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage
 ## 16. 测试
 
 ```powershell
-cd plugins/daybreak-sentinel
+cd daybreak-sentinel
 pnpm run typecheck
 pnpm test
 pnpm run build

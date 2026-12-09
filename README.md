@@ -6,11 +6,15 @@ Elysia's harness work: a vendored [DeepSeek-Harness](https://github.com/deepseek
 ## Layout
 
 ```text
-dsh/        DSH 0.2.1-rc.2, unmodified. A plain folder, not a submodule.
-plugins/    Five packages: a conscious mind, text delivery, four channels, a
-            request archive. Each mounts as a bundle and unmounts on its own.
-homes/      Two harness homes. web/ and tui/ mount different bundles and keep
-            separate session histories; both read model providers from shared/.
+dsh/                 DSH 0.2.2-rc.5, unmodified. A plain folder, not a submodule.
+daybreak-sentinel/   Context events, subscriptions, time engine, session groups.
+flawless-ego/        Agent preset management.
+hoarding-calico/     Feishu / KOOK / QQ(NapCat) inbound messages and replies.
+relentless-sword/    Session tool face and orchestration-mode panel.
+homes/               Two harness homes. web/ and tui/ mount different bundles and
+                     keep separate session histories; both read model providers
+                     from shared/.
+archive/             Frozen material: v1 plugins, Breeze services, benchmarks.
 ```
 
 `dsh/` is a dependency, not the subject. Keeping the source in one folder means an

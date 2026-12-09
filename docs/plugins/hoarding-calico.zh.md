@@ -12,7 +12,7 @@
 | 显示名 | Elysium/Hoarding-Calico（掠集之兽） |
 | 包名 | `@elysium/hoarding-calico` |
 | 插件 id | `hoarding-calico` |
-| 目录 | `plugins/hoarding-calico/` |
+| 目录 | `hoarding-calico/` |
 | 平台 | QQ（NapCat）/ KOOK / 飞书 |
 | 角色 | Event Source + 统一回复 Tool Provider + 设置页 |
 | 管理插件 | `@elysium/daybreak-sentinel` |

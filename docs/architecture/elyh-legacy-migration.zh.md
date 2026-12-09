@@ -1,6 +1,6 @@
 # 旧实现迁移映射
 
-> 状态：2026-11-26。`plugins/_archive-elysium-v1/` 中的旧实现已不参与当前 profile 挂载。
+> 状态：2026-11-26。`archive/_archive-elysium-v1/` 中的旧实现已不参与当前 profile 挂载。
 > 本文把旧包拆成当前扩展架构中的 Tool / Event / Service / UI 角色，避免再次把旧包当作“主意识插件”或“潜意识插件”。
 
 ## 1. 迁移原则
@@ -146,7 +146,7 @@ Orchestration       工具面、Daybreak Sentinel、预设组合
 ## 4. 迁移后的目标包形状
 
 ```text
-plugins/
+<repository root>/
   channel-<name>/          Event Source + Channel Sender
   session-communication/   session_* Tools + Store Service
   voice-<name>/            Voice Event + TTS/ASR Service

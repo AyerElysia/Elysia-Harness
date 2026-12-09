@@ -1,7 +1,7 @@
 /**
  * Architecture probe for RelentlessSword-managed non-global tools.
  *
- * Run from plugins/relentless-sword:
+ * Run from relentless-sword:
  *   node scripts/architecture-probe.mjs
  *
  * It uses the real DSH tool registry and testkit, mounts three ordinary tool
@@ -48,10 +48,10 @@ const second = await harness.create(SessionId('probe-two'), { provider: 'mock', 
 
 const toolFs = await import('@deepseek-ai/dsh-tool-fs')
 const marketTools = await import(new URL(
-  '../../../dsh/packages/boot/plugin-market/lib/types/tools.js', import.meta.url,
+  '../dsh/packages/boot/plugin-market/lib/types/tools.js', import.meta.url,
 ).href)
 const managerTools = await import(new URL(
-  '../../../dsh/packages/boot/plugin-manager/lib/types/tools.js', import.meta.url,
+  '../dsh/packages/boot/plugin-manager/lib/types/tools.js', import.meta.url,
 ).href)
 
 const mounted = []

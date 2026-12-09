@@ -24,7 +24,7 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | `E:\Elysium-AyerElysia\Elysium\Elysium-Harness` |
-| 插件目录 | `plugins/hoarding-calico/` |
+| 插件目录 | `hoarding-calico/` |
 | Web profile | `homes/web/profiles/web` |
 | 启动命令 | 按项目现有 Web 启动方式；确认当前 GUI 地址 |
 | Daybreak Sentinel | 已挂载 |
@@ -189,7 +189,7 @@
 
 ## 6. 构建与测试门禁
 
-在 `plugins/hoarding-calico` 执行：
+在 `hoarding-calico` 执行：
 
 ```powershell
 pnpm install

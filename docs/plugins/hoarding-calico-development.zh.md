@@ -46,7 +46,7 @@
 ## 3. 包布局
 
 ```text
-plugins/hoarding-calico/
+hoarding-calico/
   package.json
   cordis.patch.yml
   tsconfig.json

@@ -1,9 +1,9 @@
 # ElyH 插件开发规范（v3.2）
 
 > 状态：2026-11-28。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
-> `plugins/_archive-elysium-v1/`，只作为迁移参考。
+> `archive/_archive-elysium-v1/`，只作为迁移参考。
 >
-> 本文是今后 `plugins/*` 的模板与验收基线。与本文冲突时，以本文为准。
+> 本文是今后 根目录下各插件包的模板与验收基线。与本文冲突时，以本文为准。
 > 架构总览见 [ElyH 扩展能力架构](../architecture.md)，组件展开见
 > [ElyH 扩展组件架构](elyh-plugin-architecture.zh.md)，旧实现拆分见
 > [旧实现迁移映射](elyh-legacy-migration.zh.md)，每插件文档见
@@ -15,7 +15,7 @@
 
 ## 1. 适用范围
 
-适用于本仓库新增或重构的 `plugins/*` 插件，不适用于 `dsh/` 内的上游包。
+适用于本仓库新增或重构的根目录插件包，不适用于 `dsh/` 内的上游包。
 
 一个插件至少满足：
 
@@ -61,16 +61,16 @@
 显示名：Elysium/<Character>-<Signet>
 包名：@elysium/<character>-<signet>
 插件 id：<character>-<signet>
-目录：plugins/<character>-<signet>/
+目录：<character>-<signet>/（仓库根目录）
 ```
 
 示例：
 
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
-| **Elysium/Relentless-Sword** | `@elysium/relentless-sword` / `relentless-sword` | `plugins/relentless-sword/` | 工具面 / 门禁 |
-| **Elysium/Daybreak-Sentinel** | `@elysium/daybreak-sentinel` / `daybreak-sentinel` | `plugins/daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
-| **Elysium/Flawless-Ego** | `@elysium/flawless-ego` / `flawless-ego` | `plugins/flawless-ego/` | 预设管理 |
+| **Elysium/Relentless-Sword** | `@elysium/relentless-sword` / `relentless-sword` | `relentless-sword/` | 工具面 / 门禁 |
+| **Elysium/Daybreak-Sentinel** | `@elysium/daybreak-sentinel` / `daybreak-sentinel` | `daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
+| **Elysium/Flawless-Ego** | `@elysium/flawless-ego` / `flawless-ego` | `flawless-ego/` | 预设管理 |
 
 规则的边界：
 
@@ -86,7 +86,7 @@
 中文名：无瑕之人
 包名：@elysium/flawless-ego
 插件 id：flawless-ego
-目录：plugins/flawless-ego/
+目录：flawless-ego/
 ```
 
 它保留预设管理职责，但**不再提供“为模型全局注入预设管理工具”开关**。
@@ -169,7 +169,7 @@ standalone / managed
 ## 3. 目录模板
 
 ```text
-plugins/<name>/
+<name>/（仓库根目录）
   package.json
   cordis.patch.yml
   README.md
@@ -495,7 +495,7 @@ Event Adapter 只做适配，不拥有 Agent 生命周期：
 Official identity：Relentless Sword
 English package：@elysium/relentless-sword
 Plugin id：relentless-sword
-目录：plugins/relentless-sword/
+目录：relentless-sword/
 ```
 
 官方英文写法是 **Relentless Sword**；显示名使用 **Elysium/Relentless-Sword**，包名使用小写 `@elysium/relentless-sword`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。

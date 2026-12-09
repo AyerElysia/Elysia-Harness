@@ -1,5 +1,5 @@
 # Local web profile patch.
-# The archived v1 ElyH feature plugins under plugins/_archive-elysium-v1 stay
+# The archived v1 ElyH feature plugins under archive/_archive-elysium-v1 stay
 # unmounted. The current ElyH plugins are mounted by their own bundles:
 # Elysium/Relentless-Sword owns the session tool face, Elysium/Daybreak-Sentinel owns
 # context events, and Elysium/Flawless-Ego owns preset management. They have
