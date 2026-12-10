@@ -168,6 +168,8 @@ standalone / managed
 
 “规划”“当前启用”“归档”必须与实际代码状态一致。不能把未实现的能力写成已经可用。
 
+每个插件 README 使用统一章节顺序：这个插件是什么 / 用途 / 优势 / 功能 / 环境要求 / 安装 / 配置 / 使用 / 数据与权限 / 开发 / English / License；`README.en.md` 按 What this plugin is / Use cases / Advantages / Features / Requirements / Installation / Configuration / Usage / Data and permissions / Development / 中文 / License 对应。
+
 ## 3. 目录模板
 
 ```text
@@ -175,9 +177,11 @@ standalone / managed
   package.json
   cordis.patch.yml
   README.md
+  README.en.md
   tsconfig.json
   tsconfig.build.json
   tsdown.config.ts          # 仅当有 dsh.client
+  build/                    # vendored 客户端打包预设（有 dsh.client 时）
   vitest.config.ts
   src/
     index.ts                # Host 入口：name / inject / Config / apply
@@ -303,6 +307,7 @@ npm publish --access public
 
 - 没有 Web 页面时删除 `exports["./client"]`、客户端 `files`、`dsh.client` 和 `tsdown.config.ts`。
 - `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `>=0.2.2-rc.5 <0.3.0`；`devDependencies` 用精确 `0.2.2-rc.5`，不写 `link:` 或 `workspace:`。
+- `@deepseek-ai/cordis` 用 `^4.1.0`，`@deepseek-ai/schemastery` 用 `^3.19.0`；peer 与 dev 使用同一版本线。
 - `engines.dsh` 必填，声明插件兼容的 DSH 版本线；`engines.node` 与仓库基线一致。
 - 不再声明 `capability-core` 或 `capability-panel` 依赖。
 - 工具插件不安装编排插件也能运行；编排插件只是可选的会话管理层。

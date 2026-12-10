@@ -45,8 +45,9 @@ machine's install, or the desktop profile under the user's `.dsh` directory.
 All plugin work follows the project template and acceptance baseline:
 [`docs/architecture/elyh-plugin-spec.zh.md`](docs/architecture/elyh-plugin-spec.zh.md).
 A new plugin needs: a `package.json` whose name is `@trisetide/<name>`, the
-`dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a `tsconfig.json`
-extending the vendored harness base, and rows in the profile that mount it.
+`dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a local
+`tsconfig.json` / `tsconfig.base.json` that does not reach into `dsh/`, rows in
+the profile that mount it, and a submodule entry in the parent repository.
 It also needs its own document under [`docs/plugins/`](docs/plugins/README.md),
 covering identity, responsibilities, events, tools, state, failure behavior,
 and standalone/managed mode when applicable.
