@@ -17,7 +17,7 @@ machine's install, or the desktop profile under the user's `.dsh` directory.
 | Path | Owns |
 |---|---|
 | `dsh/` | Vendored DSH source. Treat as a dependency: prefer adapting around it over patching it, and record any patch that is unavoidable. |
-| `<plugin>/` | Our packages at the repository root (`daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`), each a git submodule pinned in `.gitmodules`. Clone with `--recurse-submodules`; each is a Cordis plugin with a `dsh.bundle.patch`, so it mounts and unmounts independently. |
+| `<plugin>/` | Our packages at the repository root (`daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`, `trickster-contraption/`), each a git submodule pinned in `.gitmodules` to its own repository. Clone with `--recurse-submodules`; each is a standalone Cordis package with its own `package.json`, version, `dsh.bundle.patch` and npm release, so it mounts and unmounts independently. |
 | `homes/web`, `homes/tui` | One harness home per surface. Profile definitions are tracked; sessions, logs, credentials, and installed plugin deps are not. |
 | `homes/shared` | Configuration both surfaces read, such as model providers. |
 | `docs/` | Architecture notes. `docs/architecture.md` is the current ElyH extension architecture: Tool Provider, Event Adapter, Service, Policy, and UI over the DSH base. It is not a session-level "conscious mind" design. Read it before adding a tool, channel ingress, context provider, or orchestration behavior. |
@@ -35,17 +35,27 @@ machine's install, or the desktop profile under the user's `.dsh` directory.
   every home.
 - **Each plugin keeps its own test.** A plugin that mounts but cannot be removed
   cleanly is incomplete.
+- **Each plugin is a standalone package.** The package name is
+  `@trisetide/<name>`; the plugin repository owns its version, `pnpm-lock.yaml`,
+  committed `lib/` build output and npm release. The parent repository only pins
+  the submodule commit and the profile dependency.
 
 ## Working on a plugin
 
 All plugin work follows the project template and acceptance baseline:
 [`docs/architecture/elyh-plugin-spec.zh.md`](docs/architecture/elyh-plugin-spec.zh.md).
-A new plugin needs: a `package.json` whose name is `@elysium/<name>`, the
+A new plugin needs: a `package.json` whose name is `@trisetide/<name>`, the
 `dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a `tsconfig.json`
 extending the vendored harness base, and rows in the profile that mount it.
 It also needs its own document under [`docs/plugins/`](docs/plugins/README.md),
 covering identity, responsibilities, events, tools, state, failure behavior,
 and standalone/managed mode when applicable.
+
+Every plugin README uses one shared order: 这个插件是什么 / 用途 / 优势 / 功能 /
+环境要求 / 安装 / 配置 / 使用 / 数据与权限 / 开发 / English / License. The English
+README mirrors it as What this plugin is / Use cases / Advantages / Features /
+Requirements / Installation / Configuration / Usage / Data and permissions /
+Development / 中文 / License.
 
 Non-negotiable invariants from that spec:
 
@@ -59,15 +69,18 @@ Non-negotiable invariants from that spec:
   `ctx.tools.register()` at mount and dispose at unmount. They do **not** expose
   a `global` switch, do not maintain a private enabled state, and do not need
   the orchestrator to function.
-- **The orchestrator is one plugin.** **Elysium/Relentless-Sword** (`@elysium/relentless-sword`)
+- **The orchestrator is one plugin.** **Elysium/Relentless-Sword** (`@trisetide/relentless-sword`)
   owns the session tool face in one Host + Client package. It pulls actual tool
   definitions, applies per-session `tools.restrict()` masks to global tools,
   locks official preset static tools, gates custom preset static tools through
   `tools/pre-execute`, and renders the tool/preset views. It has no external
-  core dependency. Context events are owned by `@elysium/daybreak-sentinel`, not by
+  core dependency. Context events are owned by `@trisetide/daybreak-sentinel`, not by
   Relentless-Sword.
-- **Preset management is Elysium/Flawless-Ego.** `@elysium/flawless-ego`
+- **Preset management is Elysium/Flawless-Ego.** `@trisetide/flawless-ego`
   keeps preset management, but no longer exposes a “模型全局注入” switch.
+- **Ayla CLI is one package.** `@trisetide/trickster-contraption` owns the Ayla
+  CLI bridge: it registers `ayla mcp` with the host `mcpManager` and keeps the
+  Python CLI in the same repository, so plugin and CLI share one version.
 - **No "conscious mind" or "subconscious" plugin types.** Those are product
   narratives. Split old implementations into Tool Provider, Event Adapter,
   Service, Policy, and UI contributions.
@@ -84,7 +97,7 @@ Non-negotiable invariants from that spec:
   kind subscriptions. Native DSH Schedule is not an ElyH time source.
 - **Session-Communication and Event-Scripts are not packages.** Their tools,
   internal events, turn subscriptions, session creation, groups, templates, and
-  triggers live in `@elysium/daybreak-sentinel`; do not add separate bundle rows.
+  triggers live in `@trisetide/daybreak-sentinel`; do not add separate bundle rows.
 - **Session groups are the cross-session boundary.** ElyH `会话群组` is not the
   official DSH Agent group. A session has at most one session group. Cross-session
   event creation/targeting, `session_send`, turn sources, and `session_create`

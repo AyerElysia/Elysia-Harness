@@ -1,6 +1,6 @@
 # ElyH 插件文档索引
 
-> 状态：2026-12-02。每个 ElyH 插件一份独立文档；开发约束见
+> 状态：2026-12-10。每个 ElyH 插件一份独立文档；开发约束见
 > [插件开发规范](../architecture/elyh-plugin-spec.zh.md)。
 >
 > 本文解决两个问题：
@@ -11,13 +11,15 @@
 
 | 插件 | 包名 | 当前状态 | 角色 | 管理插件 | 支持 standalone |
 |---|---|---|---|---|---|
-| [Relentless-Sword](relentless-sword.zh.md) | `@elysium/relentless-sword` | 当前启用 | 工具面 / 门禁 / 工具面板 / 会话工具查看与修改 | 无 | 否 |
-| [Daybreak-Sentinel](daybreak-sentinel.zh.md) | `@elysium/daybreak-sentinel` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
-| [Flawless-Ego](flawless-ego.zh.md) | `@elysium/flawless-ego` | 当前启用 | 预设管理 | 无 | 否 |
-| [Hoarding-Calico](hoarding-calico.zh.md) | `@elysium/hoarding-calico` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
-| [Ayla-Channel](ayla-channel.zh.md) | `@elysium/ayla-channel` | 规划 | Ayla CLI 接入：两个工具 + 入站事件 + 设置页（CLI 走 `vendor/ayla-cli` submodule） | Daybreak-Sentinel | 是 |
+| [Relentless-Sword](relentless-sword.zh.md) | `@trisetide/relentless-sword` | 当前启用 | 工具面 / 门禁 / 工具面板 / 会话工具查看与修改 | 无 | 否 |
+| [Daybreak-Sentinel](daybreak-sentinel.zh.md) | `@trisetide/daybreak-sentinel` | 当前启用 | 事件面板 / 订阅 / 队列 / 时间引擎 / 自定义事件 / 会话工具 / 会话群组与看板 | 自身是 manager | 作为 manager 独立可用 |
+| [Flawless-Ego](flawless-ego.zh.md) | `@trisetide/flawless-ego` | 当前启用 | 预设管理 | 无 | 否 |
+| [Hoarding-Calico](hoarding-calico.zh.md) | `@trisetide/hoarding-calico` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
+| [Trickster-Contraption](trickster-contraption.zh.md) | `@trisetide/trickster-contraption` | 已实现（待真实 Ayla 联调） | Ayla CLI 接入：两个 MCP 工具 + 入站事件 + 设置页 + 独立二进制 | Daybreak-Sentinel | 是 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
+
+五个插件各自是独立仓库，并以 git submodule 挂在父仓库根目录；包名统一使用 `@trisetide/<name>`，版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内维护。
 
 “规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
 Event-Scripts 不再安装为独立包。
@@ -28,7 +30,7 @@ Hoarding-Calico v1 子文档：[需求文档](hoarding-calico-requirements.zh.md
 
 ```text
 第一层：独立外部插件事件
-  Hoarding-Calico / Ayla-Channel
+  Hoarding-Calico / Trickster-Contraption
   → 多会话订阅
 
 第二层：Daybreak Sentinel 自定义事件
@@ -43,12 +45,12 @@ Hoarding-Calico v1 子文档：[需求文档](hoarding-calico-requirements.zh.md
 
 Daybreak Sentinel 自己同时承载第二层和第三层，并承载会话通信、会话创建和
 会话群组。`session_create` 与人类新建会话一样选择预设、工作区、标题和宿主支持的模型配置，
-但只能在当前会话群组内创建。Hoarding-Calico、Ayla-Channel 是仅有的独立外部源插件。
+但只能在当前会话群组内创建。Hoarding-Calico、Trickster-Contraption 是仅有的独立外部源插件。
 
-Ayla-Channel 与 Hoarding-Calico 的区别：它不自带 API 客户端，而是启动 `vendor/ayla-cli`
-（独立仓库 `Ayla-cli` 的 submodule）的两个子进程（`ayla mcp` 提供工具、
-`ayla watch --json` 提供事件）。CLI 与插件分属两个仓库，靠 submodule 指针与
-启动时的版本自检对齐。
+Trickster-Contraption 与 Hoarding-Calico 的区别：它不自带 API 客户端，而是把
+`dsh-trickster-contraption` 仓库里的 `ayla_cli mcp` 注册给宿主的 `mcpManager`
+（模型看到 `mcp__ayla__ayla_exec` / `mcp__ayla__ayla_read`）。插件与 CLI **在同一个仓库**，
+因此不存在版本错配；入站事件需要 CLI 先补 `ayla watch --json`。
 
 ## 3. 视图顺序
 
@@ -148,7 +150,7 @@ Daybreak-Sentinel
   是所有支持 standalone 的外部事件源的对应 manager。
   它自身不显示 manage 开关。
 
-Hoarding-Calico / Ayla-Channel
+Hoarding-Calico / Trickster-Contraption
   manager = Daybreak-Sentinel
   standalone = 自己的入站订阅与投递
 ```

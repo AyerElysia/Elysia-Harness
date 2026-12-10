@@ -1,6 +1,6 @@
 # ElyH 扩展组件架构
 
-> 状态：2026-11-26。本文是 [ElyH 扩展能力架构](../architecture.md) 的组件展开。
+> 状态：2026-12-10。本文是 [ElyH 扩展能力架构](../architecture.md) 的组件展开。
 > 旧的 `capability-core` / `capability-panel` / “主意识插件 / 潜意识插件”设计已归档，不再代表当前实现。
 
 ![ElyH 扩展组件架构](elyh-plugin-architecture.png)
@@ -35,7 +35,7 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 
 ## 2. 当前运行组件
 
-### `@elysium/relentless-sword`
+### `@trisetide/relentless-sword`
 
 - **职责**：会话级工具面、门禁、工具面板
 - **不是**：工具提供者、会话创建者、主意识插件
@@ -54,20 +54,20 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
   - 创建或切换 Session；
   - 用私有布尔值代替宿主工具状态。
 
-### `@elysium/daybreak-sentinel`
+### `@trisetide/daybreak-sentinel`
 
 - **职责**：上下文事件 kind、通用 envelope（origin/params/content/causation）、session 订阅、持久队列、TTL/dedupe/按 kind 背压、下一 step 注入、注入日志；内置时间引擎、自定义事件引擎、Session 工具、turn 订阅、会话创建和会话群组
 - **模型工具**：`timer_create`、`absence_create`、`event_rule_create`、`event_rule_test`、`session_create`、`session_list`、`session_send`、`context_list`、`context_cancel`（其余能力由 UI/Remote 承接）
 - **Remote**：`daybreakSentinel/list`、`daybreakSentinel/setContext`，以及时间/事件规则/会话群组接口
 - **不是**：工具面、预设、健康面板
-- **边界**：独立于 Relentless-Sword 和工具编辑模式；作为 Hoarding-Calico、Ayla-Channel 的 manager，但不实现这些外部源插件；Event-Scripts 和 Session-Communication 已合并进来。
+- **边界**：独立于 Relentless-Sword 和工具编辑模式；作为 Hoarding-Calico、Trickster-Contraption 的 manager，但不实现这些外部源插件；Event-Scripts 和 Session-Communication 已合并进来。
 - **事件层**：第一层独立外部插件事件，第二层自定义事件，第三层每会话时间事件；前两层订阅，第三层不订阅。
 - **会话作用域**：会话群组是跨会话事件、`session_send`、turn 来源和 `session_create` 的唯一作用域；无群组会话不显示 Daybreak Sentinel 三视图。
 - **视图**：`事件 | 定时 | 日志`；完整顺序是 `工具 | 预设 | 事件 | 定时 | 日志`。群组管理页在 ElyH 侧栏。
 
 详见 [Daybreak Sentinel](elyh-daybreak-sentinel.zh.md)。
 
-### `@elysium/flawless-ego`
+### `@trisetide/flawless-ego`
 
 - **职责**：预设组合、提示词文件、工具组、预设 UI
 - **模型工具**：`preset_list`、`preset_create`
@@ -78,6 +78,18 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
   - 所选工具组；
   - 固定 compaction 组。
 - **边界**：预设内工具由预设组合拥有；Relentless-Sword 只处理当前会话的工具面，不改写预设定义。
+
+### `@trisetide/hoarding-calico`
+
+- **职责**：飞书 / KOOK / QQ(NapCat) 入站，统一 `channel_reply` 回复，standalone 投递与可选 managed 分发
+- **不是**：工具面、预设管理、上下文队列实现
+- **边界**：入站事件归一化为统一来源行与回复对象；凭据只进 `ctx.credentials`
+
+### `@trisetide/trickster-contraption`
+
+- **职责**：把 Ayla CLI 的 `ayla mcp` 注册给宿主 `mcpManager`（`mcp__ayla__ayla_exec` / `mcp__ayla__ayla_read`），并提供设置页；Python CLI 与插件同仓库、同版本
+- **不是**：Ayla API 客户端；插件不重复实现 CLI 的 REST/WS 客户端
+- **边界**：入站事件依赖 CLI 的 `ayla watch --json`；未提供该入口时只提供 MCP 工具
 
 ### 第三方扩展
 
@@ -97,7 +109,7 @@ managed：只触发/发布，订阅和注入交给管理插件
 | 源插件 | 管理插件 | manage 开关 |
 |---|---|---|
 | Hoarding-Calico | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
-| Ayla-Channel | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
+| Trickster-Contraption | Daybreak-Sentinel | 有 Daybreak-Sentinel 才出现 |
 
 规则：
 

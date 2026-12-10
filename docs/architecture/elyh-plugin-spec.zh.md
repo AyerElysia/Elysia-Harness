@@ -1,6 +1,6 @@
-# ElyH 插件开发规范（v3.2）
+# ElyH 插件开发规范（v3.3）
 
-> 状态：2026-11-28。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
+> 状态：2026-12-10。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
 > `archive/_archive-elysium-v1/`，只作为迁移参考。
 >
 > 本文是今后 根目录下各插件包的模板与验收基线。与本文冲突时，以本文为准。
@@ -59,18 +59,20 @@
 
 ```text
 显示名：Elysium/<Character>-<Signet>
-包名：@elysium/<character>-<signet>
+包名：@trisetide/<character>-<signet>
 插件 id：<character>-<signet>
-目录：<character>-<signet>/（仓库根目录）
+目录：<character>-<signet>/（父仓库根目录；独立 git 子模块）
 ```
 
 示例：
 
 | 显示名 | 包名 / 插件 id | 目录 | 职责 |
 |---|---|---|---|
-| **Elysium/Relentless-Sword** | `@elysium/relentless-sword` / `relentless-sword` | `relentless-sword/` | 工具面 / 门禁 |
-| **Elysium/Daybreak-Sentinel** | `@elysium/daybreak-sentinel` / `daybreak-sentinel` | `daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
-| **Elysium/Flawless-Ego** | `@elysium/flawless-ego` / `flawless-ego` | `flawless-ego/` | 预设管理 |
+| **Elysium/Relentless-Sword** | `@trisetide/relentless-sword` / `relentless-sword` | `relentless-sword/` | 工具面 / 门禁 |
+| **Elysium/Daybreak-Sentinel** | `@trisetide/daybreak-sentinel` / `daybreak-sentinel` | `daybreak-sentinel/` | 上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组 |
+| **Elysium/Flawless-Ego** | `@trisetide/flawless-ego` / `flawless-ego` | `flawless-ego/` | 预设管理 |
+| **Elysium/Hoarding-Calico** | `@trisetide/hoarding-calico` / `hoarding-calico` | `hoarding-calico/` | 飞书 / KOOK / QQ(NapCat) 入站与回复 |
+| **Elysium/Trickster-Contraption** | `@trisetide/trickster-contraption` / `trickster-contraption` | `trickster-contraption/` | Ayla CLI 接入 / MCP / 设置页 |
 
 规则的边界：
 
@@ -84,7 +86,7 @@
 ```text
 显示名：Elysium/Flawless-Ego
 中文名：无瑕之人
-包名：@elysium/flawless-ego
+包名：@trisetide/flawless-ego
 插件 id：flawless-ego
 目录：flawless-ego/
 ```
@@ -169,7 +171,7 @@ standalone / managed
 ## 3. 目录模板
 
 ```text
-<name>/（仓库根目录）
+<name>/（父仓库根目录；独立 git 子模块）
   package.json
   cordis.patch.yml
   README.md
@@ -196,15 +198,46 @@ standalone / managed
 - `src/index.ts` 是 Host 的唯一入口；不要从 `src/client` 反向 import Host 内部实现。
 - Client 只通过 Connection RPC / Remote 访问 Host，不直接读写 Host 状态文件。
 - `cordis.patch.yml` 只放一个 bundle row。
-- `lib/`、`node_modules/`、`pnpm-lock.yaml` 不提交；`lib/client.js` 由 `bundle` 生成。
+- `lib/` 与 `pnpm-lock.yaml` 提交，保证 GitHub 安装和可复现构建；`node_modules/` 不提交。`lib/client.js` 由 `bundle` 生成后再提交。
+- 每个 `<name>/` 是独立仓库的子模块；父仓库只记录 `.gitmodules` 与 gitlink，不复制插件源码。
+
+### 3.1 独立仓库、子模块与发布
+
+每个插件是独立仓库，父仓库只用 git submodule 钉住一个提交：
+
+```sh
+# 首次
+git submodule add <plugin-repo-url> <name>
+
+# 父仓库检出
+git submodule update --init --recursive
+
+# 升级指针
+cd <name> && git fetch && git checkout <tag-or-commit> && cd ..
+git add <name> && git commit -m "chore(submodule): <name> -> <commit>"
+```
+
+版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内完成：
+
+```sh
+cd <name>
+pnpm install --frozen-lockfile
+pnpm run typecheck && pnpm test && pnpm run build && pnpm run bundle
+npm publish --access public
+```
+
+父仓库不发布 npm 包，只钉住可运行的提交。消费者可以钉不同提交；版本或 DSH 兼容性不满足时由插件在启动时显式报错，不静默降级。
 
 ## 4. package.json
 
 ```json
 {
-  "name": "@elysium/<name>",
+  "name": "@trisetide/<name>",
   "version": "0.1.0",
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
+  "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
@@ -229,13 +262,24 @@ standalone / managed
     "src/**/*.tsx",
     "src/**/*.css",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0",
+    "node": ">=24.9.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "bundle": "tsdown",
     "test": "vitest run --maxWorkers=1 --no-file-parallelism",
     "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5"
   },
   "dsh": {
     "client": {
@@ -258,8 +302,9 @@ standalone / managed
 规则：
 
 - 没有 Web 页面时删除 `exports["./client"]`、客户端 `files`、`dsh.client` 和 `tsdown.config.ts`。
-- `peerDependencies` 只列真正需要的运行时服务；`devDependencies` 用 `link:` 指向 `dsh/`。
-- 不再声明 `@elysium/capability-core` 或 `@elysium/capability-panel` 依赖。
+- `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `>=0.2.2-rc.5 <0.3.0`；`devDependencies` 用精确 `0.2.2-rc.5`，不写 `link:` 或 `workspace:`。
+- `engines.dsh` 必填，声明插件兼容的 DSH 版本线；`engines.node` 与仓库基线一致。
+- 不再声明 `capability-core` 或 `capability-panel` 依赖。
 - 工具插件不安装编排插件也能运行；编排插件只是可选的会话管理层。
 
 ## 5. cordis.patch.yml
@@ -268,7 +313,7 @@ standalone / managed
 # <name>: one bundle row owns Host and (optional) browser half.
 - insert:
     - id: elysia-<name>
-      name: '@elysium/<name>'
+      name: '@trisetide/<name>'
       config:
         stateDir: !!js dshHomePath('<name>')
 ```
@@ -493,16 +538,16 @@ Event Adapter 只做适配，不拥有 Agent 生命周期：
 显示名：Elysium/Relentless-Sword
 中文名：无烬之剑
 Official identity：Relentless Sword
-English package：@elysium/relentless-sword
+English package：@trisetide/relentless-sword
 Plugin id：relentless-sword
 目录：relentless-sword/
 ```
 
-官方英文写法是 **Relentless Sword**；显示名使用 **Elysium/Relentless-Sword**，包名使用小写 `@elysium/relentless-sword`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
+官方英文写法是 **Relentless Sword**；显示名使用 **Elysium/Relentless-Sword**，包名使用小写 `@trisetide/relentless-sword`。用户界面的模式名是 **工具编辑模式**（内部状态字段仍叫 `orchestrated`）。
 
 ### 8.2 一个包
 
-`@elysium/relentless-sword` 是**一个插件包**：
+`@trisetide/relentless-sword` 是**一个插件包**：
 
 ```text
 src/index.ts        Host：会话模式、工具限制、预设预览数据
@@ -590,7 +635,7 @@ Daybreak Sentinel 独立注册：
 
 ### 8.9 Daybreak-Sentinel 独立包
 
-`@elysium/daybreak-sentinel` 是上下文事件平台，不属于 Relentless-Sword：
+`@trisetide/daybreak-sentinel` 是上下文事件平台，不属于 Relentless-Sword：
 
 - Remote：`daybreakSentinel/list`、`daybreakSentinel/setContext`，以及 timer/rule/session/group 接口；
 - 管理通用 envelope：`source`/可选 `origin`、`params`、已准入 `content`、`causationId`；
@@ -672,6 +717,9 @@ Event Adapter 至少覆盖：
 ## 12. 交付清单
 
 - [ ] 一个插件一个包；Host 与强相关 Client 未拆包。
+- [ ] 包名是 `@trisetide/<name>`，`publishConfig.access` 为 `public`，版本独立。
+- [ ] 插件仓库是独立 git 子模块；父仓库只更新 gitlink，不复制源码。
+- [ ] `lib/` 与 `pnpm-lock.yaml` 已提交；`node_modules/` 已忽略。
 - [ ] 没有 `capability-core` / `capability-panel` 依赖。
 - [ ] 工具插件没有 `global` 配置和全局注入开关。
 - [ ] `cordis.patch.yml` 只有一行；profile 依赖与 bundle 同步。
@@ -680,4 +728,6 @@ Event Adapter 至少覆盖：
 - [ ] 所有注册、监听、定时器、slot 都在 effect 内。
 - [ ] 状态目录在 home 下，并加入 `.gitignore`。
 - [ ] `typecheck`、`test`、`build`、`bundle` 通过。
-- [ ] README 和架构文档已更新。
+- [ ] README 按统一章节顺序（这个插件是什么 / 用途 / 优势 / 功能 / 环境要求 / 安装 / 配置 / 使用 / 数据与权限 / 开发 / English / License），`README.en.md` 结构对应。
+- [ ] 已执行 `npm publish --access public` 并用 `npm view` 验证版本。
+- [ ] 架构文档和插件文档已同步。

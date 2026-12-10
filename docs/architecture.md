@@ -119,14 +119,16 @@ Event Adapter 可以是：
 | 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
-| 包 | `@elysium/relentless-sword`、`@elysium/daybreak-sentinel`、`@elysium/flawless-ego` | 当前启用 |
+| 包 | `@trisetide/relentless-sword`、`@trisetide/daybreak-sentinel`、`@trisetide/flawless-ego`、`@trisetide/hoarding-calico`、`@trisetide/trickster-contraption` | 前四个当前启用；Trickster-Contraption 待 Ayla 联调 |
 
-这三个包职责分离：
+五个包职责分离：
 
 ```text
-Relentless-Sword      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
-Daybreak-Sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
-Flawless-Ego  预设组合 / 预设 UI
+Relentless-Sword       工具面 / 门禁 / 工具面板 / 会话工具查看与修改
+Daybreak-Sentinel      上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
+Flawless-Ego           预设组合 / 预设 UI
+Hoarding-Calico        飞书 / KOOK / QQ(NapCat) 入站与回复
+Trickster-Contraption  Ayla CLI / MCP / 设置页
 ```
 
 Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
@@ -136,15 +138,16 @@ Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工�
 当前 Web profile 实际挂载的 ElyH 插件：
 
 ```text
-@elysium/relentless-sword      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
-@elysium/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
-@elysium/flawless-ego  预设组合 / preset_list / preset_create / 预设 UI
+@trisetide/relentless-sword      工具面 / 门禁 / 工具面板 / 会话工具查看与修改
+@trisetide/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
+@trisetide/flawless-ego          预设组合 / preset_list / preset_create / 预设 UI
+@trisetide/hoarding-calico       飞书 / KOOK / QQ(NapCat) 入站与回复
 ```
 
 当前**没有**挂载：
 
 ```text
-渠道消息
+Trickster-Contraption（Ayla CLI 联调后挂载）
 语音 / 直播
 感知 / 记忆
 请求归档 / 请求查看器
@@ -157,7 +160,7 @@ Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工�
 
 ## 5. 工具面语义
 
-工具面由 `@elysium/relentless-sword` 管理，分为：
+工具面由 `@trisetide/relentless-sword` 管理，分为：
 
 ### 官方预设静态工具
 
@@ -206,7 +209,7 @@ Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工�
 
 ### Daybreak Sentinel
 
-`@elysium/daybreak-sentinel` 提供上下文事件平台：
+`@trisetide/daybreak-sentinel` 提供上下文事件平台：
 
 - 第一层：Provider 注册 kind，并发布标准 envelope（`source`/可选 `origin`、`params`、已准入 `content`、`causationId`）；
 - Session 独立订阅；所有第一层、第二层 kind 都允许多个会话同时订阅；
