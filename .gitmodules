@@ -14,3 +14,7 @@
 	path = relentless-sword
 	url = https://github.com/TriSeTide/dsh-relentless-sword.git
 	branch = main
+[submodule "trickster-contraption"]
+	path = trickster-contraption
+	url = https://github.com/TriSeTide/dsh-trickster-contraption.git
+	branch = main
