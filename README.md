@@ -25,6 +25,32 @@ with `git clone --recurse-submodules`, or after a normal clone run
 upstream update is a directory replacement instead of a rebase against thousands
 of files, and means this repository's own tree stays readable.
 
+## How the plugins work together
+
+The four plugins are independently installable and useful on their own. ElyH is
+the suite distribution: this repository pins them together and is the setup we
+test and run as one system.
+
+- **Daybreak-Sentinel** owns the event and time backbone: it accepts published
+  context kinds, keeps subscriptions and queues per session, merges events into
+  one snapshot per step, and runs timers, absence watchers, rules, session
+  groups, and the group board.
+- **Hoarding-Calico** turns Feishu, KOOK, and QQ(NapCat) traffic into normalized
+  inbound messages and one `channel_reply` path; in the suite it can publish
+  those messages as subscribable context events.
+- **Flawless-Ego** defines Agent presets: prompt-file composition, identity,
+  the tool group, and the compaction group. It makes a preset a reusable unit
+  rather than a hand-edited profile.
+- **Relentless-Sword** shapes the session tool face: official preset tools stay
+  locked, custom-preset static tools are gated, managed tool suites are mounted,
+  and the model sees a stable declaration with per-session visibility.
+
+A typical suite loop: an inbound IM message is normalized by Hoarding-Calico,
+published and queued by Daybreak-Sentinel, injected into a session assembled
+from a Flawless-Ego preset, and exposed to the model through the Relentless-Sword
+tool face. Each plugin keeps its own standalone README; this parent repository
+documents the combination and is the recommended way to use them together.
+
 ## Surfaces
 
 The web and terminal surfaces are separate processes with separate homes. A
