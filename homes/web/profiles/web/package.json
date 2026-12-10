@@ -2,10 +2,10 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@elysium/hoarding-calico": "link:../../../../hoarding-calico",
-    "@elysium/daybreak-sentinel": "link:../../../../daybreak-sentinel",
-    "@elysium/flawless-ego": "link:../../../../flawless-ego",
-    "@elysium/relentless-sword": "link:../../../../relentless-sword",
+    "@trisetide/hoarding-calico": "link:../../../../hoarding-calico",
+    "@trisetide/daybreak-sentinel": "link:../../../../daybreak-sentinel",
+    "@trisetide/flawless-ego": "link:../../../../flawless-ego",
+    "@trisetide/relentless-sword": "link:../../../../relentless-sword",
     "@linxin666/dsh-client-ui-skill-explorer": "0.4.20",
     "@linxin666/dsh-remote-web-ui": "0.4.20",
     "@liustack/modsearch": "5.10.14",
@@ -22,11 +22,11 @@
         "dshmarket",
         "@liustack/modsearch",
         "billion-context",
-        "@elysium/relentless-sword",
-        "@elysium/hoarding-calico",
-        "@elysium/flawless-ego",
+        "@trisetide/relentless-sword",
+        "@trisetide/hoarding-calico",
+        "@trisetide/flawless-ego",
         "@linxin666/dsh-client-ui-skill-explorer",
-        "@elysium/daybreak-sentinel"
+        "@trisetide/daybreak-sentinel"
       ]
     }
   }
