@@ -28,7 +28,7 @@ of files, and means this repository's own tree stays readable.
 
 ## How the plugins work together
 
-The four plugins are independently installable and useful on their own. ElyH is
+The plugin packages are independently installable and useful on their own. ElyH is
 the suite distribution: this repository pins them together and is the setup we
 test and run as one system.
 
