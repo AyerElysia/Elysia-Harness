@@ -193,7 +193,7 @@ Event-Scripts 已合并进 Daybreak Sentinel，因此内部自定义事件也遵
 
 ### 6.5 外部插件事件
 
-Hoarding-Calico、Ayla-Channel 仍是独立的**外部事件源插件**：
+Hoarding-Calico、Trickster-Contraption 仍是独立的**外部事件源插件**：
 
 - 它们不知道会话群组；
 - 它们只负责把外部消息/事件发布给 Daybreak Sentinel；
@@ -237,7 +237,7 @@ Relentless-Sword:
   工具面和工具/预设视图
   不拥有会话群组状态
 
-Hoarding-Calico / Ayla-Channel:
+Hoarding-Calico / Trickster-Contraption:
   纯外部事件源，独立 standalone/managed
 ```
 

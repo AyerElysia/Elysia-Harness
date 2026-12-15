@@ -24,7 +24,7 @@
 
 ```text
 第一层：独立外部插件
-  Hoarding-Calico / Ayla-Channel
+  Hoarding-Calico / Trickster-Contraption
   → 注册 kind
   → 发布触发式事件
   → 多会话订阅
@@ -51,7 +51,7 @@
 - Agent 空闲后合并注入，保留已准入 content；运行中的轮次不接收缓冲队列；
 - 静默窗口和唤醒策略；
 - 注入日志；
-- 作为 Hoarding-Calico、Ayla-Channel 的 manager；
+- 作为 Hoarding-Calico、Trickster-Contraption 的 manager；
 - 内置时间引擎：相对/绝对/重复/秒级/absence；
 - 内置 timer preset；
 - 内置自定义事件引擎：声明式规则、标准模板、沙箱脚本、内部和外部触发器；
@@ -380,7 +380,7 @@ direct 不会落到 next-turn 列表。排队事件同样不会落进正在运�
 | 规则生成事件 | `event_rule_create` / `event_rule_update` 的 `delivery` |
 | 跨会话消息 | `session_send` / `session_create` 的 `delivery`；回执按目标写明实际方式 |
 | turn 订阅消息 | 事件页创建订阅时选择，保存在订阅记录上 |
-| 外部渠道（Hoarding-Calico、Ayla-Channel 等 `daybreakSentinel.publish()`） | 事件页点击该外部事件条目配置；保存在本会话的订阅记录里（`SessionRecord.deliveries`），不全局统一 |
+| 外部渠道（Hoarding-Calico、Trickster-Contraption 等 `daybreakSentinel.publish()`） | 事件页点击该外部事件条目配置；保存在本会话的订阅记录里（`SessionRecord.deliveries`），不全局统一 |
 
 排队事件仍受 kind 的 TTL 与 dedupe 约束；尚未被注入的事件会体现在会话积压计数里。仅投递给 owner 的事件（定时器、安静提醒）至少保留 `contextTtlMs`：队列可能等待长轮次，one-shot 定时器原本只带很短的 firing TTL。
 
@@ -467,7 +467,7 @@ Daybreak Sentinel 是 manager，不是 standalone 源：
 | 源插件 | 管理插件 | 说明 |
 |---|---|---|
 | Hoarding-Calico | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
-| Ayla-Channel | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
+| Trickster-Contraption | Daybreak-Sentinel | 有 Daybreak-Sentinel 才显示 manage 开关 |
 
 Session-Communication 和 Event-Scripts 已合并，没有 standalone 或 manage 开关。
 

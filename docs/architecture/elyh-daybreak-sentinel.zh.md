@@ -12,7 +12,7 @@
 
 ```text
 第一层：独立外部插件
-  Hoarding-Calico / Ayla-Channel
+  Hoarding-Calico / Trickster-Contraption
   → registerKind + publish
   → 多会话订阅
 
@@ -28,7 +28,7 @@
 
 第一、二层是触发式事件；第三层是时间式事件。
 Daybreak Sentinel 同时承载第二、三层，并承载会话通信、会话创建和会话群组；只有
-Hoarding-Calico / Ayla-Channel 是独立外部源插件。
+Hoarding-Calico / Trickster-Contraption 是独立外部源插件。
 
 ## 2. 事件模型
 
@@ -275,7 +275,7 @@ Daybreak Sentinel 是 manager：
 
 ```text
 Hoarding-Calico
-Ayla-Channel
+Trickster-Contraption
 ```
 
 源插件在 Daybreak Sentinel 挂载时才显示 manage 开关；默认仍 standalone。
@@ -389,5 +389,5 @@ Daybreak Sentinel 不处理：
 - 渠道协议、附件下载和发送；
 - 原生 Schedule。
 
-这些分别属于 Relentless-Sword、Flawless-Ego、Hoarding-Calico/Ayla-Channel 和 DSH。
+这些分别属于 Relentless-Sword、Flawless-Ego、Hoarding-Calico/Trickster-Contraption 和 DSH。
 Session 创建、Session 工具、turn 订阅、会话群组和会话群组看板属于 Daybreak Sentinel。
