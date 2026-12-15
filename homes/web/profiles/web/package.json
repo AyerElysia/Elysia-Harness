@@ -2,15 +2,17 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@trisetide/hoarding-calico": "link:../../../../hoarding-calico",
+    "@linxin666/dsh-client-ui-skill-explorer": "0.4.26",
+    "@linxin666/dsh-remote-web-ui": "0.4.22",
+    "@liustack/modsearch": "5.10.17",
     "@trisetide/daybreak-sentinel": "link:../../../../daybreak-sentinel",
     "@trisetide/flawless-ego": "link:../../../../flawless-ego",
+    "@trisetide/hoarding-calico": "link:../../../../hoarding-calico",
     "@trisetide/relentless-sword": "link:../../../../relentless-sword",
-    "@linxin666/dsh-client-ui-skill-explorer": "0.4.20",
-    "@linxin666/dsh-remote-web-ui": "0.4.20",
-    "@liustack/modsearch": "5.10.14",
+    "@trisetide/trickster-contraption": "link:../../../../trickster-contraption",
     "billion-context": "0.1.219",
-    "dshmarket": "github:dsh-market/dsh-market#a05f16d73de3dc5a7c6c6c5c7a18d45dfc2e2c6a"
+    "ds-harness-remote": "0.6.11",
+    "dshmarket": "1.88.2"
   },
   "dsh": {
     "profile": {
@@ -26,7 +28,9 @@
         "@trisetide/hoarding-calico",
         "@trisetide/flawless-ego",
         "@linxin666/dsh-client-ui-skill-explorer",
-        "@trisetide/daybreak-sentinel"
+        "@trisetide/daybreak-sentinel",
+        "@trisetide/trickster-contraption",
+        "ds-harness-remote"
       ]
     }
   }

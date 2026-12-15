@@ -6,7 +6,7 @@ Elysia's harness work: a vendored [DeepSeek-Harness](https://github.com/deepseek
 ## Layout
 
 ```text
-dsh/                 DSH 0.2.2-rc.5, unmodified. A plain folder, not a submodule.
+dsh/                 DSH 0.3.0-rc.2, unmodified. A plain folder, not a submodule.
 daybreak-sentinel/   Context events, subscriptions, time engine, session groups.
 flawless-ego/        Agent preset management.
 hoarding-calico/     Feishu / KOOK / QQ(NapCat) inbound messages and replies.
