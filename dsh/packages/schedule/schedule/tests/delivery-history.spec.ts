@@ -1,12 +1,13 @@
 /** Saved delivery queries use task storage, never Session history or Agent activation. */
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ScheduleId, ScheduleInputError, createAfterScheduleRecord } from '../src/domain.ts'
+import { ScheduleInputError, createAfterScheduleRecord } from '../src/domain.ts'
 import { scheduleDomain, type ScheduleTask } from '../src/storage.ts'
 import { appendDelivery } from '../src/delivery-history.ts'
-import type { ScheduleDeliveryRecord } from '../src/types.ts'
+import type { ScheduleDeliveryRecord, ScheduleId } from '../src/types.ts'
 import { agentFor, boundTask, harness, seedTasks, taskTable } from './harness.ts'
 
 const contexts: Context[] = []
@@ -19,13 +20,13 @@ afterEach(async () => {
 async function setup(options: Parameters<typeof harness>[0] = {}) {
   return harness({ ...options, onContext: ctx => contexts.push(ctx) })
 }
-const sessionId = SessionId('history-owner')
-const id = ScheduleId('history-task')
+const sessionId = brandString<SessionId>('history-owner')
+const id = brandString<ScheduleId>('history-task')
 const rule = createAfterScheduleRecord(id, 'Current task prompt', 1, Date.parse('2026-09-16T00:00:00.000Z'), 'Current task prompt')
 const metadata = { earlierRecordsPruned: false, retention: { days: 30, records: 200 } }
 function receipt(index: number): ScheduleDeliveryRecord {
   return {
-    messageId: MessageId(`message-${index}`), prompt: `Sent prompt ${index}`, targetSessionId: sessionId,
+    messageId: brandString<MessageId>(`message-${index}`), prompt: `Sent prompt ${index}`, targetSessionId: sessionId,
     scheduledAt: '2026-09-15T00:00:00.000Z',
     deliveredAt: index % 2 === 0 ? '2026-09-15T00:00:01.000Z' : '2026-09-14T00:00:01.000Z',
   }
@@ -48,12 +49,12 @@ it('paginates more than one full page by identity across appended arrivals and c
   const records = Array.from({ length: 103 }, (_, index) => receipt(index))
   const test = await setup({ beforeService: (_ctx, facility) => seedTasks(facility, [stored(records)]) })
   const read = vi.spyOn(test.ctx.sessions, 'get')
-  const create = vi.spyOn(test.ctx.sessions, 'create')
+  const prepareSession = vi.spyOn(test.ctx.sessions, 'prepare')
   const changed = vi.fn()
   test.ctx.on('schedule/changed', changed)
   const first = await test.service.history({ id, limit: 100 })
   expect(first).toEqual({
-    id, records: records.slice(3).reverse(), ...metadata, earlierRecordsUnavailable: false, nextBefore: MessageId('message-3'),
+    id, records: records.slice(3).reverse(), ...metadata, earlierRecordsUnavailable: false, nextBefore: brandString<MessageId>('message-3'),
   })
   if ('code' in first || first.nextBefore === undefined) throw new Error('Expected delivery page with an older cursor')
   const arrival = receipt(103)
@@ -83,7 +84,7 @@ it('paginates more than one full page by identity across appended arrivals and c
   }])
   expect((await test.service.list({ active: true })).items).toEqual([])
   expect(read).not.toHaveBeenCalled()
-  expect(create).not.toHaveBeenCalled()
+  expect(prepareSession).not.toHaveBeenCalled()
   expect(test.resolve).not.toHaveBeenCalled()
   expect(test.flush).not.toHaveBeenCalled()
   expect(changed).not.toHaveBeenCalled()
@@ -97,7 +98,7 @@ it('returns explicit missing task, wrong binding, and unknown cursor results', a
   })
   expect(await test.service.history({ id, limit: 1 })).toEqual({ id, code: 'schedule_not_found' })
   expect(await test.service.history({ id, limit: 1 })).toEqual({ id, code: 'schedule_not_found' })
-  expect(await test.service.history({ id: record.id, limit: 1, before: MessageId('unknown') })).toEqual({
+  expect(await test.service.history({ id: record.id, limit: 1, before: brandString<MessageId>('unknown') })).toEqual({
     id: record.id, code: 'delivery_cursor_not_found',
   })
   // A task without a Session-bound rule is outside the Session-bound API even when it targets that Session.
@@ -123,7 +124,7 @@ it.each([0, -1, 101, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('rejects 
 
 it.each(['every', 'daily'] as const)('retains real %s receipts and immutable prompt snapshots across restart and catchup', async (kind) => {
   const first = await setup()
-  const agent = agentFor(first.ctx, sessionId)
+  const agent = await agentFor(first.ctx, sessionId)
   const followup = vi.spyOn(agent, 'followup')
   first.resolve.mockResolvedValue({ agent })
   const record = await first.service.create({ prompt: 'Original prompt', title: 'Original prompt', timing: kind === 'every' ? { kind: 'every', every_seconds: 300 } : { kind: 'daily', daily: { time: '00:05:00', time_zone: 'UTC' } }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
@@ -141,9 +142,9 @@ it.each(['every', 'daily'] as const)('retains real %s receipts and immutable pro
   await table.put(record.id, { ...task, record: nextRecord })
   await first.ctx.fiber.dispose()
   vi.setSystemTime(new Date('2026-09-19T00:06:00.000Z'))
-  let restartedAgent: ReturnType<typeof agentFor> | undefined
+  let restartedAgent: Awaited<ReturnType<typeof agentFor>> | undefined
   const second = await setup({ pool: first.pool, beforeService: async (ctx) => {
-    restartedAgent = agentFor(ctx, sessionId)
+    restartedAgent = await agentFor(ctx, sessionId)
     vi.spyOn(ctx.sessionController, 'resolveAgent').mockResolvedValue({ agent: restartedAgent })
   } })
   await vi.advanceTimersByTimeAsync(0)
@@ -174,7 +175,7 @@ it.each(['every', 'daily'] as const)('retains real %s receipts and immutable pro
 
 it.each(['flush-false', 'flush-reject', 'put'] as const)('publishes no additional history or notification after %s failure', async (failure) => {
   const test = await setup()
-  const agent = agentFor(test.ctx, sessionId)
+  const agent = await agentFor(test.ctx, sessionId)
   const followup = vi.spyOn(agent, 'followup')
   test.resolve.mockResolvedValue({ agent })
   const record = await test.service.create({ prompt: 'Keep first receipt', title: 'Keep first receipt', timing: { kind: 'every', every_seconds: 300 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
@@ -198,7 +199,7 @@ it.each(['flush-false', 'flush-reject', 'put'] as const)('publishes no additiona
 
 it('deletes an ended task together with its complete history', async () => {
   const test = await setup()
-  const agent = agentFor(test.ctx, sessionId)
+  const agent = await agentFor(test.ctx, sessionId)
   test.resolve.mockResolvedValue({ agent })
   const record = await test.service.create({ prompt: 'Only once', title: 'Only once', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
   await vi.advanceTimersByTimeAsync(1000)
@@ -223,7 +224,7 @@ it('deletes an ended task together with its complete history', async () => {
 
 it('removes the row across restart while the task stops running and leaves both listings', async () => {
   const first = await setup()
-  const agent = agentFor(first.ctx, sessionId)
+  const agent = await agentFor(first.ctx, sessionId)
   const followup = vi.spyOn(agent, 'followup')
   first.resolve.mockResolvedValue({ agent })
   const record = await first.service.create({ prompt: 'Keep records', title: 'Keep records', timing: { kind: 'every', every_seconds: 300 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
@@ -270,7 +271,7 @@ it('does not infer pruning from earlier unavailability when appending a receipt'
 
 it('publishes confirmed pruning and the configured policy across restart', async () => {
   const first = await setup({ config: { deliveryHistoryDays: 7, deliveryHistoryRecords: 2 } })
-  const agent = agentFor(first.ctx, sessionId)
+  const agent = await agentFor(first.ctx, sessionId)
   first.resolve.mockResolvedValue({ agent })
   const record = await first.service.create({ prompt: 'Retained history', title: 'Retained history', timing: { kind: 'every', every_seconds: 300 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
   await vi.advanceTimersByTimeAsync(600_000)
@@ -307,6 +308,6 @@ it('drops records outside the day window and keeps the flag once it is set', () 
   const already = {
     ...task, deliveryHistory: { records: appended.deliveryHistory.records, earlierRecordsUnavailable: true, earlierRecordsPruned: true },
   }
-  expect(appendDelivery(already, { ...fresh, messageId: MessageId('message-10') }, { days: 30, records: 200 })
+  expect(appendDelivery(already, { ...fresh, messageId: brandString<MessageId>('message-10') }, { days: 30, records: 200 })
     .deliveryHistory.earlierRecordsPruned).toBe(true)
 })

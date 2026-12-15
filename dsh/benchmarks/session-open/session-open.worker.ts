@@ -1,21 +1,20 @@
 /** Isolated worker for cold Session phase, first-history, and Agent-resume benchmarks. */
 
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import SessionStore, {
-  interruptedTurnClosers,
-  SessionId,
-  SessionLogOffset,
-  SessionPreparation,
-} from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import SessionStore, { Session, SessionPreparation } from '@deepseek-ai/dsh-session-store'
 import AgentRegistry, { type AgentHandle } from '@deepseek-ai/dsh-agent'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
+import type { SessionData } from '@deepseek-ai/dsh-session-data'
 import type {
   SessionEventSearchPage,
   SessionEventSearchRequest,
@@ -64,7 +63,6 @@ export interface SessionOpenWorkerReport {
   readonly totalMs: number
   readonly phases?: {
     readonly openMs: number
-    readonly readMs: number
     readonly sessionRestoreMs: number
     readonly projectionMs: number
   }
@@ -144,6 +142,7 @@ async function installProjectionSet(ctx: Context): Promise<void> {
 /** Owns one initialized Host and the live endpoint retained through its final GC sample. */
 class SessionBenchmarkHost {
   private preparation: SessionPreparation | undefined
+  private data: SessionData | undefined
   private agentHandle: AgentHandle | undefined
   private historyAbort: AbortController | undefined
   private historyIterator: AsyncIterator<unknown> | undefined
@@ -160,6 +159,7 @@ class SessionBenchmarkHost {
     const agentScenario = scenario === 'agent-resume'
     if (agentScenario) await mountAgentLoopTestDependencies(ctx)
     else {
+      await ctx.plugin(PersistedSessionDataService)
       await ctx.plugin(SessionProjectionRegistry)
       await ctx.plugin(AgentRegistry)
       await ctx.plugin(SessionStore)
@@ -174,7 +174,7 @@ class SessionBenchmarkHost {
         observation[Symbol.dispose]()
       })
     }
-    if (agentScenario) await ctx.plugin(AgentLoop, { agents: [] })
+    if (agentScenario) await ctx.plugin(AgentLoop, {})
     return new SessionBenchmarkHost(ctx, scenario, history)
   }
 
@@ -204,6 +204,7 @@ class SessionBenchmarkHost {
     this.historyAbort?.abort(new Error('Session opening benchmark complete'))
     await this.historyIterator?.return?.()
     await this.agentHandle?.dispose()
+    await this.data?.close()
     this.preparation?.[Symbol.dispose]()
     this.retained = undefined
     await this.ctx.fiber.dispose()
@@ -229,35 +230,21 @@ class SessionBenchmarkHost {
     readonly phases: NonNullable<SessionOpenWorkerReport['phases']>
   }> {
     let phaseStarted = performance.now()
-    const handle = await this.ctx.sessionPersistence.open(SessionId(SYNTHETIC_SESSION_ID), 'read')
+    const data = await this.ctx.sessionData.open(brandString<SessionId>(SYNTHETIC_SESSION_ID), { mode: 'write' })
+    this.data = data
     const openMs = performance.now() - phaseStarted
+    const seed = data.snapshotEvents()
     phaseStarted = performance.now()
-    const read = await handle.read()
-    await handle.close()
-    const readMs = performance.now() - phaseStarted
-    phaseStarted = performance.now()
-    const repaired = [...read.events, ...interruptedTurnClosers(read.events)]
-    const seed = repaired
-    const preparation = SessionPreparation.create(this.ctx.sessions.prepare(SessionId(SYNTHETIC_SESSION_ID), {
-      seed,
-      meta: structuredClone(handle.header),
-      inheritedEventCount: handle.inheritedEventCount,
-      eventState: read.eventState,
-    }))
+    const preparation = SessionPreparation.create(Session.fromData(data, { mode: 'restore' }))
     this.preparation = preparation
     const sessionRestoreMs = performance.now() - phaseStarted
     phaseStarted = performance.now()
-    const projection = this.ctx.sessionProjections.hydrate(
-      preparation.session,
-      {},
-      seed,
-      SessionLogOffset(0),
-    )
+    const projection = this.ctx.sessionProjections.getProjections(preparation.session)
     const projectionMs = performance.now() - phaseStarted
     this.retained = { preparation, projection, seed }
     return {
       events: preparation.session.seq,
-      phases: { openMs, readMs, sessionRestoreMs, projectionMs },
+      phases: { openMs, sessionRestoreMs, projectionMs },
     }
   }
 
@@ -267,7 +254,7 @@ class SessionBenchmarkHost {
     const history = this.history
     if (history === undefined) throw new Error('first-history benchmark did not initialize its controller')
     const iterator = history.follow({
-      address: { kind: 'session', sessionId: SessionId(SYNTHETIC_SESSION_ID) },
+      address: { kind: 'session', sessionId: brandString<SessionId>(SYNTHETIC_SESSION_ID) },
     }, abort.signal)[Symbol.asyncIterator]()
     this.historyIterator = iterator as AsyncIterator<unknown>
     const first = await iterator.next()
@@ -280,7 +267,7 @@ class SessionBenchmarkHost {
 
   private async measureAgentResume(): Promise<{ readonly events: number }> {
     const handle = await this.ctx.agents.resume({
-      resumeSessionId: SessionId(SYNTHETIC_SESSION_ID),
+      resumeSessionId: brandString<SessionId>(SYNTHETIC_SESSION_ID),
       agentOptions: { provider: 'bench', model: 'bench' },
     })
     this.agentHandle = handle

@@ -1,15 +1,16 @@
 /** Host Schedule refuses to arm delivery for a Session a delegated child owns. */
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createAfterScheduleRecord, ScheduleId } from '../src/domain.ts'
+import { createAfterScheduleRecord } from '../src/domain.ts'
 import type { ScheduleTask } from '../src/storage.ts'
-import type { ScheduleRecord } from '../src/types.ts'
+import type { ScheduleRecord, ScheduleId } from '../src/types.ts'
 import { agentFor, boundTask, harness, storedSession, seedTasks, taskTable } from './harness.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const contexts: Context[] = []
-const childId = SessionId('subagent-child')
-const parentId = SessionId('top-level-parent')
+const childId = brandString<SessionId>('subagent-child')
+const parentId = brandString<SessionId>('top-level-parent')
 const RRULE = 'DTSTART:20260917T000000Z\nRRULE:FREQ=DAILY'
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-09-16T00:00:00.000Z')) })
@@ -32,7 +33,7 @@ function childTask(record: ScheduleRecord): ScheduleTask {
 
 it('refuses to create a reminder for a live subagent Session and stores nothing', async () => {
   const test = await setup()
-  const child = agentFor(test.ctx, childId, { origin: 'subagent', parentSession: parentId, delegationDepth: 1 })
+  const child = await agentFor(test.ctx, childId, { origin: 'subagent', parentSession: parentId, delegationDepth: 1 })
   await test.ctx.agents.register(child)
   const changed = vi.fn()
   test.ctx.on('schedule/changed', changed)
@@ -47,9 +48,9 @@ it('refuses to create a reminder for a live subagent Session and stores nothing'
 
 it('refuses to create for a live child with an explicit subagent origin', async () => {
   const test = await setup()
-  const parent = agentFor(test.ctx, parentId)
+  const parent = await agentFor(test.ctx, parentId)
   await test.ctx.agents.register(parent)
-  const child = agentFor(test.ctx, childId, { origin: 'subagent', parentSession: parentId, delegationDepth: 1 })
+  const child = await agentFor(test.ctx, childId, { origin: 'subagent', parentSession: parentId, delegationDepth: 1 })
   test.ctx.agents.enter(child)
 
   await expect(test.service.create({ prompt: 'Check', title: 'Check', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: childId } }, childId))
@@ -59,10 +60,10 @@ it('refuses to create for a live child with an explicit subagent origin', async 
 })
 
 it('refuses to update a stored reminder bound to a delegated child Session', async () => {
-  const record = createAfterScheduleRecord(ScheduleId('subagent-task'), 'Exact prompt', 60, Date.now(), 'Child task')
+  const record = createAfterScheduleRecord(brandString<ScheduleId>('subagent-task'), 'Exact prompt', 60, Date.now(), 'Child task')
   const task = childTask(record)
   const test = await setup(task)
-  const child = agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 })
+  const child = await agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 })
   await test.ctx.agents.register(child)
   const put = vi.spyOn(taskTable(test.ctx), 'put')
   const changed = vi.fn()
@@ -83,7 +84,7 @@ it('refuses a delegated child recorded only by its delegation depth', async () =
   const test = await setup()
   // No `origin`/ownership link: the persisted header's delegation depth is the only
   // record, which is the accounting the delegation cap itself reads.
-  const child = agentFor(test.ctx, childId, { delegationDepth: 1 })
+  const child = await agentFor(test.ctx, childId, { delegationDepth: 1 })
   await test.ctx.agents.register(child)
 
   await expect(test.service.create({ prompt: 'Check', title: 'Check', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: child.session.id } }, child.session.id))
@@ -94,7 +95,7 @@ it('refuses a delegated child recorded only by its delegation depth', async () =
 
 it('still creates a reminder for a top-level Agent', async () => {
   const test = await setup()
-  const owner = agentFor(test.ctx, parentId)
+  const owner = await agentFor(test.ctx, parentId)
   await test.ctx.agents.register(owner)
 
   const record = await test.service.create({ prompt: 'Check', title: 'Check', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: parentId } }, parentId)
@@ -104,9 +105,9 @@ it('still creates a reminder for a top-level Agent', async () => {
 })
 
 it('still lists and deletes a stored reminder bound to a delegated child Session', async () => {
-  const record = createAfterScheduleRecord(ScheduleId('legacy-subagent-task'), 'Exact prompt', 60, Date.now(), 'Legacy task')
+  const record = createAfterScheduleRecord(brandString<ScheduleId>('legacy-subagent-task'), 'Exact prompt', 60, Date.now(), 'Legacy task')
   const test = await setup(childTask(record))
-  const child = agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 })
+  const child = await agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 })
   await test.ctx.agents.register(child)
 
   expect((await test.service.list({ active: true })).items).toMatchObject([record])
@@ -117,7 +118,7 @@ it('still lists and deletes a stored reminder bound to a delegated child Session
 
 it('refuses a task targeting a live subagent Session without reading its saved header', async () => {
   const test = await setup()
-  await test.ctx.agents.register(agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 }))
+  await test.ctx.agents.register(await agentFor(test.ctx, childId, { origin: 'subagent', delegationDepth: 1 }))
   const changed = vi.fn()
   test.ctx.on('schedule/changed', changed)
 

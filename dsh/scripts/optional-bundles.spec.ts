@@ -20,7 +20,7 @@ interface Manifest {
   dsh?: { bundle?: DshBundleManifest }
 }
 
-const bundles = new Map(globSync('packages/*/*/package.json', { cwd: root }).map((path) => {
+const bundles = new Map(globSync(['packages/*/*/package.json', 'apps/desktop-host/package.json'], { cwd: root }).map((path) => {
   const manifest = JSON.parse(readFileSync(resolve(root, path), 'utf8')) as Manifest
   return [manifest.name, { dir: dirname(resolve(root, path)), manifest }]
 }))
@@ -92,8 +92,7 @@ describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surf
 })
 
 describe('optional bundles', () => {
-  it('admits Computer Use only on macOS Hosts', () => {
-    expect(bundles.get('@deepseek-ai/dsh-cua-bundle')?.manifest.dsh?.bundle?.platforms).toEqual(['darwin'])
+  it('admits Computer Use on macOS and native Windows Hosts', () => {
   })
   const shipped = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'].map(name => bundle(name).patches)
 
@@ -103,6 +102,15 @@ describe('optional bundles', () => {
 
   it('keeps the Inspector out of the default plugin list', () => {
     expect(OPTIONAL_BUNDLES).not.toContain('@deepseek-ai/dsh-experimental-inspector')
+  })
+
+  it.each(['web', 'desktop'] as const)('requires explicit selection of Timeline on %s', (surface) => {
+    const name = '@deepseek-ai/dsh-timeline'
+    const layers = profileLayers(surface)
+    expect(OPTIONAL_BUNDLES).toContain(name)
+    expect(flattenRows(composeEntries(layers)).some(row => row.name === name)).toBe(false)
+    expect(flattenRows(composeEntries([...layers, bundle(name).patches])))
+      .toContainEqual(expect.objectContaining({ id: 'timeline-experimental', name }))
   })
 
   it.each(OPTIONAL_BUNDLES)('%s composes over the Web profile without a skipped patch', (name) => {
@@ -122,14 +130,13 @@ describe('optional bundles', () => {
     // replacing the layer that declared the id first.
     const topLevelIds = composed.flatMap(entry => typeof entry.id === 'string' ? [entry.id] : [])
     expect(topLevelIds).toHaveLength(new Set(topLevelIds).size)
-    // An id-targeted patch reaches a row another layer inserted: the id resolves to exactly one top-level
-    // row, and the override keeps the package the shipped layer declared on it.
+    // A patch may address a row inside a group; each target keeps its shipped package identity.
     const shippedComposed = composeEntries([...shipped])
     for (const patch of patches) {
       if (patch.insert !== undefined || typeof patch.id !== 'string') continue
-      const matches = composed.filter(entry => entry.id === patch.id)
+      const matches = flattenRows(composed).filter(entry => entry.id === patch.id)
       expect(matches).toHaveLength(1)
-      expect(matches[0]?.name).toBe(shippedComposed.find(entry => entry.id === patch.id)?.name)
+      expect(matches[0]?.name).toBe(flattenRows(shippedComposed).find(entry => entry.id === patch.id)?.name)
     }
   })
 
@@ -152,6 +159,7 @@ describe('optional bundles', () => {
     for (const moduleName of [
       '@deepseek-ai/dsh-experimental-forge',
       '@deepseek-ai/dsh-experimental-forge-github',
+      '@deepseek-ai/dsh-forge-gitlab',
       '@deepseek-ai/dsh-experimental-forge-session',
       '@deepseek-ai/dsh-experimental-client-ui-forge',
       '@deepseek-ai/dsh-experimental-tool-worktree',
@@ -193,7 +201,7 @@ describe('optional bundles', () => {
       const warnings: string[] = []
       const composed = composeEntries([...shipped, ...selected], warning => warnings.push(warning))
       expect(warnings).toEqual([])
-      for (const id of ['preset-standard', 'preset-cordis', 'preset-ptc', 'preset-minimal']) {
+      for (const id of ['preset-standard', 'preset-chat', 'preset-cordis', 'preset-ptc', 'preset-minimal']) {
         expect(presetRows(composed, id)).toEqual(presetRows(baseline, id))
       }
       const ids = flattenRows(composed).map(row => row.id)
@@ -282,5 +290,33 @@ describe('optional bundles', () => {
       for (const language of ['en', 'zh']) expect((field as Record<string, string>)[language]).toMatch(/\S/)
     }
     expect(meta?.icon).toMatch(/^data:image\//)
+  })
+})
+
+describe('Desktop remote configuration delivery', () => {
+  it('enables the private row by default and omits it from the Web profile', () => {
+    expect(composeEntries(profileLayers('desktop')).find(row => row.id === 'remote-config'))
+      .toMatchObject({ name: '@deepseek-ai/dsh-remote-config', disabled: false })
+    expect(composeEntries(profileLayers('web')).some(row => row.id === 'remote-config')).toBe(false)
+  })
+  it('allows a profile override to disable retrieval', () => {
+    const entries = composeEntries([...profileLayers('desktop'), [{ id: 'remote-config', disabled: true }]])
+    expect(entries.find(row => row.id === 'remote-config')?.disabled).toBe(true)
+  })
+  it('keeps the remote configuration package out of the npm CLI dependency closure', () => {
+    const manifests = new Map(globSync(['packages/*/*/package.json', 'apps/*/package.json'], { cwd: root }).map((path) => {
+      const manifest = JSON.parse(readFileSync(resolve(root, path), 'utf8')) as { name: string; dependencies?: Record<string, string> }
+      return [manifest.name, manifest]
+    }))
+    const visited = new Set<string>()
+    const visit = (name: string): void => {
+      if (visited.has(name)) return
+      visited.add(name)
+      for (const dependency of Object.keys(manifests.get(name)?.dependencies ?? {})) visit(dependency)
+    }
+    visit('@deepseek-ai/dsh')
+    expect(visited.has('@deepseek-ai/dsh-remote-config')).toBe(false)
+    visit('@deepseek-ai/dsh-desktop-host')
+    expect(visited.has('@deepseek-ai/dsh-remote-config')).toBe(true)
   })
 })

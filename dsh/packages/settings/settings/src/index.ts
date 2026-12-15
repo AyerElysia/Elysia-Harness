@@ -232,7 +232,7 @@ export class SettingsForms extends Service {
     const ctx = ownerContext
     ctx.effect(() => () => { this.closed = true })
     ctx.on('app-boot/config-reload', () => { this.invalidate() })
-    void ctx.root.loader.await().then(() => this.importLegacyDocument()).catch((error: unknown) => { ctx.logger.error(error) })
+    void ctx[Context.root].loader.await().then(() => this.importLegacyDocument()).catch((error: unknown) => { ctx.logger.error(error) })
   }
 
   /** Move the sections of the removed `settings.yaml` into the active profile once the Loader has settled every entry.
@@ -288,7 +288,9 @@ export class SettingsForms extends Service {
 
   /** Whether the active profile accepts form edits. */
   get writable(): boolean { return true }
-  /** Current profile patch shown by the native configuration editor. */
+  /** Current profile patch shown by the native configuration editor.
+   * The config editor can save form edits to an existing home-patch override instead.
+   */
   get documentPath(): string { return this.ownerContext.configEditor.documentPath }
   /** Locate the profile patch for native editing.
    * @returns The existing profile patch path.

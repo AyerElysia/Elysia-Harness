@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import Storage from '@deepseek-ai/dsh-storage'
 import type { StorageBackend } from '@deepseek-ai/dsh-storage'
@@ -19,9 +20,11 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import SessionStore from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import ScheduleService from '../src/index.ts'
-import { createAfterScheduleRecord, createEveryScheduleRecord, ScheduleId } from '../src/domain.ts'
+import { createAfterScheduleRecord, createEveryScheduleRecord } from '../src/domain.ts'
+import type { ScheduleId } from '../src/types.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 interface Args {
   ended: number
@@ -50,7 +53,7 @@ function seedText(ended: number, active: number): string {
     const id = `ended-${index}`
     tasks[id] = {
       sessionId: `ended-session-${index}`,
-      record: createAfterScheduleRecord(ScheduleId(id), `Ended ${index}`, 60, now - 5 * 60_000, `Ended ${index}`),
+      record: createAfterScheduleRecord(brandString<ScheduleId>(id), `Ended ${index}`, 60, now - 5 * 60_000, `Ended ${index}`),
       status: 'inactive',
     }
   }
@@ -58,7 +61,7 @@ function seedText(ended: number, active: number): string {
     const id = `active-${index}`
     tasks[id] = {
       sessionId: `active-session-${index}`,
-      record: createEveryScheduleRecord(ScheduleId(id), `Active ${index}`, 3_600, now, `Active ${index}`),
+      record: createEveryScheduleRecord(brandString<ScheduleId>(id), `Active ${index}`, 3_600, now, `Active ${index}`),
       status: 'active',
     }
   }
@@ -118,6 +121,7 @@ async function measure(args: Args) {
     const { backend, batches, singles } = counted(json)
     const ctx = new Context()
     await ctx.plugin(SessionStore)
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(SystemPrompt, {})
@@ -149,7 +153,7 @@ async function measure(args: Args) {
         const table = facility.get('schedule')?.table('tasks')
         if (table === undefined) throw new Error('schedule domain is not open')
         for (let index = 0; index < args.ended; index += 1) {
-          await table.delete(ScheduleId(`ended-${index}`))
+          await table.delete(brandString<ScheduleId>(`ended-${index}`))
         }
         return { deleted: args.ended }
       })()

@@ -34,7 +34,10 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
   it('confines signed Mac packaging to manual dispatch and a dedicated Apple Silicon runner', () => {
     expect(Object.keys(workflow.on)).toEqual(['workflow_dispatch'])
     expect(workflow.jobs.package!.env.PACKAGE_VERSION_MODE).toBe("${{ inputs.version_mode == 'follow-dsh' && 'product' || inputs.version_mode == 'build-number' && 'auto' || inputs.version_mode }}")
-    expect(workflow.on.workflow_dispatch).toMatchObject({ inputs: { version_mode: { default: 'default', options: ['default', 'follow-dsh', 'build-number', 'manual'] } } })
+    expect(workflow.on.workflow_dispatch).toMatchObject({ inputs: {
+      update_channel: { default: 'stable', options: ['stable', 'develop', 'nightly'] },
+      version_mode: { default: 'default', options: ['default', 'follow-dsh', 'build-number', 'manual'] },
+    } })
     expect(workflow.jobs.package).not.toHaveProperty('name')
     expect(workflow.on.workflow_dispatch).toMatchObject({ inputs: { test_release_id: { type: 'string', default: '', required: false } } })
     expect(workflow.on.workflow_dispatch).not.toHaveProperty('inputs.publish')
@@ -50,9 +53,9 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
     expect(archive['runs-on']).toEqual(['self-hosted', '${{ needs.package.outputs.runner }}'])
     const installer = archive.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'))!
     expect(uploads[0]?.if).toBe("always() && steps.checkout.outcome == 'success'")
-    expect(installer.if).toBe('success()')
-    expect(installer.with?.path).toBe('${{ steps.archive.outputs.path }}')
-    expect(installer.with).toMatchObject({ archive: false, overwrite: true, name: '${{ env.DESKTOP_ARCHIVE_NAME }}' })
+    expect(installer.if).toBe("${{ !cancelled() && steps.archive.outcome == 'success' }}")
+    expect(installer.with?.path).toBe('${{ steps.archive.outputs.dmg-path }}')
+    expect(installer.with).toMatchObject({ archive: false, overwrite: true, name: '${{ steps.archive.outputs.dmg-name }}' })
   })
 
   it('defaults to notarization and labels the explicit debugging option', () => {
@@ -89,6 +92,7 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
     expect(staging).toBeLessThan(steps.findIndex(step => step.name === 'Build signed installers'))
     const run = steps[staging]?.run ?? ''
     // Sources whose dsh does not ship the bundle, or that predate helper packaging, skip staging.
+    expect(run).toContain("optionalDependencies?.['@deepseek-ai/dsh-cua-macos']")
     expect(run.indexOf("dependencies?.['@deepseek-ai/dsh-cua-bundle']")).toBeLessThan(run.indexOf('scripts/cua-helper/package.ts --out'))
     expect(run.indexOf('[[ ! -f scripts/cua-helper/package.ts ]]')).toBeLessThan(run.indexOf('scripts/cua-helper/package.ts --out'))
     expect(run).toContain('pnpm exec tsx scripts/cua-helper/package.ts --out dist/cua-helper')
@@ -97,7 +101,16 @@ describe.each(['arm64', 'x64'])('macOS %s packaging', (arch) => {
 
   it('passes the same target to preparation, packaging and retention', () => {
     const archive = workflow.jobs['upload-artifact']!
-    expectDesktopArchive(archive, 1)
+    const uploads = expectDesktopArchive(archive, 3)
+    expect(archive.steps.find(step => step.id === 'archive')?.run).toContain('archive-desktop-ci.ts --split-macos')
+    for (const [index, kind] of ['dmg', 'update', 'metadata'].entries()) {
+      expect(uploads[index]?.with).toMatchObject({
+        name: '${{ steps.archive.outputs.' + kind + '-name }}',
+        path: '${{ steps.archive.outputs.' + (kind + '-path') + ' }}',
+        archive: false, overwrite: true, 'if-no-files-found': 'error', 'retention-days': 14,
+      })
+      expect(uploads[index]?.if).toBe("${{ !cancelled() && steps.archive.outcome == 'success' }}")
+    }
     const job = workflow.jobs.package!
     expect(job.env.DSH_DESKTOP_TARGET_PLATFORM).toBe('darwin')
     expect(job.env.DSH_DESKTOP_TARGET_ARCH).toBe(arch)

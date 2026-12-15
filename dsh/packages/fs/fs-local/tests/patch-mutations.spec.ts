@@ -3,11 +3,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import type { FsVersion } from '@deepseek-ai/dsh-fs'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
 import { parsePatch } from '@deepseek-ai/dsh-fs-patch'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import * as fsio from '../src/fsio.ts'
 import { LocalFileSystem } from '../src/index.ts'
 
 function hunks(old = 'old', replacement = 'new', context?: string) {
@@ -75,11 +75,11 @@ describe('source guards', () => {
     }
     const missing = await file('missing')
     await expect(run(missing)).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
-    await expect(run(missing, { version: FsVersion('old') })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    await expect(run(missing, { version: brandString<FsVersion>('old') })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
     await mkdir(join(root, 'directory'))
     await expect(run(await fs.resolve('directory'))).rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
     const source = await file('a', 'old\n')
-    await expect(run(source, { version: FsVersion('stale') })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    await expect(run(source, { version: brandString<FsVersion>('stale') })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
     expect(await bytes('a')).toBe('old\n')
     expect(await bytes('destination')).toBe('untouched')
   })
@@ -160,8 +160,8 @@ describe('moveFile', () => {
     const destination = await file('b', 'destination')
     await expect(fs.moveFile(source, await fs.resolve('./a'), {})).rejects.toMatchObject({ code: 'FS_SAME_TARGET' })
     await expect(fs.moveFile(source, destination, { expectedDestination: { kind: 'createIfAbsent' } })).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
-    await expect(fs.moveFile(source, destination, { expectedDestination: { kind: 'replaceIfVersion', version: FsVersion('stale') } })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
-    await expect(fs.moveFile(source, await file('absent'), { expectedDestination: { kind: 'replaceIfVersion', version: FsVersion('stale') } })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    await expect(fs.moveFile(source, destination, { expectedDestination: { kind: 'replaceIfVersion', version: brandString<FsVersion>('stale') } })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    await expect(fs.moveFile(source, await file('absent'), { expectedDestination: { kind: 'replaceIfVersion', version: brandString<FsVersion>('stale') } })).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
     await mkdir(join(root, 'directory'))
     await expect(fs.moveFile(source, await fs.resolve('directory'), {})).rejects.toMatchObject({ code: 'FS_NOT_REGULAR_FILE' })
     await expect(fs.moveFile(source, destination, { hunks: hunks('missing') })).rejects.toMatchObject({ code: 'FS_PATCH_MISMATCH' })
@@ -275,14 +275,26 @@ it('does not treat source mode as an existing Windows destination', async () => 
   expect(await bytes('b')).toBe('source')
 })
 
-it('rethrows an unexpected source-removal defect after destination publication', async () => {
+it('reports a source removal without an errno code as a retained source after destination publication', async () => {
   const { fs, file, bytes } = await setup()
   const source = await file('a', 'source')
   const destination = await file('b')
-  const defect = new Error('unexpected removal defect')
-  const remove = vi.spyOn(fsio, 'removeFile').mockRejectedValueOnce(defect)
-  onTestFinished(() => { remove.mockRestore() })
-  await expect(fs.moveFile(source, destination, {})).rejects.toBe(defect)
+  fs.internals.removeFile = async () => { throw new Error('unexpected removal failure') }
+  expect(await fs.moveFile(source, destination, {})).toMatchObject({
+    sourceDeleted: false, sourceFailure: { code: 'FS_IO_ERROR', message: `cannot delete "${source.displayPath}": unexpected removal failure` },
+  })
+  expect(await bytes('a')).toBe('source')
+  expect(await bytes('b')).toBe('source')
+})
+
+it('reports a non-Error source removal rejection by its text', async () => {
+  const { fs, file, bytes } = await setup()
+  const source = await file('a', 'source')
+  const destination = await file('b')
+  fs.internals.removeFile = async () => { throw 'removal rejected as text' }
+  expect(await fs.moveFile(source, destination, {})).toMatchObject({
+    sourceDeleted: false, sourceFailure: { code: 'FS_IO_ERROR', message: `cannot delete "${source.displayPath}": removal rejected as text` },
+  })
   expect(await bytes('a')).toBe('source')
   expect(await bytes('b')).toBe('source')
 })

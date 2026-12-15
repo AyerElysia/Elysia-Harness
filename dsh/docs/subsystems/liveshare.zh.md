@@ -2,9 +2,9 @@
 
 [English](liveshare.md) | 中文
 
-可选的 LiveShare bundle（`@deepseek-ai/dsh-experimental-liveshare`）让一位所有者通过独立的 Liveshare 服务端把一个或多个会话分享给外部 viewer。viewer 永远拿不到所有者的工具：所有者宿主机自己读取 viewer 的每个请求，以该 viewer 自己的 Peer 分派它，Gateway 依据本包注册的 [remote access](../../packages/api/remote-access/README.zh.md) 策略判定该 Peer 的 `share-viewer` principal，并把共享会话代表 viewer 运行的一切限制在分享所授予的工作区内。[包 README](../../packages/experimental/liveshare/README.zh.md)负责配置、客户端界面与限制；[Owner 说明](../../.agents/notes/implemented/feature/2026-09-13-liveshare-protocol-and-owner-surfaces.zh.md)负责其背后的安全姿态。
+可选的 LiveShare bundle（`@deepseek-ai/dsh-experimental-liveshare`）让一位所有者通过独立的 Liveshare 服务端把一个或多个会话分享给外部 viewer。viewer 永远拿不到所有者的工具：所有者宿主机自己读取 viewer 的每个请求，以该 viewer 自己的 Peer 分派它，Gateway 依据本包注册的 [remote access](../../packages/api/remote-access/README.zh.md) 策略判定该 Peer 的 `share-viewer` principal，并把共享会话代表 viewer 运行的一切限制在分享所授予的工作区内。[包 README](../../packages/experimental/liveshare/README.zh.md)负责配置、客户端界面与限制；本页负责其背后的安全姿态。
 
-分享以创建它时的会话来开始，`liveshareShares.addSessions` 可以为它增加更多源会话。每个源会话都按该分享的 ACL、档位、有效期、fork 开关与暴露的插件端点提供服务；Relay 注册与 viewer 页面保留第一个源会话，读者通过策略现在绑定的会话列表访问其余源会话。每个源会话必须属于该分享的同一个工作区：Host 会拒绝无法放进该工作区的源，因此所有读者都停留在同一个工作区根目录内。停止该分享会结束它的全部源会话。
+分享以创建它时的会话来开始，`liveshareShares.addSessions` 可以为它增加更多源会话。每个源会话都按该分享的 ACL、档位、有效期、fork 开关与暴露的插件端点提供服务；Relay 注册与 viewer 页面保留第一个源会话，读者通过策略现在绑定的会话列表访问其余源会话。每个源会话必须属于该分享的同一个工作区：Host 会拒绝无法放进该工作区的源，因此所有读者都停留在同一个工作区根目录内。`setPrimarySession` 重排该列表，并重新注册同一条分享，使 Relay 与 viewer 页面指向新的第一个源会话。`removeSessions` 从列表中移除源会话，关闭该分享当前的 viewer 调用与查看流，取消被移除源会话上由 viewer 发起的轮次并重算其源访问权限，拒绝移除最后一个源会话，且仅在 primary 改变时重新注册。移除源会话保持分享的 ID、链接、token、ACL、权限与有效期不变，该会话仍属于它的工作区。停止该分享会结束它的全部源会话。
 
 源码：[`packages/experimental/liveshare/src/host/fork-enforcement.ts`](../../packages/experimental/liveshare/src/host/fork-enforcement.ts)
 
@@ -32,15 +32,15 @@ fork 创建查看者拥有的新会话，源会话保持不变。Fork 授权检�
 
 同一个逻辑 fork 请求可能被发送多次。其身份绑定可信 viewer、分享、源会话与调用方的操作 id；边界是与该身份比较而非折入其中，因此重试会重复它已经产生的分叉会话，同一身份指向另一个边界会冲突而不是悄悄拿到更早的分叉会话，且预留在任何分叉会话存在之前就已持久化。宿主机记录 owner 的 fork 应答返回的分叉会话，重试已记录的操作会重放该应答。owner 的 `SessionForkRequest` 自己生成分叉会话 id，因此在创建分叉会话与记录它之间崩溃的宿主机重试时无法指名该分叉会话，会再创建一个；要关闭这一窗口，需要 Session Controller 的请求接受调用方提供的分叉会话身份。
 
-分叉会话工具守卫重新检查分享当前模式、有效期、查看者准入与撤销记录。撤回查看者会取消受影响的分叉会话工作与未决调用。`write` 降级为 `view` 后，写入守卫拒绝后续写入，不授予任何新工具，也不承诺立即取消正在运行的轮次。移除分享撤销已记录分叉会话并停止该会话正在运行的轮次；源执行层在该会话不再有任何分享时释放，并随 Agent 释放。已撤销分叉会话保留日志，源会话所有者可见历史绝不改写。
+分叉会话工具守卫重新检查分享当前模式、有效期、查看者准入与撤销记录。撤回查看者会取消受影响的分叉会话工作与未决调用。`write` 降级为 `view` 后，写入守卫拒绝后续写入，不授予任何新工具，也不承诺立即取消正在运行的轮次。移除分享撤销已记录分叉会话，并在该轮次由查看者发起时停止它；源执行层在该会话不再有任何分享时释放，并随 Agent 释放。已撤销分叉会话保留日志，源会话所有者可见历史绝不改写。
 
 ## 约束共享会话
 
 每个分享都让它的 viewer 通过正常 prompt 路径驱动*源*会话，任一档位的分享在活跃期间都会安装有界沙箱。`installSourceSessionAccess` 在该会话自身作用域中为部署提供的每个读取与检索面工具注册受限替代，并在任一同会话分享允许写入时再注册有界 `edit` 与 `write` 替代。执行层挂在会话上，但只约束分享查看者发起的轮次：`agent/pre-step` 在 Host 内存中记录一个轮次的已准入输入是否带有 share-viewer principal，守卫与替代定义对该轮次的每次执行读取这一结论。查看者发起的轮次只能运行这些替代定义；所有者自己发起的轮次保留会话原生工具，包括 `bash` 与不受限的文件工具。该结论在轮次准入时确定，不写入会话日志；重启后从下一个准入步骤重新计算。所有者在查看者轮次中追加的输入仍留在该受限轮次内。该会话的所有分享停止后执行层被释放，会话恢复自己的工具；最后一个可写分享降为 `view` 时重装只读层。
 
-安装结果报告源会话是否真正受到限制。没有 `read` 工具的部署或拒绝该替代注册的作用域会保留守卫并报告失败；某个工具自己的替代注册失败时，该工具保持拒绝，其余工具面照常运行。读取处理器以 `source-write-unavailable` 拒绝消息：限制未安装时，共享会话中查看者发起的轮次不会用所有者工具驱动。
+安装结果报告源会话是否真正受到限制。没有 `read` 工具的部署或拒绝该替代注册的作用域会保留守卫并报告失败；某个工具自己的替代注册失败时，该工具保持拒绝，其余工具面照常运行。读取处理器以 `source-write-unavailable` 拒绝消息：限制未安装时，共享会话中查看者发起的轮次不会用所有者工具驱动。无论由守卫还是受限工具判定，拒绝都记录同一标识：授权范围外的路径为 `FsError` `FS_SANDBOX_DENIED`，其他授权拒绝为 `LiveshareForkDeniedError` 及 `FORK_*` code。
 
-每次操作都会重新读取维持该会话可驱动的分享的 Relay 授权，且读取与其授权的工具调用在同一同步步骤内完成，因此排队超过其准入授权的输入无法凭过期准入行动。执行层按会话安装：同一会话的多个分享共用一个安装，一条携带多个源会话的分享则为每个源会话各安装一层；分享收窄或结束时改变该层允许的操作——没有任何活跃分享可写时拒绝有界写入，会话不再有分享时释放执行层。Host 不把正在运行的轮次归属给准入它的查看者，因此结束某个分享的授权会停止该会话正在运行的轮次，而不是只挑出该查看者的工作；内存中的查看者轮次标记只决定该轮次运行哪套工具面。
+每次操作都会重新读取维持该会话可驱动的分享的 Relay 授权，且读取与其授权的工具调用在同一同步步骤内完成，因此排队超过其准入授权的输入无法凭过期准入行动。执行层按会话安装：同一会话的多个分享共用一个安装，一条携带多个源会话的分享则为每个源会话各安装一层；分享收窄或结束时改变该层允许的操作——没有任何活跃分享可写时拒绝有界写入，会话不再有分享时释放执行层。只有 Relay 明确回答没有该分享——404 或 410——才撤回分享：结束它持有的授权，并停止查看者发起的轮次。Relay 拒绝的读取——401 或 403——结束准入而不撤回分享：不再服务任何查看者输入，已打开的调用与流被释放，所有者自己的轮次继续运行。读取超时、以其它状态失败或响应无法解析时保留所持有的声明及其允许的一切，而查看者入口在读取重新成功前保持拒绝。授权确实结束时，由内存中的查看者轮次标记决定停止什么：查看者发起的轮次会被停止，所有者自己发起的轮次继续运行，并按该轮次在各自源会话中记录的来源判定。查看者自己的 Stop 与其他输入一样进入会话控制器，因此仍会停止该会话当前运行的轮次。
 
 受限文件工具解析其自身参数声明的每个路径，检查获授根目录包含每个目标，再以目标的规范路径委托。无路径的 `glob` 或 `grep` 搜索会话的工作目录，由替代定义补齐并按命名路径一样检查；`present` 调用检查它列出的每个文件；无本地文件副作用的工具原样委托。有界编辑执行同样的包含检查，使用 `fs/edit-intent`，并发布 `editText` 返回的版本；有界写入使用 `fs/write-intent`，并发布 `writeText` 返回的版本。异步意图等待后，Host 解析当前会话沙箱策略并重新检查分享授权。该策略作为 `editText` 或 `writeText` 的第五个参数，位于 `signal` 之后，由沙箱后端据此限制变更。包含关系按路径检查，若本地进程在检查与打开之间把获授范围内的目录换成符号链接，操作可能被改指别处；基于目录句柄锚定操作留待单独变更引入。
 
@@ -90,10 +90,31 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('addSessions') addSessions(request: AddShareSessionsRequest): Promise<ShareSessions>
 
 /**
- * Refresh titles and Liveshare server authority, then list this host's shares.
+ * Remove source Sessions from one share this host already publishes.
+ * @param request - Share and the Sessions to remove.
+ * @returns The source Sessions the share still serves.
+ */
+@Remote('removeSessions') removeSessions(request: RemoveShareSessionsRequest): Promise<ShareSessions>
+
+/**
+ * Make one existing source Session the share's primary Session.
+ * @param request - Share and the Session to move to the front.
+ * @returns The source Sessions in their new primary-first order.
+ */
+@Remote('setPrimarySession') setPrimarySession(request: SetSharePrimarySessionRequest): Promise<ShareSessions>
+
+/**
+ * List this host's shares, refreshing titles and Liveshare server authority when this host owns the state.
  * @returns Every share this host publishes.
  */
 @Remote('list') list(): Promise<OwnerShareList>
+
+/**
+ * Reconnect an unexpired owner share at its original address. An online share needs no registration.
+ * @param request - Share whose existing link is to be reconnected.
+ * @returns Completion when connected; rejects if the share is gone, expired, or cannot reconnect.
+ */
+@Remote('reconnect') reconnect(request: ReconnectShareRequest): Promise<void>
 
 /**
  * Stop one share locally, revoke its forks, and delete its row on the Liveshare server when reachable.
@@ -156,8 +177,8 @@ The Gateway decides each call through remote access, so a `share-viewer` Peer is
 @Remote('testRelay') testRelay(): Promise<RelayConnectivityView>
 
 /**
- * Register one throwaway share to check whether this host may publish.
- * @param request - Session the throwaway registration names.
+ * Ask the Liveshare server whether this host may publish one Session's share.
+ * @param request - Session the check names.
  * @returns The Liveshare server's decision about this host's credential.
  */
 @Remote('testPublish') testPublish(request: TestPublishRequest): Promise<RelayPublishView>

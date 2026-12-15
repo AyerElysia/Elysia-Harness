@@ -7,7 +7,7 @@
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
-/** Internal exported basis for the public `TerminalSessionId` type/value pair. */
+/** Internal exported basis for the public `TerminalSessionId` type. */
 export type TerminalSessionIdValue = Branded<'TerminalSessionId'>
 
 /** Why one interactive send returned control to its caller. */
@@ -24,6 +24,9 @@ export type TerminalSignal = 'SIGINT' | 'SIGTERM' | 'SIGKILL' | 'SIGTSTP' | 'SIG
 export type TerminalSessionStatus =
   | { kind: 'running' }
   | { kind: 'exited'; exitCode: number | null; signal: NodeJS.Signals | null }
+
+/** Party that can write to a session whose backend lets the user take it over from its owning agent. */
+export type TerminalSessionControl = 'agent' | 'user'
 
 /** Request to create one owner-scoped PTY session. */
 export interface TerminalSpawnRequest {
@@ -127,6 +130,8 @@ export interface TerminalSessionSnapshot {
   pid?: number
   /** Current top-level process status. */
   status: TerminalSessionStatus
+  /** Who can write to the session now, when its backend reports it; the owner can only read while it is `user`. */
+  control?: TerminalSessionControl
 }
 
 /** Backend-owned live session retained by {@link TerminalSessionService}. */
@@ -135,6 +140,8 @@ export interface TerminalBackendSession {
   readonly motd: string
   /** Top-level process id when one exists. */
   readonly pid?: number
+  /** Who can write to the session now, for a backend whose sessions the user can take over; read at each snapshot. */
+  readonly control?: TerminalSessionControl
   /** Start one exclusive send operation. */
   startSend(request: TerminalSendRequest): TerminalSendOperation
   /** Read one bounded page from retained scrollback. */

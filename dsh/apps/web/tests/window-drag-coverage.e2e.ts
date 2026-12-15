@@ -20,7 +20,8 @@ import type { Browser, Locator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { initialShortcutConfig } from '@deepseek-ai/dsh-client-shortcuts/protocol'
-import { ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { type ToolCallId, createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import {
   INTERACTIVE_SELECTOR, RECALL_MARK, isDraggableAt, type RegionRect,
@@ -127,12 +128,14 @@ function firstRecallPulse(page: Page): Promise<boolean> {
 }
 
 /**
- * Wait until nothing under the page is animating, so a probe measures the settled
- * layout instead of a frame of a column slide.
+ * Wait until nothing time-driven under the page is animating, so a probe measures
+ * the settled layout instead of a frame of a column slide. Scroll-driven
+ * animations are excluded: they follow scroll position and never settle.
  * @param page - the page under test.
  */
 async function settled(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.getAnimations()
+    .filter(animation => animation.timeline instanceof DocumentTimeline)
     .every(animation => animation.playState === 'finished' || animation.playState === 'idle')),
   { timeout: 20_000 }).toBe(true)
 }
@@ -252,7 +255,7 @@ describe('web e2e: macOS window drag coverage', () => {
     const { page, tripwire } = await desktopPage()
     try {
       const session = await connectWorkspaceSession(page, 'scrolled-drag-content')
-      const callId = ToolCallId('window-drag-scroll-command')
+      const callId = brandString<ToolCallId>('window-drag-scroll-command')
       const args = JSON.stringify({ command: 'printf drag-fixture', description: 'Inspect scroll fixture' })
       session.append('turn/start', { turn: 1 })
       session.append('user/message', createUserMessage({
@@ -290,7 +293,7 @@ describe('web e2e: macOS window drag coverage', () => {
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
       await scaffold.ctx.sessions.flush(session)
       await page.getByText('Drag scroll fixture complete.', { exact: true }).waitFor()
-      const tool = page.locator('[data-sample="bash"]').first()
+      const tool = page.locator('[data-sample="bash"] [data-disclosure-row]').first()
       await expandOwningTurnProcess(page, tool)
       await tool.waitFor()
       expect(await tool.getAttribute('role')).toBe('button')
@@ -333,7 +336,7 @@ describe('web e2e: macOS window drag coverage', () => {
       const panel = page.locator('[data-sidebar-right-panel][data-sidebar-right-open]')
       await panel.waitFor()
       await settled(page)
-      const body = panel.locator('[data-dockkit-pane] > [class*="_paneBody_"]').first()
+      const body = panel.locator('[data-dockkit-pane] > [data-dockkit-pane-body]').first()
       await body.waitFor()
       // The existing pane supplies the no-drag owner; plain fixture content isolates CSS inheritance from plugin behavior.
       await body.evaluate((element) => {
@@ -650,6 +653,7 @@ describe('web e2e: macOS window drag coverage', () => {
         const rect = element.getBoundingClientRect()
         return Math.round(innerWidth - rect.right) === 0
           && element.getAnimations({ subtree: true })
+            .filter(animation => animation.timeline instanceof DocumentTimeline)
             .every(animation => animation.playState === 'finished' || animation.playState === 'idle')
       }), { timeout: 15_000 }).toBe(true)
 
@@ -779,6 +783,34 @@ describe('web e2e: macOS window drag coverage', () => {
       expect(tripwire.pageErrors).toEqual([])
     } catch (error) {
       await saveFailureShot(page, 'window-drag-coverage-collapsed')
+      throw error
+    } finally {
+      await page.close()
+    }
+  }, 120_000)
+
+  it('keeps the header draggable and the sidebar row unpinned while the title context menu is open', async () => {
+    const { page, tripwire } = await desktopPage()
+    try {
+      await connectTranscriptWorkspace(page, 'title-menu-drag')
+      await settled(page)
+      const header = page.locator('[data-slot="conversation.header"] > header')
+      const box = await rectOf(page, '[data-slot="conversation.header"] > header')
+      const blank = [box.x + box.width - 160, box.y + 8] as const
+      const sessionId = await page.locator('[data-conversation-session]').getAttribute('data-conversation-session')
+      const sessionRow = page.locator(`[data-row-key="session:${sessionId}"]`)
+      await sessionRow.waitFor()
+      await header.locator('nav [tabindex]').last().click({ button: 'right' })
+      const menu = page.locator('[data-context-menu][role="menu"]')
+      await menu.waitFor()
+      expect(isDraggableAt(await collectedRegions(page, INTERACTIVE_SELECTOR), ...blank), 'the blank header run under an open menu').toBe(true)
+      expect(await sessionRow.locator('[data-context-menu-trigger]').isVisible(), 'the sidebar row actions for a menu opened elsewhere')
+        .toBe(false)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'detached' })
+      expect(tripwire.pageErrors).toEqual([])
+    } catch (error) {
+      await saveFailureShot(page, 'window-drag-coverage-title-menu')
       throw error
     } finally {
       await page.close()
@@ -988,7 +1020,8 @@ describe('web e2e: macOS window drag coverage', () => {
         const overlay = element.parentElement
         const rect = overlay?.getBoundingClientRect()
         return {
-          parentIsBody: overlay?.parentElement === document.body,
+          // The application document portal's wrapper is the body child.
+          parentIsBody: overlay?.parentElement?.matches('body > [data-document-portal]') === true,
           coversWindow: rect !== undefined && rect.top <= 0 && rect.bottom >= innerHeight,
         }
       })

@@ -85,7 +85,7 @@ Blast Radius 的 DSH 包装使用当前运行的可执行文件提供 Node 计�
 | `$.plugin` | `name`、`root` | `defineMod` 的规格 |
 | `$.ui` | `resolve`、`invalidate`、`open`、`close`、`panes`、`log`、`toast`、`status`、`ask` | `resolve` 交出元素构造器；`invalidate`、`open`、`close` 重绘横幅；`ask` 基于 `ctx.userQuestions`；`log`、`toast`、`status` 到达宿主日志 |
 | `$.command` | `register`、`run`、`list` | `ctx.commands`，限定在事件所属的智能体 |
-| `$.tool` | `register`、`call`、`list` | `ctx.tools`；注册的工具名为 `mcp__<plugin>__<tool>`；工具推迟到下一请求的上下文会注入会话 |
+| `$.tool` | `register`、`call`、`list` | `ctx.tools`；注册的工具名为 `mcp__<plugin>__<tool>`；工具推迟到下一请求的上下文会注入会话；`list` 返回发起调用的智能体的根注册表条目，在 PTC 根注册表下只有 `run_code`，没有根注册表时以 `TOOL_REGISTRY_UNAVAILABLE` 拒绝 |
 | `$.prompt` | `submit` | `agent.followup()`，作为 `user` 来源的消息，除非 `asUser` 否则套上"来自模组"的框架；它触发的 `prompt.submit` 带 `origin: { kind: 'plugin', name }` |
 | `$.session` | `id`、`cwd`、`root`、`model`、`turns`、`messages`、`usage`、`version` | 智能体的 Session、`agents.turnBoundaryOf()` 和可选的 `tokenMeter.contextPressure()`；`cwd` 通过 `ctx.workingDirectory` 报告已提交的当前目录；`root` 保留原始项目 |
 | `$.state` | `get`、`set` | 为会话持有的内存，以模组命名的 `{ plugin, key }` 寻址；`ui.render` 期间的读取会让横幅订阅 |
@@ -184,7 +184,7 @@ Message from the "<plugin>" mod:
 
 #### 模型看到什么
 
-`{ deny: reason }` 答案把 `Error: <reason>` 渲染为工具结果。`{ result }` 答案在工具为模组注册或值满足工具输出 schema 时经工具自身的呈现器渲染，否则作为携带该文本的错误形态结果。`next` 之后改写的结果替换工具的内容文本。被丢弃的提示词以 `blocked` 结束该轮，没有模型可见的消息。持有 `tool.call` 的模组（Blast Radius）把结果推迟到按钮决定为止；模型只看到结局。
+`{ deny: reason }` 答案把 `Error: <reason>` 渲染为工具结果。`{ result }` 答案在工具为模组注册或值满足工具输出 schema 时经工具自身的呈现器渲染，否则作为携带该文本的错误形态结果。拒绝记录 `ModDenied` 与 `MOD_DENIED`，错误形态的答案记录 `ModAnswered` 与 `MOD_ANSWERED`，没有 `tool.call` 钩子作答的模组注册工具调用以 `ModUnansweredError` 与 `MOD_UNANSWERED` 失败。`next` 之后改写的结果替换工具的内容文本。被丢弃的提示词以 `blocked` 结束该轮，没有模型可见的消息。持有 `tool.call` 的模组（Blast Radius）把结果推迟到按钮决定为止；模型只看到结局。
 
 #### Token 影响
 

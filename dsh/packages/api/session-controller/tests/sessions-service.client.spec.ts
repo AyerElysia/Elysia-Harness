@@ -4,7 +4,8 @@ import { describe, expect, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionReference } from '../src/client/contract/sessions.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { ok, streamHandle, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
@@ -199,7 +200,7 @@ describe('scope tree', () => {
     await vi.waitFor(() => {
       expect(binding.session.getSnapshot().openState).toBe('open')
     })
-    const attemptId = LlmAttemptId('web-live-attempt')
+    const attemptId = brandString<LlmAttemptId>('web-live-attempt')
     const durableMessage = {
       type: 'event' as const,
       event: {
@@ -276,7 +277,7 @@ describe('scope tree', () => {
 
   it('replaces an active assistant baseline on reconnect without duplicate chunks', async ({ bench }) => {
     const b = bench()
-    const attemptId = LlmAttemptId('reconnect-attempt')
+    const attemptId = brandString<LlmAttemptId>('reconnect-attempt')
     let records: SessionHistoryRecord[] = []
     let assistantStreamBaseline: SessionAssistantStreamBaseline = {
       revision: 2,
@@ -323,7 +324,7 @@ describe('scope tree', () => {
 
   it('stages a post-opening assistant settlement behind its exact active attempt', async ({ bench }) => {
     const b = bench()
-    const attemptId = LlmAttemptId('reconnect-settlement-attempt')
+    const attemptId = brandString<LlmAttemptId>('reconnect-settlement-attempt')
     const priorMessage = {
       type: 'event' as const,
       event: {
@@ -415,7 +416,7 @@ describe('scope tree', () => {
 
   it('replaces an invalid settlement with the authoritative post-end baseline', async ({ bench }) => {
     const b = bench()
-    const attemptId = LlmAttemptId('reconnect-end-index-attempt')
+    const attemptId = brandString<LlmAttemptId>('reconnect-end-index-attempt')
     const prior = {
       type: 'event' as const,
       event: { type: 'turn/start', seq: 0, time: 19, data: { turn: 1 } },
@@ -944,6 +945,29 @@ describe('fork', () => {
     expect(b.mock.remote.session.fork).toHaveBeenCalledExactlyOnceWith({ sessionId: source, atSeq: 7, ...permission })
     expect(b.svc.binding(source)).toBeUndefined()
     expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
+  })
+
+  it('reports a child published before Workspace attachment fails, then rejects', async ({ bench }) => {
+    const b = bench()
+    b.mock.remote.session.fork.mockResolvedValueOnce(err(new RemoteError(
+      'session/workspace-attach-failed', 'ledger unavailable', { sessionId: sid('child'), workspaceId: 'ws' },
+    )))
+    const onCreated = vi.fn<(childId: SessionId) => void>()
+
+    const failure = await b.svc.fork({ sessionId: sid('source'), origin: 'side', onCreated }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(SessionForkError)
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(sid('child'))
+    expect(b.svc.list.getSnapshot().byId[sid('child')]).toMatchObject({ id: 'child', origin: 'side', parentId: 'source' })
+  })
+
+  it('forwards a side origin to the Remote request', async ({ bench }) => {
+    const b = bench()
+    b.mock.remote.session.fork.mockResolvedValueOnce(ok({ sessionId: sid('child') }))
+
+    await expect(b.svc.fork({ sessionId: sid('source'), origin: 'side' })).resolves.toBe(sid('child'))
+
+    expect(b.mock.remote.session.fork).toHaveBeenCalledExactlyOnceWith({ sessionId: sid('source'), origin: 'side' })
   })
 
   it('preserves the Host migration refusal without creating or opening a Session', async ({ bench }) => {

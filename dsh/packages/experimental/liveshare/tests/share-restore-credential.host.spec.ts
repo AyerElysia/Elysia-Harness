@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ownerHostClaimPath } from '../src/host/owner-host-claim.ts'
 import { apply, type Config } from '../src/host/share-host.ts'
 import type {} from '../src/index.ts'
 
@@ -41,6 +42,7 @@ interface GatewayUpgrade {
 interface RelayStandIn {
   readonly origin: string
   readonly upgrades: GatewayUpgrade[]
+  readonly disconnect: () => void
   readonly close: () => Promise<void>
 }
 
@@ -120,13 +122,24 @@ function expiredCredentialFile(directory: string, relay: string): string {
  * the real Relay uses for a first publish it will not admit — the same answer the owner's gateway
  * worker treats as a decision about that registration rather than as a transient failure.
  * @param accepts Whether the credential one upgrade presented is admitted.
+ * @param allowedSubjects Subjects the Relay currently admits to the share.
  * @returns The stand-in origin, every upgrade it saw, and its disposer.
  */
-async function relayStandIn(accepts: (credential: string | undefined) => boolean): Promise<RelayStandIn> {
+async function relayStandIn(
+  accepts: (credential: string | undefined) => boolean,
+  allowedSubjects: () => readonly string[] = () => [],
+): Promise<RelayStandIn> {
   const upgrades: GatewayUpgrade[] = []
   const wss = new WebSocketServer({ noServer: true })
   const server = createServer((req, res) => {
-    const path = new URL(req.url ?? '/', 'http://relay.local').pathname
+    const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://relay.local')
+    if (path === '/__liveshare/requests' && searchParams.get('shareId') === SHARE_ID && req.headers.authorization === `Bearer ${GATEWAY_TOKEN}`) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      const allowedSubjectIds = allowedSubjects()
+      res.end(JSON.stringify({ version: allowedSubjectIds.length ? 2 : 1, accessMode: allowedSubjectIds.length ? 'selected' : 'open',
+        sessionMode: 'view', allowedSubjectIds, requests: [] }))
+      return
+    }
     if (path === '/__liveshare/share/claim') {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ shareId: SHARE_ID, ownerVerified: true, claimed: true }))
@@ -169,6 +182,7 @@ async function relayStandIn(accepts: (credential: string | undefined) => boolean
   return {
     origin: `http://127.0.0.1:${String(port)}`,
     upgrades,
+    disconnect: () => { for (const client of wss.clients) client.terminate() },
     close: async () => {
       for (const client of wss.clients) client.terminate()
       wss.close()
@@ -209,6 +223,39 @@ describe('restoring a share with a credential this host reads as expired', () =>
     // The host's own read of the sign-in says it is past, which is what used to withhold the header.
     expect(await identityState(host, relay.origin)).toBe('expired')
     await expect.poll(async () => (await listedShares(host))[0]?.online, { timeout: 15_000 }).toBe(true)
+  }, 30_000)
+
+  it('manually reconnects the original link after automatic reconnection stops', async () => {
+    let available = true
+    let allowed: readonly string[] = []
+    const relay = await relayStandIn(() => available, () => allowed)
+    disposers.push(relay.close)
+    const directory = stateDirectory()
+    const { host } = ownerRoutes()
+    const dispose = await apply(host, {
+      ownerStateFile: ownerStateFile(directory, relay.origin),
+      ownerCredentialFile: expiredCredentialFile(directory, relay.origin),
+    })
+    disposers.push(dispose)
+
+    const list = async () => (await host.liveshareShares.list()).shares
+    await expect.poll(async () => (await list())[0]?.online, { timeout: 20_000 }).toBe(true)
+    const original = (await list())[0]!
+    expect(original.shareId).toBe(SHARE_ID)
+    expect(original.link).toBe(`${relay.origin}/?shareId=${SHARE_ID}`)
+    available = false
+    relay.disconnect()
+    await expect.poll(async () => (await list())[0]?.reconnectStopped, { timeout: 20_000 }).toBe(true)
+    allowed = ['remaining-reader']
+    available = true
+    await host.liveshareShares.reconnect({ shareId: original.shareId })
+
+    expect(await list()).toMatchObject([{ shareId: original.shareId, link: original.link, online: true }])
+    expect(relay.upgrades).toHaveLength(3)
+    expect(relay.upgrades[2]).toMatchObject({ shareId: SHARE_ID, authorization: `Bearer ${GATEWAY_TOKEN}`, credential: STORED_TOKEN })
+    expect(relay.upgrades[0]?.search.get('accessMode')).toBe('open')
+    expect(relay.upgrades[2]?.search.get('accessMode')).toBe('selected')
+    expect(relay.upgrades[2]?.search.getAll('allowedSubjectId')).toEqual(['remaining-reader'])
   }, 30_000)
 
   it('keeps a refused share and registers it again once a credential arrives', async () => {
@@ -258,4 +305,46 @@ describe('restoring a share with a credential this host reads as expired', () =>
     })
     await expect.poll(async () => (await listedShares(host))[0]?.online, { timeout: 15_000 }).toBe(true)
   }, 40_000)
+})
+
+describe('a credential imported by a host that does not own the owner state', () => {
+  it('is stored without re-registering or claiming the shares the holder serves', async () => {
+    // The shares a second host holds are its restore snapshot and all offline, so re-registering them
+    // would send an add-share for every one and move the registrations away from the holder.
+    const relay = await relayStandIn(() => true)
+    const directory = stateDirectory()
+    const stateFile = ownerStateFile(directory, relay.origin)
+    // Another live host holds the claim: the record names a process this spec did not start.
+    writeFileSync(ownerHostClaimPath(directory), JSON.stringify({ hostId: 'holder', pid: process.ppid }))
+    const { routes, host } = ownerRoutes()
+    const dispose = await apply(host, {
+      ownerStateFile: stateFile,
+      ownerCredentialFile: join(directory, 'owner-credential.json'),
+    } satisfies Config)
+    disposers.push(async () => { await dispose(); await relay.close() })
+    const holderClaim = readFileSync(ownerHostClaimPath(directory), 'utf8')
+
+    const imported = await routes.get('/api/liveshare.ownerCredential')?.(new Request(
+      'http://owner.local/api/liveshare.ownerCredential',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ credential: RENEWED_TOKEN }),
+      },
+    ))
+    expect(imported?.status).toBe(200)
+    // The sign-in is this host's own, so it commits and reads back as the credential it holds.
+    expect(JSON.parse(readFileSync(join(directory, 'owner-credential.json'), 'utf8'))).toMatchObject({
+      relay: relay.origin,
+      credential: RENEWED_TOKEN,
+    })
+    // The identity this host reports is its own sign-in, which it can read; every owner action that
+    // would change the shares is refused, and nothing it did reached the Relay.
+    await expect(host.liveshareShares.identity({ relay: relay.origin }))
+      .resolves.toMatchObject({ state: 'verified' })
+    await expect(host.liveshareShares.addSessions({ shareId: SHARE_ID, sessionIds: [SESSION_ID] }))
+      .rejects.toMatchObject({ code: 'liveshareShares/owner-state-held' })
+    expect(readFileSync(ownerHostClaimPath(directory), 'utf8')).toBe(holderClaim)
+    expect(relay.upgrades).toHaveLength(0)
+  }, 20_000)
 })

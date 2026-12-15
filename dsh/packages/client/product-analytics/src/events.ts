@@ -1,6 +1,6 @@
 /** Desktop analytics fields selected by product event owners. */
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 
 /** Event names and their selected product attributes. */
 export interface ProductEventMap {
@@ -66,7 +66,7 @@ export type SidebarAnalyticsPosition = 'sidebar' | 'sidebar_more' | 'titlebar'
 export type EntryAnalyticsRegion = 'sidebar' | 'conversation' | 'rightbar'
 
 /** Built-in presets, independent of localized names and custom preset identifiers. */
-export type AnalyticsPreset = 'creator' | 'ptc' | 'minimal' | 'standard'
+export type AnalyticsPreset = 'creator' | 'chat' | 'ptc' | 'minimal' | 'standard'
 
 /** Public page names independent of internal onboarding state names. */
 export type OnboardingPage = 'onboarding_welcome' | 'onboarding_recharge' | 'onboarding_use_case' | 'onboarding_process'

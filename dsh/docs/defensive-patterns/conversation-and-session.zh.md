@@ -9,10 +9,12 @@
 Session 数据一律经 Projection 读取与计算。客户端读投影值，而不是拉 Session 日志；属于该会话的计算以注册单元的形式运行并**推送**结果，而不是按需重算。同一个问题若有两个答案——一个拉取、一个推送——两者就会分叉，渲染可能显示出 Session 日志已不再支持的值。
 
 - 判定条件：客户端渲染的每个 Session 派生值都在渲染位置经投影读取取得，每个新增的会话内计算都注册为单元、其结果以已发布值的形式到达客户端。组件自己拉取 Session 数据、或读者按需触发一次计算，都属违规。
-- State 与 View：单元折叠 host 侧 State，并在其上声明客户端可见的 View，二者分工写在注册里。`ProjectionDefinition` 的字段与驱动它们的注册表归 [session-projection.zh.md](../subsystems/session-projection.zh.md#ctxsessionprojections--sessionprojectionregistry)。
+- State 计算：Session 派生值由所属服务注册的 `ProjectionDefinition` 计算：其同步 `init`/`apply` 折叠生成 host State，所属服务再通过领域方法暴露该 State。消费方或组件折叠事件、拼装事件数组或维护第二份缓存，均违反这一分工。
+- Projection 计算：同一定义的可选 `wire.view` 将 State 映射为客户端可见的 Projection 值；projection 读取面与缓存行读取该值，绝不从事件重算。`ProjectionDefinition` 的字段与驱动它们的注册表归 [session-projection.zh.md](../subsystems/session-projection.zh.md#ctxsessionprojections--sessionprojectionregistry)。
 - 版本：`stateVersion` 从 1 起。遵循[检查点版本规则](../../packages/session/session-projection/README.zh.md)：状态字段或折叠变化需要递增版本，但经过测试、保留历史含义且旧检查点加后缀恢复与全量回放一致的可选字段扩展除外。同一 key 以不同版本注册两次会抛错，而不是合并。
 - 计算策略：单元默认全量计算。收窄某个单元的计算范围需要对应领域专家确认，绝不能由实现者自行决定。
 - 边界：非完全 projection 渲染可用于某些 key 的界面可用性展示，例如在连接中的 Session 应答之前先画缓存块。它绝不参与对外可见结果的判定，那些结果等标准 projection 值。
+- 历史读取：`ReadonlySessionData.eventAt`/`snapshotEvents`、`SessionObservation.events` 以及既有的 `Session.eventAt`/`snapshotEvents`/`ownEvents` 包装已废弃；禁止新增生产代码引用。计算派生值使用所属服务的 projection State；仅在显式读取事件负载时 `await ReadonlySessionData.readEvents()`。`verify-no-new-deprecated-api-uses` 拒绝未记录在 `scripts/no-new-deprecated-api-uses.baseline.json` 中的生产引用；常规检查容忍已失效的基线条目，按需运行 `pnpm run verify-no-new-deprecated-api-uses --prune` 将其移除。测试文件和辅助非源码文件由门禁的显式 glob 列表排除，测试文件可以使用这些历史读取方法；其他弃用 API 仍由 lint 报错。两个 compiler face 之外的生产源码会失败。
 
 在渲染位置读取、并以注册代替拉取，两者都合规：
 
@@ -64,7 +66,7 @@ type ListingView =
   | { kind: 'unknown' }
 
 function readListing(header: SessionHeader, keys: readonly ProjectionKey[]): ListingView {
-  const cached = ctx.sessionProjectionCache.cachedSnapshot(header, keys)
+  const cached = ctx.sessionProjections.getProjectionsFromCache(header, keys)
   return cached === undefined ? { kind: 'unknown' } : { kind: 'cached', snapshot: cached }
 }
 // Opening the complete log is a separate operation the caller names, never this fallback.
@@ -74,7 +76,7 @@ function readListing(header: SessionHeader, keys: readonly ProjectionKey[]): Lis
 
 ```ts ignore-check
 function readListing(header: SessionHeader, session: Session): ListingView {
-  const cached = ctx.sessionProjectionCache.cachedSnapshot(header)
+  const cached = ctx.sessionProjections.getProjectionsFromCache(header)
   if (cached !== undefined) return { kind: 'cached', snapshot: cached }
   return coldReadCompleteLog(session)   // every miss pays the full-log read
 }
@@ -97,7 +99,7 @@ class SidebarSessionView implements Disposable {
   private readonly reference: SessionReference
 
   constructor(readonly id: SessionId, sessions: ISessions) {
-    this.reference = sessions.retain(id, { source: 'sidebarView' })
+    this.reference = sessions.retain(id, { source: 'sidebarView', facets: { conversation: true } })
     void this.reference.ready.catch((error: unknown) => { console.error('opening failed:', error) })
   }
 
@@ -124,6 +126,26 @@ export function reclaimIdle(): void {
 ```
 
 没有人能数清谁仍在使用该 Session，下一个新增的 Session 状态也会漏出枚举、永远不被回收。
+
+## 保留的摘录不会让来源字符串常驻内存
+
+Session 事件、工具结果的 `meta`，以及其他在 Session 生命周期内保留的值，若取自大型临时字符串（例如解码后的文件文本或命令输出）的摘录，都要先复制该摘录。在 V8 中，长度不少于 13 个字符的 `slice`、`substring`、`split` 片段或正则表达式捕获可能引用整个父字符串，拼接结果会引用其各个组成部分，而 `Session.append` 复制对象，不复制字符串存储。因此，`meta` 中保留的一行 200 个字符的文本可能让一个 16 MB 的文件一直留在内存中，直到 Session 关闭。
+
+- 判定条件：被保留的字符串是否可能是某个更大字符串的摘录，而该更大字符串本应被垃圾回收？摘录在保留之前用 `Buffer.from(text, 'utf16le').toString('utf16le')` 复制；测试丢弃一个分配在堆上的来源字符串、强制垃圾回收，并检查堆内存用量不随来源大小增长。
+- 边界：该规则适用于存活时间超过本次操作的摘录。来源本身被保留，或值来自 `JSON.parse`、`TextDecoder` 或 `Buffer#toString` 时，该规则不适用。`String()`、`slice(0)`、`trim()`、`'' + text` 和 `join` 可能返回输入字符串本身，不算复制。
+- 归口：截取摘录的代码负责复制；Session 在 append 时不复制字符串。
+
+返回行由 slice 拼成时，`read` 工具把它复制一次：
+
+```ts ignore-check
+const line = lineHasSlice ? Buffer.from(lineBuffer, 'utf16le').toString('utf16le') : lineBuffer
+```
+
+保留 slice 会把解码后的文件一并保留：
+
+```ts ignore-check
+const line = lineBuffer // may be a slice of the whole decoded file
+```
 
 ## 节点计算是增量的，流式发布是合批的
 

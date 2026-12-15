@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
+import { contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import assert from 'node:assert/strict'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -8,7 +8,7 @@ import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ILayout, PanelInfo } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { allowAllAccess, StaticRemoteAccess, TestRemote, usePinnedBrowserLanguages } from '@deepseek-ai/dsh-client-test-runtime'
 import * as settings from '@deepseek-ai/dsh-client-ui-settings/client'
 import { apply, inject, NS, PANEL_ID } from '../src/client/index.ts'
@@ -17,6 +17,7 @@ import { PluginRefreshToast, type PluginRefreshToastFace } from '../src/client/P
 import { PluginsPanelIcon } from '../src/client/PluginsPanelIcon.tsx'
 import type { PluginManagerFace } from '../src/client/manager-store.ts'
 import type { createNavigationStore } from '../src/client/navigation-store.ts'
+import type { ClientSyncFace } from '../src/client/PluginManagerPage.tsx'
 
 usePinnedBrowserLanguages('zh-CN')
 beforeEach(() => { localStorage.clear() })
@@ -77,13 +78,13 @@ async function bench(allows: ((action: string) => boolean) | 'switchable' = () =
     }
   }
   new LocaleHolder(ctx)
-  const list = vi.fn(() => Promise.resolve({ ok: true as const, value: { entries: [], managementAvailable: true } }))
+  const listBundles = vi.fn(() => Promise.resolve({ ok: true as const, value: [] }))
   const remote = new TestRemote(ctx, {
     settings: { describe: vi.fn(async () => ({ ok: true as const, value: { writable: true, hasDocument: true, namespaces: [] } })) },
-    pluginInventory: { list },
+    pluginInventory: { list: vi.fn(() => Promise.resolve({ ok: true as const, value: { entries: [], managementAvailable: true } })) },
     pluginRegistryProbe: { fastest: vi.fn(async () => ({ ok: true as const, value: null })) },
     pluginManager: {
-      listBundles: vi.fn(() => Promise.resolve({ ok: true as const, value: [] })),
+      listBundles,
       listPlugins: vi.fn(() => Promise.resolve({ ok: true as const, value: [] })),
       registries: vi.fn(() => Promise.resolve({ ok: true as const, value: { registry: null, fallbackRegistries: [], resolved: null } })),
       readBundleDetail: vi.fn(() => Promise.resolve({ ok: true as const, value: { status: 'none' as const } })),
@@ -91,10 +92,13 @@ async function bench(allows: ((action: string) => boolean) | 'switchable' = () =
   })
   const panelInfo = createSnapshotStore<PanelInfo>({ activePanelId: null })
   const selectPanel = vi.fn<ILayout['selectPanel']>((activePanelId) => { panelInfo.set({ activePanelId }) })
+  const clientSync = createSnapshotStore({ syncing: false, failures: [] as { id: string; message: string }[] })
+  const retryClient = vi.fn(() => Promise.resolve())
+  ctx.provide('modules', { entries: { state: clientSync, retry: retryClient } })
   ctx.provide('layout', { panelInfo, selectPanel, beginNavigation: () => new AbortController().signal,
     toggleSidebar: vi.fn(), openRightbar: vi.fn(), closeRightbar: vi.fn() })
   await ctx.plugin(settings).await()
-  return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, list, remote, selectPanel, panelInfo, access }
+  return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, listBundles, remote, selectPanel, panelInfo, access, clientSync, retryClient }
 }
 
 function declare(slots: SlotRegistry): () => void {
@@ -153,11 +157,29 @@ describe('ui-plugin-manager browser plugin', () => {
     b.ctx.pluginNavigation.openBundle('dsh-navigation-test')
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'package', name: 'dsh-navigation-test' } })
     navigation.actions.setTab('fixture-discover')
+    b.ctx.pluginNavigation.openItem('ui-cua')
+    expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'item', id: 'ui-cua' } })
     b.ctx.pluginNavigation.openList()
     expect(b.panelInfo.getSnapshot().activePanelId).toBe(PANEL_ID)
     expect(navigation.getSnapshot()).toEqual({ tab: 'installed', view: { kind: 'list' } })
     expect(face.hooks.pluginManager.getSnapshot().install.open).toBe(false)
-    expect(b.list).not.toHaveBeenCalled()
+    expect(b.listBundles).not.toHaveBeenCalled()
+  })
+
+  it('uses the module system for client synchronization and retries', async () => {
+    const b = await bench()
+    declare(b.slots)
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const pageInjected: object = b.slots.entries('main')[0]!.inject!()
+    const sync = pageInjected as ClientSyncFace
+    expect(sync.hooks.clientSync).toBe(b.clientSync)
+    sync.retryClient()
+    expect(b.retryClient).toHaveBeenCalledOnce()
+    const logged = vi.spyOn(b.ctx.logger('ui-plugin-manager'), 'error')
+    b.retryClient.mockRejectedValueOnce(new Error('retry failed'))
+    sync.retryClient()
+    await vi.waitFor(() => { expect(b.retryClient).toHaveBeenCalledTimes(2) })
+    logged.mockRestore()
   })
 
   it('shares refresh failures with the overlay after navigation and releases both registrations across reloads', async () => {
@@ -175,7 +197,7 @@ describe('ui-plugin-manager browser plugin', () => {
     face.ensure()
     await vi.waitFor(() => { expect(face.hooks.pluginManager.getSnapshot().status).toBe('ready') })
     b.selectPanel(PANEL_ID)
-    b.list.mockRejectedValueOnce(new Error('offline'))
+    b.listBundles.mockRejectedValueOnce(new Error('offline'))
     face.refresh()
     b.selectPanel(null)
     await vi.waitFor(() => { expect(overlay.hooks.pluginManager.getSnapshot().notice?.kind).toBe('refresh-failed') })
@@ -197,7 +219,7 @@ describe('ui-plugin-manager browser plugin', () => {
   })
 
   it('declares only the services the page and its Remote methods use', () => {
-    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout', 'remoteAccess'])
+    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote.pluginManager', 'remote.pluginInventory', 'remote.pluginRegistryProbe', 'configForms', 'layout', 'remoteAccess', 'modules'])
   })
 
   it('reads the Host again on a later grant after showing the page, and not while access is withdrawn', async () => {
@@ -208,17 +230,17 @@ describe('ui-plugin-manager browser plugin', () => {
     const face = injected as PluginManagerFace
     face.ensure()
     await vi.waitFor(() => { expect(face.hooks.pluginManager.getSnapshot().status).toBe('ready') })
-    expect(b.list).toHaveBeenCalledTimes(1)
+    expect(b.listBundles).toHaveBeenCalledTimes(1)
 
     b.access!.set(false)
     expect(b.slots.entries('main')).toEqual([])
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
-    expect(b.list).toHaveBeenCalledTimes(1)
+    expect(b.listBundles).toHaveBeenCalledTimes(1)
 
     b.access!.set(true)
     expect(b.slots.entries('main')).toHaveLength(1)
-    await vi.waitFor(() => { expect(b.list).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(b.listBundles).toHaveBeenCalledTimes(2) })
   })
 
   it('contributes the entry, page, and navigation only while the current Peer may list bundles, and observes changes either way', async () => {
@@ -254,7 +276,8 @@ describe('ui-plugin-manager browser plugin', () => {
     const unread = () => { throw new Error('The sidebar icon must not read application state') }
     const glyph = render(<PluginsPanelIcon size={18} active={false}
       usePanelInfo={unread} useSessions={unread} useSessionStatus={unread} useSessionRetainInfo={unread}
-      useWorkspaces={unread} useContextMenu={contextMenuHook()} useResource={unread} {...allowAllAccess} />)
+      useWorkspaces={unread} useContextMenu={contextMenuHook()} useResource={unread} {...allowAllAccess} {...responsiveHooks()}
+      {...themeHooks()} />)
     expect(glyph.container.querySelector('svg')?.getAttribute('width')).toBe('18')
     expect(icon.options).toMatchObject({ id: PANEL_ID, order: 0 })
     expect(icon.locale).toBe(NS)
@@ -284,15 +307,15 @@ describe('ui-plugin-manager browser plugin', () => {
     b.locale.setLocale('en')
     expect(face.resolveText(text)).toBe('Local tools')
     b.locale.setLocale('zh')
-    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [], bundles: new Set(), rows: new Set() })
+    expect(face.hooks.configLedger.getSnapshot()).toEqual({ items: [], bundles: new Set(), rows: new Set(), sections: [] })
     // A Host change before the first render is not a reason to read.
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     b.ctx.emit('connection/reset')
     await Promise.resolve()
-    expect(b.list).not.toHaveBeenCalled()
+    expect(b.listBundles).not.toHaveBeenCalled()
     face.ensure()
     await vi.waitFor(() => { expect(face.hooks.pluginManager.getSnapshot().status).toBe('ready') })
-    expect(b.list).toHaveBeenCalledTimes(1)
+    expect(b.listBundles).toHaveBeenCalledTimes(1)
     // A profile change invalidates reads without withdrawing the displayed document.
     face.loadDetail('dsh-a', '1.0.0', 'en', false)
     await vi.waitFor(() => { expect(Object.values(face.hooks.bundleDetails.getSnapshot())[0]?.status).toBe('ready') })
@@ -301,10 +324,10 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(face.detailImage('dsh-a', 'README.md', 'a.png', false)).toContain('api/plugin-manager/detail-file?bundle=dsh-a')
     expect(face.hooks.locale.getSnapshot().active).toBe('zh')
     b.remote.emit('plugin-manager/changed', [{ reason: 'bundle' }])
-    await vi.waitFor(() => { expect(b.list).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(b.listBundles).toHaveBeenCalledTimes(2) })
     expect(face.hooks.bundleDetails.getSnapshot()).toEqual(loadedDetails)
     b.ctx.emit('connection/reset')
-    await vi.waitFor(() => { expect(b.list).toHaveBeenCalledTimes(3) })
+    await vi.waitFor(() => { expect(b.listBundles).toHaveBeenCalledTimes(3) })
 
     // Install output folds into an open run only.
     face.openInstall()
@@ -324,6 +347,6 @@ describe('ui-plugin-manager browser plugin', () => {
     expect(b.slots.entries('sidebar.panellist')).toHaveLength(0)
     b.remote.emit('plugin-manager/changed', [{ reason: 'install' }])
     await Promise.resolve()
-    expect(b.list).toHaveBeenCalledTimes(3)
+    expect(b.listBundles).toHaveBeenCalledTimes(3)
   })
 })

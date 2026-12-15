@@ -2,14 +2,16 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, Inbox, InboxState } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionControlController } from '../src/control.ts'
 import type { SessionControlFrame } from '../src/types.ts'
 import {
+  createLiveSession,
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -33,7 +35,7 @@ async function harness(): Promise<{
   ownedContexts.add(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const loop = await mountAgentLoopTestHarness(ctx)
-  const agent = await loop.create(SessionId('queue-session'))
+  const agent = await loop.create(brandString<SessionId>('queue-session'))
   return { ctx, control: new SessionControlController(ctx), agent, inbox: agent.inbox }
 }
 
@@ -102,7 +104,7 @@ describe('Session control Inbox projection', () => {
     await mountAgentLoopTestDependencies(ctx)
     const loop = await mountAgentLoopTestHarness(ctx)
     const control = new SessionControlController(ctx)
-    const agent = await loop.create(SessionId('late-projection-queue'))
+    const agent = await loop.create(brandString<SessionId>('late-projection-queue'))
     const { inbox } = agent
     const abort = new AbortController()
     const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
@@ -111,10 +113,15 @@ describe('Session control Inbox projection', () => {
 
     inbox.append('next-turn', pending)
 
+    // The first driven event publishes every client-visible unit once; the inbox entry carries the replacement.
     await expect(iterator.next()).resolves.toMatchObject({
       value: {
         type: 'projection',
-        changes: [{ key: 'inbox', val: { 'next-turn': [{ id: pending.id }], 'next-step': [] } }],
+        seq: 0,
+        changes: [
+          { key: 'modelSelection', val: { lastUsed: null, next: null } },
+          { key: 'inbox', val: { 'next-turn': [{ id: pending.id }], 'next-step': [] } },
+        ],
       },
     })
 
@@ -125,7 +132,7 @@ describe('Session control Inbox projection', () => {
   it('projects inbox state for live and cold sessions', async () => {
     const { ctx, control, inbox } = await harness()
     inbox.append('next-turn', message('queued'))
-    const cold = ctx.sessions.create(SessionId('cold-session'))
+    const cold = await createLiveSession(ctx, { id: brandString<SessionId>('cold-session') })
 
     const abort = new AbortController()
     const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
@@ -165,7 +172,7 @@ describe('Session control Inbox projection', () => {
     const abort = new AbortController()
     const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
     await iterator.next()
-    const session = ctx.sessions.create(SessionId('unattached-inbox'))
+    const session = await createLiveSession(ctx, { id: brandString<SessionId>('unattached-inbox') })
     const pending = message('unattached')
     session.append('agent/inbox/spliced', {
       target: 'next-turn', start: 0, inserted: [pending],

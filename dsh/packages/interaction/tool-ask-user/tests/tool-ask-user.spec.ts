@@ -1,14 +1,24 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { createUnpublishedSession, MemorySessionDataService, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createToolResultMessage, ToolCallId, type ToolSchema } from '@deepseek-ai/dsh-llm'
+
+/** A fresh Memory-backed provider owned by the calling test. */
+async function memoryFixtureContext(): Promise<Context> {
+  const fixtureCtx = new Context()
+  onTestFinished(() => fixtureCtx.fiber.dispose())
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { createToolResultMessage, type ToolCallId, type ToolSchema } from '@deepseek-ai/dsh-llm'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { Session, SessionId, SessionSeq, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type SessionId, SessionSeq, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import UserQuestionService, {
   isTimedAskUserQuestionSchema,
   type AskUserQuestionAnswer,
@@ -32,7 +42,7 @@ function headerEvent(seq: number, tools: ToolSchema[]): SessionEvent {
 function askedEvent(seq: number, callId: string, argumentsText: string): SessionEvent {
   return {
     type: 'tool/call', seq: SessionSeq(seq), time: seq,
-    data: { turn: 1, step: 1, callId: ToolCallId(callId), name: 'ask_user_question', arguments: argumentsText },
+    data: { turn: 1, step: 1, callId: brandString<ToolCallId>(callId), name: 'ask_user_question', arguments: argumentsText },
   }
 }
 
@@ -42,7 +52,7 @@ function resultedEvent(seq: number, callId: string, text: string): SessionEvent 
     type: 'tool/result', seq: SessionSeq(seq), time: seq,
     data: {
       turn: 1, step: 1,
-      message: createToolResultMessage({ callId: ToolCallId(callId), content: [{ type: 'text', text }], isError: false }),
+      message: createToolResultMessage({ callId: brandString<ToolCallId>(callId), content: [{ type: 'text', text }], isError: false }),
     },
   } as SessionEvent
 }
@@ -73,24 +83,27 @@ interface OptionSchemaShape {
 
 async function setup(config: toolAskUser.Config = { mode: 'timed', timeout: -1 }) {
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(UserQuestionService)
   await ctx.plugin(toolAskUser, config)
   return ctx
 }
 
-function stubAgent(id: string, delegationDepth = 0, origin?: 'subagent'): Agent {
-  const agentId = SessionId(id)
+async function stubAgent(id: string, delegationDepth = 0, origin?: 'subagent'): Promise<Agent> {
+  const agentId = brandString<SessionId>(id)
   const agent: Agent = {
     id: agentId,
     options: {},
-    session: Session.create(agentId, [], {
-      version: SESSION_FORMAT_VERSION, id: agentId, createdAt: 0, isSeeded: false, delegationDepth,
-      ...origin === undefined ? {} : { origin },
+    session: await createUnpublishedSession(await memoryFixtureContext(), {
+      id: agentId, seed: [], header: {
+        version: SESSION_FORMAT_VERSION, id: agentId, createdAt: 0, isSeeded: false, delegationDepth,
+        ...origin === undefined ? {} : { origin },
+      },
     }),
     model: unsupportedModel(),
     inbox: {
@@ -109,14 +122,16 @@ function stubAgent(id: string, delegationDepth = 0, origin?: 'subagent'): Agent 
 describe('ask_user_question tool', () => {
   it('keeps the blocking legacy tool when apply receives no config', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(UserQuestionService)
 
     toolAskUser.apply(ctx)
 
-    const schema = ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')
+    const schema = ctx.tools.getAll().find(tool => tool.name === 'ask_user_question')
     expect(schema?.parameters).not.toHaveProperty('properties.timeout')
     expect(schema?.description).toContain('Ask the user a concise question')
   })
@@ -124,7 +139,7 @@ describe('ask_user_question tool', () => {
   it('registers the timed tool only when the Cordis row opts in', async () => {
     const ctx = await setup({ mode: 'timed' })
 
-    const schema = ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')
+    const schema = ctx.tools.getAll().find(tool => tool.name === 'ask_user_question')
 
     expect(schema?.parameters).toHaveProperty('properties.timeout')
     expect(JSON.stringify(schema)).toContain('pending')
@@ -133,14 +148,16 @@ describe('ask_user_question tool', () => {
 
   it('falls back to the 120 second wait when apply receives a row without a timeout', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(UserQuestionService)
 
     toolAskUser.apply(ctx, { mode: 'timed' })
 
-    expect(JSON.stringify(ctx.tools.schemas().find(tool => tool.name === 'ask_user_question'))).toContain('Wait seconds for the entire batch (default 120)')
+    expect(JSON.stringify(ctx.tools.getAll().find(tool => tool.name === 'ask_user_question'))).toContain('Wait seconds for the entire batch (default 120)')
   })
 
   it('returns the answer batch when the Client answers inside the configured wait', async () => {
@@ -150,12 +167,12 @@ describe('ask_user_question tool', () => {
         return { answers: [{ id: 'continue', selected: ['yes'] }] }
       },
     })
-    const agent = { ...stubAgent('timed-in-time'), steer: vi.fn() } as Agent
+    const agent = { ...await stubAgent('timed-in-time'), steer: vi.fn() } as Agent
     ctx.agents.enter(agent)
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-in-time'),
+      callId: brandString<ToolCallId>('ask-in-time'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
       agent,
@@ -171,15 +188,16 @@ describe('ask_user_question tool', () => {
   it('describes the configured default timeout to the model', async () => {
     const ctx = await setup({ mode: 'timed', timeout: 45 })
 
-    const schema = ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')
+    const schema = ctx.tools.getAll().find(tool => tool.name === 'ask_user_question')
 
+    expect(ctx.tools.get('ask_user_question')?.host).toBe('independent')
     expect(JSON.stringify(schema)).toContain('Wait seconds for the entire batch (default 45); omit unless the user specifies a duration. Use -1 only when an answer is required before proceeding.')
     expect(JSON.stringify(schema)).not.toContain('Wait seconds for the entire batch (default 120)')
   })
 
   it('registers a model-facing tool schema', async () => {
     const ctx = await setup()
-    const schema = ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')
+    const schema = ctx.tools.getAll().find(tool => tool.name === 'ask_user_question')
 
     expect(schema).toMatchObject({
       name: 'ask_user_question',
@@ -220,7 +238,7 @@ describe('ask_user_question tool', () => {
         return { answers: [{ id: 'continue', selected: ['yes'] }] }
       },
     })
-    const schemas = ctx.tools.schemas().filter(tool => tool.name === 'ask_user_question')
+    const schemas = ctx.tools.getAll().filter(tool => tool.name === 'ask_user_question')
 
     expect(schemas).toHaveLength(1)
     expect(schemas[0]).toMatchObject({
@@ -233,13 +251,13 @@ describe('ask_user_question tool', () => {
     // legacy Session never folds into a question card or a transcript pill.
     expect(isTimedAskUserQuestionSchema(schemas[0]!)).toBe(false)
     expect(foldUserQuestions([
-      headerEvent(0, ctx.tools.schemas()),
+      headerEvent(0, ctx.tools.getAll().map(tool => projectToolSchema(tool, true))),
       askedEvent(1, 'ask-legacy', '{"questions":[{"id":"continue","question":"Continue?"}]}'),
     ])).toEqual({ active: [], settled: [] })
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-legacy'),
+      callId: brandString<ToolCallId>('ask-legacy'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
     })
@@ -263,11 +281,11 @@ describe('ask_user_question tool', () => {
         return { answers: [{ id: 'pkg', selected: [], custom: 'bun' }] }
       },
     })
-    const agent = stubAgent('legacy-agent')
+    const agent = await stubAgent('legacy-agent')
     ctx.agents.enter(agent)
     const detailed = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-legacy-detailed'),
+      callId: brandString<ToolCallId>('ask-legacy-detailed'),
       name: 'ask_user_question',
       arguments: { questions: [{
         id: 'pkg', question: 'Which package manager?', header: 'Setup', multi_select: false,
@@ -298,7 +316,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-1'),
+      callId: brandString<ToolCallId>('ask-1'),
       name: 'ask_user_question',
       arguments: {
         questions: [{
@@ -338,7 +356,7 @@ describe('ask_user_question tool', () => {
 
     await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-recommended'),
+      callId: brandString<ToolCallId>('ask-recommended'),
       name: 'ask_user_question',
       arguments: {
         questions: [{
@@ -375,7 +393,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-multi'),
+      callId: brandString<ToolCallId>('ask-multi'),
       name: 'ask_user_question',
       arguments: {
         questions: [
@@ -425,7 +443,7 @@ describe('ask_user_question tool', () => {
     const controller = new AbortController()
 
     await executeToolFixture(ctx, {
-      callId: ToolCallId('ask-2'),
+      callId: brandString<ToolCallId>('ask-2'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
       signal: controller.signal,
@@ -443,12 +461,12 @@ describe('ask_user_question tool', () => {
         return { answers: [{ id: 'continue', selected: ['ok'] }] }
       },
     })
-    const agent = stubAgent('resumed-root', 1)
+    const agent = await stubAgent('resumed-root', 1)
     ctx.agents.enter(agent)
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-3'),
+      callId: brandString<ToolCallId>('ask-3'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', header: 'Confirm', question: 'Continue?' }] },
       agent,
@@ -473,11 +491,11 @@ describe('ask_user_question tool', () => {
         return Promise.reject(timedOut)
       },
     })
-    const agent = { ...stubAgent('timed-root'), steer: vi.fn() } as Agent
+    const agent = { ...await stubAgent('timed-root'), steer: vi.fn() } as Agent
     ctx.agents.enter(agent)
     const settled = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-timeout'),
+      callId: brandString<ToolCallId>('ask-timeout'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
       agent,
@@ -505,9 +523,9 @@ describe('ask_user_question tool', () => {
     expect(content.text).toContain('Do not treat this as permission.')
     // The question the model timed out on stays answerable: the projection
     // reads the same recorded text, so this pins the two readings together.
-    expect(isTimedAskUserQuestionSchema(ctx.tools.schemas().find(tool => tool.name === 'ask_user_question')!)).toBe(true)
+    expect(isTimedAskUserQuestionSchema(ctx.tools.getAll().find(tool => tool.name === 'ask_user_question')!)).toBe(true)
     expect(foldUserQuestions([
-      headerEvent(0, ctx.tools.schemas()),
+      headerEvent(0, ctx.tools.getAll().map(tool => projectToolSchema(tool, true))),
       askedEvent(1, 'ask-timeout', '{"questions":[{"id":"continue","question":"Continue?"}]}'),
       resultedEvent(2, 'ask-timeout', content.text),
     ]).active).toEqual([{
@@ -522,11 +540,11 @@ describe('ask_user_question tool', () => {
     vi.useFakeTimers()
     try {
       const ctx = await setup({ mode: 'timed', timeout: 1 })
-      const agent = { ...stubAgent('timed-unclaimed'), steer: vi.fn() } as Agent
+      const agent = { ...await stubAgent('timed-unclaimed'), steer: vi.fn() } as Agent
       ctx.agents.enter(agent)
       const result = executeToolFixture(ctx, {
         signal: testToolSignal,
-        callId: ToolCallId('ask-unclaimed'),
+        callId: brandString<ToolCallId>('ask-unclaimed'),
         name: 'ask_user_question',
         arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
         agent,
@@ -546,7 +564,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-no-agent'),
+      callId: brandString<ToolCallId>('ask-no-agent'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
     })
@@ -554,6 +572,7 @@ describe('ask_user_question tool', () => {
     expect(result).toMatchObject({
       isError: true,
       content: [{ type: 'text', text: 'Error: timed questions require a live agent' }],
+      error: { info: { name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' } },
     })
   })
 
@@ -562,7 +581,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId(`ask-invalid-${timeout}`),
+      callId: brandString<ToolCallId>(`ask-invalid-${timeout}`),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }], timeout },
     })
@@ -570,6 +589,7 @@ describe('ask_user_question tool', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0]).toMatchObject({ type: 'text' })
     expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toMatch(/timeout.*integer/i)
+    expect(result.error?.info).toEqual({ name: 'ToolArgsError', code: 'INVALID_ARGS' })
   })
 
   it('rejects duplicate question ids before dispatching a timed call', async () => {
@@ -579,7 +599,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-duplicate-ids'),
+      callId: brandString<ToolCallId>('ask-duplicate-ids'),
       name: 'ask_user_question',
       arguments: { questions: [
         { id: 'scope', question: 'Choose a scope.' },
@@ -589,7 +609,8 @@ describe('ask_user_question tool', () => {
 
     expect(result).toMatchObject({
       isError: true,
-      content: [{ type: 'text', text: 'Error: question id "scope" must be unique within this call' }],
+      content: [{ type: 'text', text: 'Error: invalid arguments: question id "scope" must be unique within this call' }],
+      error: { info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
     })
     expect(answerer).not.toHaveBeenCalled()
   })
@@ -604,7 +625,7 @@ describe('ask_user_question tool', () => {
     for (const callId of ['first-scope', 'second-scope']) {
       const result = await executeToolFixture(ctx, {
         signal: testToolSignal,
-        callId: ToolCallId(callId),
+        callId: brandString<ToolCallId>(callId),
         name: 'ask_user_question',
         arguments: { questions: [{ id: 'scope', question: 'Choose a scope.' }], timeout: -1 },
       })
@@ -618,7 +639,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-no-provider'),
+      callId: brandString<ToolCallId>('ask-no-provider'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
     })
@@ -638,14 +659,14 @@ describe('ask_user_question tool', () => {
         return { answers: [{ id: 'continue', selected: ['ok'] }] }
       },
     })
-    const root = stubAgent('root', 0)
-    const child = stubAgent('child', 0, 'subagent')
+    const root = await stubAgent('root', 0)
+    const child = await stubAgent('child', 0, 'subagent')
     ctx.agents.enter(root)
     ctx.agents.enter(child)
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-delegated'),
+      callId: brandString<ToolCallId>('ask-delegated'),
       name: 'ask_user_question',
       arguments: { questions: [{ id: 'continue', question: 'Continue?' }] },
       agent: child,
@@ -667,7 +688,7 @@ describe('ask_user_question tool', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('ask-empty'),
+      callId: brandString<ToolCallId>('ask-empty'),
       name: 'ask_user_question',
       arguments: { questions: [] },
     })
@@ -680,12 +701,15 @@ describe('ask_user_question tool', () => {
 
   it('unregisters the tool when its plugin fiber is disposed', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(UserQuestionService)
     const fiber = await ctx.plugin(toolAskUser)
     expect(ctx.tools.get('ask_user_question')).toBeDefined()
+    expect(ctx.tools.get('ask_user_question')?.host).toBe('independent')
 
     await fiber.dispose()
 

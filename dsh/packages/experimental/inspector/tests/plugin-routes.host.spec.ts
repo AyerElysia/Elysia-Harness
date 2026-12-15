@@ -1,16 +1,32 @@
 /** Host DevTools frontend and CDP upgrade routes registered by the Inspector plugin. */
 
 import { randomBytes } from 'node:crypto'
-import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createConnection, createServer, type AddressInfo, type Socket } from 'node:net'
+import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http'
+import { connect, createConnection, createServer, type AddressInfo, type Socket } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
 import type { Message } from '@deepseek-ai/cordis'
 import type { WebRoute, WebServer, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
-import { HostConnectionService } from '@deepseek-ai/dsh-client-connection'
-import type { BrowserAuth } from '@deepseek-ai/dsh-client-connection/src/browser-auth.ts'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { apply, Config, inject, name } from '../src/index.ts'
 import { startInspector, type InspectorHandle } from '../src/host/bridge/controller.ts'
+import { dispatchHttp, dispatchUpgrade } from './fixtures/web-carrier.ts'
+
+declare module '@deepseek-ai/dsh-typert-protocol' {
+  interface PrincipalMap {
+    inspectorAuthorizationTest: { readonly kind: 'inspector-authorization-test' }
+  }
+}
+
+vi.mock('node:net', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:net')>()
+  return { ...actual, connect: vi.fn(actual.connect) }
+})
+
+vi.mock('node:http', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:http')>()
+  return { ...actual, request: vi.fn(actual.request) }
+})
 
 type AssetMiddleware = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void
 
@@ -49,7 +65,7 @@ describe('experimental Inspector Host DevTools routes', () => {
     vi.clearAllMocks()
   })
 
-  async function mount(options: { indexAllowed?: () => boolean; before?: (ctx: Context) => void } = {}) {
+  async function mount(options: { authenticated?: () => boolean; principal?: Connection.Principal; before?: (ctx: Context) => void } = {}) {
     context = new Context()
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const routes: WebRoute[] = []
@@ -59,31 +75,28 @@ describe('experimental Inspector Host DevTools routes', () => {
       registerUpgrade: (route) => { upgrades.push(route); return () => {} },
     }
     context.provide('webServer', webServer as WebServer)
-    const auth: Pick<BrowserAuth, 'isAuthenticated' | 'authenticateApi' | 'authorizeIndex'> = {
-      isAuthenticated: () => true,
-      authenticateApi: () => undefined,
-      authorizeIndex: (_request, response) => {
-        if (options.indexAllowed?.() !== false) return true
-        response.writeHead(401)
-        response.end()
-        return false
-      },
-    }
-    new HostConnectionService(context, [], auth as BrowserAuth)
+    await context.plugin(Connection).await()
+    const connection = context.connection
+    const peer = options.principal === undefined ? connection.browserPeer : connection.createPeer({ principal: options.principal })
+    context.connection.authentication.register({
+      authenticate: () => options.authenticated?.() !== false ? peer : undefined,
+    })
     const messages: Message[] = []
     context.logger.exporter({ levels: { default: 3 }, export: (message) => { messages.push(message) } })
     options.before?.(context)
-    const fiber = context.plugin({ name, inject: [...inject], Config, apply }, { port: 0, captureFetch: false })
+    // Stall profiling stays off: a running V8 CPU profiler discards the coverage counts of code compiled before it started.
+    const fiber = context.plugin({ name, inject: [...inject], Config, apply }, { port: 0, captureFetch: false, profileStalls: false })
     return { fiber, routes, upgrades, messages }
   }
 
-  it('answers frontend requests by method, index authorization, redirect, and asset outcome', async () => {
-    let indexAllowed = true
-    const { fiber, routes, messages } = await mount({ indexAllowed: () => indexAllowed })
+  it('answers frontend requests by authorization, method, redirect, and asset outcome', async () => {
+    let authenticated = true
+    const { fiber, routes, messages } = await mount({ authenticated: () => authenticated })
     await fiber.await()
     const route = routes.find(row => row.path === '/inspector/devtools')
     if (route === undefined) throw new Error('DevTools route was not registered')
-    const call = async (method: string | undefined, url: string | undefined, headersSent = false) => {
+    const handler = vi.spyOn(route, 'handler')
+    const call = async (method: string | undefined, url: string | undefined, headersSent = false, origin = 'http://127.0.0.1') => {
       const recorded: RecordedResponse = { headers: {}, ended: false, destroyed: false }
       const res = {
         get headersSent() { return headersSent },
@@ -96,15 +109,19 @@ describe('experimental Inspector Host DevTools routes', () => {
         end() { recorded.ended = true; return this },
         destroy() { recorded.destroyed = true; return this },
       }
-      const req = { method, url, headers: {} }
-      await route.handler(req as IncomingMessage, res as ServerResponse)
+      const req = { method, url, headers: { host: '127.0.0.1', origin } }
+      await dispatchHttp(context!, route, req as IncomingMessage, res as ServerResponse)
       return { recorded, req }
     }
 
     expect((await call('POST', '/inspector/devtools/devtools_app.html')).recorded).toMatchObject({ status: 405, headers: { allow: 'GET, HEAD' }, ended: true })
-    indexAllowed = false
+    handler.mockClear()
+    authenticated = false
     expect((await call('GET', '/inspector/devtools/devtools_app.html')).recorded.status).toBe(401)
-    indexAllowed = true
+    expect((await call('POST', '/inspector/devtools/devtools_app.html')).recorded.status).toBe(401)
+    authenticated = true
+    expect((await call('GET', '/inspector/devtools/devtools_app.html', false, 'http://untrusted.invalid')).recorded.status).toBe(403)
+    expect(handler).not.toHaveBeenCalled()
     expect(assets.middleware).not.toHaveBeenCalled()
     expect((await call('GET', '/inspector/devtools?panel=console')).recorded).toMatchObject({
       status: 302, headers: { location: 'devtools/devtools_app.html?panel=console' },
@@ -117,6 +134,7 @@ describe('experimental Inspector Host DevTools routes', () => {
     })
     const served = await call('GET', '/inspector/devtools/devtools_app.html?ws=1')
     expect(served.req.url).toBe('/devtools_app.html?ws=1')
+    expect(handler.mock.lastCall?.[2]).toBe(context!.connection.browserPeer)
     expect(served.recorded).toMatchObject({ status: 200, headers: { 'x-content-type-options': 'nosniff' } })
 
     assets.middleware.mockImplementationOnce((_req, _res, next) => { next() })
@@ -135,6 +153,49 @@ describe('experimental Inspector Host DevTools routes', () => {
       .map((message): unknown => message.args[1])).toEqual([failure, failure])
   })
 
+  it('refuses an authenticated non-owner before serving assets or connecting CDP upstream', async () => {
+    const { fiber, routes, upgrades } = await mount({ principal: { kind: 'inspector-authorization-test' } })
+    await fiber.await()
+    const route = routes.find(row => row.path === '/inspector/devtools')
+    const upgrade = upgrades.find(row => row.path === '/inspector/devtools/cdp')
+    if (route === undefined || upgrade === undefined) throw new Error('DevTools routes were not registered')
+    const writeHead = vi.fn().mockReturnThis()
+    const end = vi.fn().mockReturnThis()
+    const response: Pick<ServerResponse, 'writeHead' | 'end'> = { writeHead, end }
+    const handler = vi.spyOn(route, 'handler')
+    await dispatchHttp(context!, route, {
+      method: 'GET', url: '/inspector/devtools/devtools_app.html', headers: { host: '127.0.0.1' },
+    } as IncomingMessage, response as ServerResponse)
+    expect(handler.mock.lastCall?.[2]?.principal.kind).toBe('inspector-authorization-test')
+    expect(writeHead).toHaveBeenCalledWith(403, expect.objectContaining({ 'cache-control': 'no-store' }))
+    expect(end).toHaveBeenCalled()
+    expect(assets.middleware).not.toHaveBeenCalled()
+
+    const captures = routes.find(row => row.path === '/inspector/stall-profiles')
+    if (captures === undefined) throw new Error('capture route was not registered')
+    writeHead.mockClear()
+    await dispatchHttp(context!, captures, {
+      method: 'GET', url: '/inspector/stall-profiles/1.cpuprofile', headers: { host: '127.0.0.1' },
+    } as IncomingMessage, response as ServerResponse)
+    expect(writeHead).toHaveBeenCalledWith(403, expect.objectContaining({ 'cache-control': 'no-store' }))
+
+    const pair = await socketPair()
+    const routeHandler = vi.spyOn(upgrade, 'handler')
+    vi.mocked(connect).mockClear()
+    try {
+      await dispatchUpgrade(context!, upgrade, upgradeRequest('/inspector/devtools/cdp', {}), pair.server, Buffer.alloc(0))
+      expect(routeHandler.mock.lastCall?.[3]?.principal.kind).toBe('inspector-authorization-test')
+      expect(connect).not.toHaveBeenCalled()
+      await pair.closed
+      expect(pair.received().toString('latin1')).toContain('HTTP/1.1 403 Forbidden')
+      expect(pair.received().toString('latin1').toLowerCase()).toContain('cache-control: no-store')
+    } finally {
+      pair.server.destroy()
+      pair.client.destroy()
+      await pair.closed
+    }
+  })
+
   it('proxies authenticated CDP upgrades with their WebSocket headers and early bytes to the Worker', async () => {
     const { fiber, upgrades } = await mount()
     await fiber.await()
@@ -143,7 +204,7 @@ describe('experimental Inspector Host DevTools routes', () => {
 
     const selected = await socketPair()
     const reply = readUpgrade(selected.client)
-    await upgrade.handler(upgradeRequest('/inspector/devtools/cdp?clientSourceId=client-fixture', {
+    await dispatchUpgrade(context!, upgrade, upgradeRequest('/inspector/devtools/cdp?clientSourceId=client-fixture', {
       'sec-websocket-protocol': ['dsh-fixture', 'dsh-other'],
       'sec-websocket-extensions': undefined,
       'user-agent': 'fixture',
@@ -156,13 +217,13 @@ describe('experimental Inspector Host DevTools routes', () => {
 
     const unselected = await socketPair()
     const later = readUpgrade(unselected.client)
-    await upgrade.handler(upgradeRequest(undefined, {}), unselected.server, Buffer.alloc(0))
+    await dispatchUpgrade(context!, upgrade, upgradeRequest(undefined, {}), unselected.server, Buffer.alloc(0))
     await vi.waitFor(() => { expect(unselected.received().toString('latin1')).toMatch(/^HTTP\/1\.1 101 /u) })
     unselected.client.write(clientTextFrame(JSON.stringify({ id: 1, method: 'DSHInspector.getSources' })))
     expect((await later).message).toMatchObject({ id: 1 })
 
     const reset = await socketPair()
-    await upgrade.handler(upgradeRequest(undefined, {}), reset.server, Buffer.alloc(0))
+    await dispatchUpgrade(context!, upgrade, upgradeRequest(undefined, {}), reset.server, Buffer.alloc(0))
     reset.server.destroy(new Error('fixture browser reset'))
     await reset.closed
 
@@ -183,9 +244,130 @@ describe('experimental Inspector Host DevTools routes', () => {
     const upgrade = upgrades.find(row => row.path === '/inspector/devtools/cdp')
     if (upgrade === undefined) throw new Error('CDP upgrade route was not registered')
     const pair = await socketPair()
-    await upgrade.handler(upgradeRequest(undefined, {}), pair.server, Buffer.alloc(0))
+    await dispatchUpgrade(context!, upgrade, upgradeRequest(undefined, {}), pair.server, Buffer.alloc(0))
     await pair.closed
     expect(pair.received().length).toBe(0)
+  })
+
+  it('proxies capture requests to the Worker and contains upstream failures', async () => {
+    const http = await vi.importActual<typeof import('node:http')>('node:http')
+    const seen: string[] = []
+    const held: ServerResponse[] = []
+    const worker = createHttpServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://worker.invalid')
+      seen.push(`${String(req.method)} ${url.pathname}${url.search}`)
+      const capture = url.pathname.slice('/stall-profiles/'.length)
+      if (capture === '1.cpuprofile') res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end('{"nodes":[]}')
+      else if (capture === '2.cpuprofile') res.writeHead(404).end()
+      else {
+        held.push(res)
+        if (capture !== '3.cpuprofile') res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).write('{"nodes":')
+      }
+    })
+    await new Promise<void>((resolve) => { worker.listen(0, '127.0.0.1', resolve) })
+    onTestFinished(() => new Promise<void>((resolve) => {
+      worker.closeAllConnections()
+      worker.close(() => { resolve() })
+    }))
+    const workerOrigin = `http://127.0.0.1:${String((worker.address() as AddressInfo).port)}/`
+    vi.mocked(startInspector).mockImplementationOnce(async (options) => {
+      const actual = await vi.importActual<typeof import('../src/host/bridge/controller.ts')>('../src/host/bridge/controller.ts')
+      const handle = await actual.startInspector(options)
+      return { ...handle, endpoint: { ...handle.endpoint, httpUrl: workerOrigin } }
+    })
+    const { fiber, routes, messages } = await mount()
+    await fiber.await()
+    const route = routes.find(row => row.path === '/inspector/stall-profiles')
+    if (route === undefined) throw new Error('capture route was not registered')
+    const front = createHttpServer((req, res) => { void dispatchHttp(context!, route, req, res) })
+    await new Promise<void>((resolve) => { front.listen(0, '127.0.0.1', resolve) })
+    onTestFinished(() => new Promise<void>((resolve) => {
+      front.closeAllConnections()
+      front.close(() => { resolve() })
+    }))
+    const port = (front.address() as AddressInfo).port
+    interface Served {
+      status: number
+      type: string | undefined
+      cache: string | undefined
+      allow: string | undefined
+      body: string
+      complete: boolean
+    }
+    const open = (path: string, method: string, onChunk?: (answer: IncomingMessage) => void) => new Promise<Served>((resolve) => {
+      httpRequest({ host: '127.0.0.1', port, path: `/inspector/stall-profiles/${path}`, method }, (answer) => {
+        let body = ''
+        answer.on('data', (chunk: Buffer) => {
+          body += chunk.toString('utf8')
+          onChunk?.(answer)
+        })
+        answer.on('error', (error: unknown) => { void error /* `close` reports the truncated response. */ })
+        answer.on('close', () => {
+          resolve({
+            status: answer.statusCode ?? 0, type: answer.headers['content-type'], cache: answer.headers['cache-control'],
+            allow: answer.headers.allow, body, complete: answer.complete,
+          })
+        })
+      }).end()
+    })
+    const failures = (): unknown[] => messages.filter(message => message.args[0] === 'experimental-inspector: capture request failed')
+      .map((message): unknown => message.args[1])
+    try {
+      expect(await open('1.cpuprofile?at=5', 'GET')).toMatchObject({
+        status: 200, type: 'application/json; charset=utf-8', cache: 'no-store', body: '{"nodes":[]}', complete: true,
+      })
+      expect(await open('1.cpuprofile', 'HEAD')).toMatchObject({ status: 200, body: '' })
+      expect(await open('2.cpuprofile', 'GET')).toMatchObject({ status: 404, type: 'application/octet-stream', cache: 'no-store' })
+      expect(seen).toEqual(['GET /stall-profiles/1.cpuprofile?at=5', 'HEAD /stall-profiles/1.cpuprofile', 'GET /stall-profiles/2.cpuprofile'])
+      for (const path of ['not-a-capture', '07.cpuprofile', '1.cpuprofile?at=x']) {
+        expect(await open(path, 'GET'), path).toMatchObject({ status: 404, type: 'text/plain; charset=utf-8', body: 'not found' })
+      }
+      expect(await open('1.cpuprofile', 'POST')).toMatchObject({ status: 405, allow: 'GET, HEAD' })
+      const writeHead = vi.fn().mockReturnThis()
+      const recorder: Pick<ServerResponse, 'writeHead' | 'end'> = { writeHead, end: vi.fn().mockReturnThis() }
+      await dispatchHttp(context!, route, { method: 'GET', headers: { host: '127.0.0.1' } } as IncomingMessage, recorder as ServerResponse)
+      expect(writeHead).toHaveBeenCalledWith(404, { 'content-type': 'text/plain; charset=utf-8' })
+      expect(seen).toHaveLength(3)
+      expect(failures()).toEqual([])
+
+      // An upstream answer that carries no status code is relayed as 502.
+      vi.mocked(httpRequest).mockImplementation((target, options, callback) => {
+        if (!(target instanceof URL)) return http.request(target, options, callback)
+        return http.request(target, options, (answer) => {
+          Object.defineProperty(answer, 'statusCode', { value: undefined })
+          callback?.(answer)
+        })
+      })
+      expect(await open('1.cpuprofile', 'GET')).toMatchObject({ status: 502, body: '{"nodes":[]}' })
+      vi.mocked(httpRequest).mockImplementation(http.request)
+
+      // The Worker accepts the request and never answers: the upstream timeout becomes 502.
+      const unanswered = open('3.cpuprofile', 'GET')
+      await vi.waitFor(() => { expect(held).toHaveLength(1) })
+      const upstream: unknown = vi.mocked(httpRequest).mock.results.at(-1)?.value
+      if (!(upstream instanceof http.ClientRequest)) throw new Error('capture route sent no Worker request')
+      upstream.emit('timeout')
+      expect(await unanswered).toMatchObject({ status: 502 })
+      expect(failures()).toEqual([expect.objectContaining({
+        name: 'InspectorError', code: 'INSPECTOR_CAPTURE_TIMEOUT', message: 'Inspector capture request timed out',
+      })])
+
+      // The Worker fails after its headers reached the browser: the truncated response is destroyed.
+      const truncated = open('4.cpuprofile', 'GET', () => { held[1]!.destroy() })
+      expect(await truncated).toMatchObject({ status: 200, body: '{"nodes":', complete: false })
+      expect(failures()).toHaveLength(2)
+
+      // The browser abandons a response in progress: the Worker request ends without a failure report.
+      const upstreamClosed = new Promise<void>((resolve) => {
+        worker.once('request', (_req, res) => { res.once('close', () => { resolve() }) })
+      })
+      const abandoned = open('5.cpuprofile', 'GET', (answer) => { answer.destroy() })
+      await abandoned
+      await upstreamClosed
+      expect(failures()).toHaveLength(2)
+    } finally {
+      vi.mocked(httpRequest).mockImplementation(http.request)
+    }
   })
 
   it('logs a rollback failure and still rejects initialization with the registration error', async () => {
@@ -193,7 +375,7 @@ describe('experimental Inspector Host DevTools routes', () => {
     vi.mocked(startInspector).mockImplementationOnce(async (options) => {
       const actual = await vi.importActual<typeof import('../src/host/bridge/controller.ts')>('../src/host/bridge/controller.ts')
       const handle = await actual.startInspector(options)
-      return { endpoint: handle.endpoint, source: handle.source, close: async () => { await handle.close(); throw closeFailure } }
+      return { ...handle, close: async () => { await handle.close(); throw closeFailure } }
     })
     const { fiber, messages } = await mount({
       before: (ctx) => {
@@ -282,5 +464,5 @@ async function closedPort(): Promise<number> {
 }
 
 function redirectedHandle(handle: InspectorHandle, webSocketDebuggerUrl: string): InspectorHandle {
-  return { endpoint: { ...handle.endpoint, webSocketDebuggerUrl }, source: handle.source, close: () => handle.close() }
+  return { ...handle, endpoint: { ...handle.endpoint, webSocketDebuggerUrl } }
 }

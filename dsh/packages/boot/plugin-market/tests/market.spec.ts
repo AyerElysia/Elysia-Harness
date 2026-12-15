@@ -1,11 +1,13 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import { updateVolatile } from '@deepseek-ai/cosmokit'
 import { getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
-import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
+import { DetailFailure } from '@deepseek-ai/dsh-plugin-detail'
+import type { BundleInfo, ListBundlesOptions } from '@deepseek-ai/dsh-plugin-manager/types'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import PluginMarket, { type Config, type MarketQuery } from '../src/index.ts'
 import { parseIndexBody } from '../src/parse.ts'
+import { RepositoryCache } from '../src/repository-cache.ts'
 
 /** Clone cache directory of services whose tests read no repository; nothing creates it. */
 const UNUSED_CACHE = '/nonexistent/plugin-market-detail-cache'
@@ -39,7 +41,13 @@ function entry(name: string, fields: Record<string, unknown> = {}, versions: Rec
   return { name, versions, ...fields }
 }
 
-async function mount(config: Partial<{ indexes: string[]; fetchTimeoutMs: number; maxBytes: number; cacheTtlMs: number }> = {}, options: {
+async function mount(config: Partial<{
+  indexes: string[]
+  fetchTimeoutMs: number
+  detailGitTimeoutMs: number
+  maxBytes: number
+  cacheTtlMs: number
+}> = {}, options: {
   bundles?: BundleInfo[]
   exemptions?: Record<string, string[]>
   settings?: (ns: string, patch: object) => Promise<void>
@@ -49,7 +57,9 @@ async function mount(config: Partial<{ indexes: string[]; fetchTimeoutMs: number
   onTestFinished(() => ctx.fiber.dispose())
   class Manager extends Service {
     constructor(inner: Context) { super(inner, 'pluginManager') }
-    listBundles() { return Promise.resolve(options.bundles ?? []) }
+    listBundles(query?: ListBundlesOptions) {
+      return Promise.resolve((options.bundles ?? []).filter(bundle => query?.names?.includes(bundle.name) ?? true))
+    }
     listVersionExemptions() { return { exemptions: options.exemptions ?? {}, warnings: [] } }
   }
   await ctx.plugin(Manager)
@@ -98,6 +108,101 @@ function read(market: PluginMarket, url: string, refresh = false) {
 async function failure(promise: Promise<unknown>) {
   return remoteErrorOf(await promise.then(() => { throw new Error('resolved') }, (error: unknown) => error))
 }
+
+/** Simulate an index transport that settles only when its request is aborted. */
+function waitForAbort<T>(signal: AbortSignal): Promise<T> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      const reason: unknown = signal.reason
+      reject(reason instanceof Error ? reason : new Error('Index read aborted'))
+    }, { once: true })
+  })
+}
+
+it('uses Git to read a configured index and refreshes it through the same repository address', async () => {
+  const url = 'git+ssh://git@github.com/team/plugins.git?path=market%2Findex.json&ref=release%2Fstable'
+  const git = vi.spyOn(RepositoryCache.prototype, 'readIndex')
+    .mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify(index([entry('first')]))))
+    .mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify(index([entry('second')]))))
+  onTestFinished(() => { git.mockRestore() })
+  const fetch = serve()
+  const { market } = await mount({ indexes: [url], maxBytes: 4096 })
+  expect((await read(market, url)).entries.map(plugin => plugin.name)).toEqual(['first'])
+  expect((await read(market, url)).entries.map(plugin => plugin.name)).toEqual(['first'])
+  expect(git).toHaveBeenCalledTimes(1)
+  expect((await read(market, url, true)).entries.map(plugin => plugin.name)).toEqual(['second'])
+  expect(git).toHaveBeenCalledTimes(2)
+  expect(git).toHaveBeenLastCalledWith('ssh://git@github.com/team/plugins.git', 'release/stable', 'market/index.json', 4096, expect.any(AbortSignal))
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('lets a Git index read outlive the HTTP deadline and aborts it at the Git deadline', async () => {
+  const url = 'git+ssh://git@github.com/team/plugins.git'
+  const fetchTimeoutMs = 15_000
+  const detailGitTimeoutMs = 60_000
+  const httpDeadline = new AbortController()
+  const gitDeadline = new AbortController()
+  const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+    ms === fetchTimeoutMs ? httpDeadline.signal : gitDeadline.signal)
+  onTestFinished(() => { deadline.mockRestore() })
+  serve((init) => {
+    if (init.signal == null) throw new Error('HTTP index read has no abort signal')
+    return waitForAbort(init.signal)
+  })
+  const gitRead = vi.spyOn(RepositoryCache.prototype, 'readIndex').mockImplementationOnce((_repository, _ref, _path, _limit, signal) =>
+    waitForAbort(signal))
+  onTestFinished(() => { gitRead.mockRestore() })
+  const { market } = await mount({ indexes: [URL_A, url], fetchTimeoutMs, detailGitTimeoutMs })
+  const http = failure(read(market, URL_A))
+  const git = failure(read(market, url))
+
+  httpDeadline.abort(new Error('HTTP deadline'))
+  expect(await http).toMatchObject({ code: 'plugin-market/fetch-failed', details: { reason: 'HTTP deadline' } })
+  expect(gitRead.mock.calls[0]?.[4].aborted).toBe(false)
+  expect(deadline.mock.calls).toEqual([[fetchTimeoutMs], [detailGitTimeoutMs]])
+
+  gitDeadline.abort(new Error('Git deadline'))
+  expect(await git).toMatchObject({ code: 'plugin-market/fetch-failed', details: { reason: 'Git deadline' } })
+})
+
+it.each([
+  [new DetailFailure('denied', 'raw Git diagnostics'), 'Check Host Git authentication'],
+  [new DetailFailure('git-unavailable', 'raw Git diagnostics'), 'Git is unavailable on the Host'],
+  [new DetailFailure('network', 'raw Git diagnostics'), 'Git could not connect'],
+  [new DetailFailure('too-large', 'raw Git diagnostics'), 'exceeds its size limit'],
+  [new DetailFailure('invalid', 'raw Git diagnostics'), 'Git could not read the index file'],
+  [new Error('raw Git diagnostics'), 'Git could not read the index file'],
+  [undefined, 'No regular index file at index.json'],
+])('reports a Git read failure without forwarding subprocess diagnostics: %s', async (error, message) => {
+  const url = 'git+https://github.com/team/plugins.git'
+  const git = vi.spyOn(RepositoryCache.prototype, 'readIndex')
+  onTestFinished(() => { git.mockRestore() })
+  if (error === undefined) git.mockResolvedValueOnce(undefined)
+  else git.mockRejectedValueOnce(error)
+  const { market } = await mount({ indexes: [url] })
+  const result = await failure(read(market, url))
+  expect(result?.code).toBe('plugin-market/fetch-failed')
+  expect(result?.message).toContain(message)
+  expect(market.listIndexes()[0]?.error).not.toContain('raw Git diagnostics')
+})
+
+it('cancels the Git index read when the market is disposed', async () => {
+  const url = 'git+ssh://git@github.com/team/plugins.git'
+  const git = vi.spyOn(RepositoryCache.prototype, 'readIndex').mockImplementationOnce((_repository, _ref, _path, _limit, signal) =>
+    waitForAbort(signal))
+  onTestFinished(() => { git.mockRestore() })
+  const { market, ctx } = await mount({ indexes: [url] })
+  const pending = failure(read(market, url))
+  await ctx.fiber.dispose()
+  expect(await pending).toMatchObject({ code: 'plugin-market/fetch-failed', details: { reason: 'Plugin market disposed' } })
+})
+
+it('refuses a malformed Git URL without including the raw address in the error', async () => {
+  const { market } = await mount({}, { settings: () => Promise.resolve() })
+  expect(await failure(market.setIndexes(['git+ssh://[']))).toMatchObject({
+    code: 'plugin-market/invalid-index-url', message: 'Use a valid Git repository address', details: { url: '', reason: 'git-source' },
+  })
+})
 
 it('reads an index with installation status, compatibility, and install arguments', async () => {
   const runtime = getDshRuntimeVersion()
@@ -468,7 +573,11 @@ it('pages matches with their total, and annotates only the returned page', async
   expect(last).toMatchObject({ total: 3, nextOffset: null, fetchedAt: first.fetchedAt })
   expect(last.entries.map(item => item.name)).toEqual(['dsh-notes'])
   expect(await market.search(URL_A, { sort: { kind: 'index' }, offset: 5, limit: 2 })).toMatchObject({ entries: [], total: 3, nextOffset: null })
-  expect(listBundles).toHaveBeenCalledTimes(3)
+  expect(listBundles.mock.calls).toEqual([
+    [{ names: ['dsh-weather', 'dsh-auto-review'] }],
+    [{ names: ['dsh-notes'] }],
+    [{ names: [] }],
+  ])
 })
 
 it('names a new document with a new fetch time', async () => {
@@ -497,10 +606,12 @@ it.each([
 
 it('reads one plugin by name from the cached document', async () => {
   const fetch = serve(json(SEARCHABLE))
-  const { market } = await mount({}, { bundles: [bundle('dsh-notes', { version: '1.0.0' })] })
+  const { ctx, market } = await mount({}, { bundles: [bundle('dsh-notes', { version: '1.0.0' })] })
+  const listBundles = vi.spyOn(ctx.pluginManager, 'listBundles')
   expect(await market.entry(URL_A, 'dsh-notes')).toMatchObject({ name: 'dsh-notes', defaultVersion: '1.0.0', installation: { status: 'installed' } })
   expect(await market.entry(URL_A, 'dsh-missing')).toBeUndefined()
   expect(fetch).toHaveBeenCalledOnce()
+  expect(listBundles).toHaveBeenCalledExactlyOnceWith({ names: ['dsh-notes'] })
   expect(await failure(market.entry(URL_B, 'dsh-notes'))).toMatchObject({ code: 'plugin-market/unknown-index' })
 })
 

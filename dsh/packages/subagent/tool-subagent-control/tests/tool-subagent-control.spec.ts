@@ -5,15 +5,19 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SubagentRuntime, { SubagentError } from '@deepseek-ai/dsh-subagent'
+import TeamService from '@deepseek-ai/dsh-agent-team'
 import * as SubagentFork from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -68,14 +72,14 @@ async function setupWith(adapter: MockAdapter | GatedAdapter, park = true) {
   roots.push(root)
   await ctx.plugin(JsonlSessionPersistence, { root })
   await ctx.plugin(TestSessionQuery)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   await ctx.plugin(SubagentFork, { providerName: 'fork' })
   const controlFiber = await ctx.plugin(tool)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+  const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
   if (park) parkParent(ctx, parent)
   return { ctx, parent, adapter, controlFiber }
 }
@@ -98,7 +102,7 @@ function callTool(
 ) {
   return executeToolFixture(ctx, {
     signal,
-    callId: ToolCallId(`call-${++calls}`),
+    callId: brandString<ToolCallId>(`call-${++calls}`),
     name,
     arguments: args,
     ...agent !== undefined ? { agent: agent as never } : {},
@@ -115,8 +119,9 @@ async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void>
 describe('dsh-tool-subagent-control', () => {
   it('registers send_message once, globally, with the two required parameters', async () => {
     const { ctx } = await setup([])
-    const schemas = ctx.tools.schemas().filter(schema => schema.name === 'send_message')
+    const schemas = ctx.tools.getAll().filter(schema => schema.name === 'send_message')
     expect(schemas).toHaveLength(1)
+    expect(ctx.tools.get('send_message')?.host).toBe('independent')
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props).sort()).toEqual(['agent', 'message'])
     // The continuable path has no Task, so the schema must not promise one.
@@ -151,8 +156,8 @@ describe('dsh-tool-subagent-control', () => {
     const child = ctx.agents.get(started.childId)
     if (child === undefined) throw new Error('expected a live fork child')
 
-    const parentSchemas = ctx.tools.schemas(parent)
-    const childSchemas = ctx.tools.schemas(child)
+    const parentSchemas = ctx.tools.getAll(parent).map(tool => projectToolSchema(tool, true))
+    const childSchemas = ctx.tools.getAll(child).map(tool => projectToolSchema(tool, true))
     expect(JSON.stringify(childSchemas)).toBe(JSON.stringify(parentSchemas))
     expect(childSchemas.map(schema => schema.name)).not.toContain('report')
 
@@ -166,9 +171,9 @@ describe('dsh-tool-subagent-control', () => {
     const prompt = loaded.events[promptIndex]
     if (prompt?.type !== 'user/message') throw new Error('expected the initial fork task')
     const texts = prompt.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
-    expect(texts[0]).toBe('fork task')
-    expect(texts[1]).toContain('Your final answer is delivered automatically')
-    expect(texts[1]).not.toContain('send_message')
+    expect(texts.slice(0, 2)).toEqual(['Agent lead sent a message: ', 'fork task'])
+    expect(texts[2]).toContain('Your final answer is delivered automatically')
+    expect(texts[2]).not.toContain('send_message')
     expect(JSON.stringify(adapter.requests[1]!.messages)).toContain('You are a subagent delegated by agent')
     expect(loaded.events.some(event => event.type === 'user/message' && event.data.source.kind === 'runtime-context'
       && JSON.stringify(event.data.content).includes('You are a subagent delegated by agent'))).toBe(true)
@@ -177,7 +182,7 @@ describe('dsh-tool-subagent-control', () => {
 
   it('JSON-encodes identity ids in logged runtime context', async () => {
     const { ctx } = await setup([textResponse('child done')])
-    const parent = await ctx.agentLoop.create(SessionId('parent"\nagent'), { provider: 'mock', model: 'mock' })
+    const parent = await ctx.agentLoop.create(brandString<SessionId>('parent"\nagent'), { provider: 'mock', model: 'mock' })
     parkParent(ctx, parent)
     const started = await ctx.subagents.startActivation({
       delivery: 'parent',
@@ -201,12 +206,13 @@ describe('dsh-tool-subagent-control', () => {
   })
 
   it.each([
+    { name: 'send_message', instruction: 'use send_message to send a self-contained result to the agent that delegated you', other: 'Use list_agents' },
     { name: 'send_message', instruction: 'To message other agents', other: 'Use list_agents' },
     { name: 'list_agents', instruction: 'Use list_agents', other: 'To message other agents' },
-  ])('gates $name guidance independently in an agent scope', async ({ name, instruction, other }) => {
+  ])('keeps $name guidance "$instruction" when an agent scope shadows or restricts the tool', async ({ name, instruction, other }) => {
     const { ctx, parent } = await setup([])
     const { agent: child } = await ctx.agents.create({
-      sessionId: SessionId('communication-child'),
+      sessionId: brandString<SessionId>('communication-child'),
       meta: { origin: 'subagent', parentSession: parent.id },
       setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
     })
@@ -218,17 +224,36 @@ describe('dsh-tool-subagent-control', () => {
       output: { schema: { type: 'object', additionalProperties: false, properties: {} }, render: () => [] },
       execute: () => Promise.resolve({}),
     }))
-    expect(await communication()).not.toContain(instruction)
+    expect(await communication()).toContain(instruction)
     expect(await communication()).toContain(other)
     expect(await communication()).toContain('You are a subagent delegated by agent "lead".\nYour name is "communication-child".')
     off()
-    expect(await communication()).toContain(instruction)
     child.ctx.tools.restrict({ deny: [name] })
-    const toolSet = await ctx.tools.resolve({ agent: child, modelSelection: { provider: 'mock', model: 'mock' }, signal: testToolSignal })
-    const filtered = renderContextSnapshot(await ctx.systemPrompt.assemble({ agent: child, scope: child, toolSet }))
-    expect(filtered).not.toContain(instruction)
+    expect(ctx.tools.getAll(child).map(tool => tool.name)).not.toContain(name)
+    const toolStep = ToolStep.capture(ctx.tools, child)
+    const filtered = renderContextSnapshot(await ctx.systemPrompt.assemble({ agent: child, scope: child, toolStep }))
+    expect(filtered).toContain(instruction)
     expect(filtered).toContain(other)
-    toolSet.dispose()
+  })
+
+  it('asks a delegated agent to report with send_message only while Team mode is off', async () => {
+    const { ctx, parent } = await setup([])
+    await ctx.plugin(TeamService)
+    const { agent: child } = await ctx.agents.create({
+      sessionId: brandString<SessionId>('team-child'),
+      meta: { origin: 'subagent', parentSession: parent.id },
+      setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
+    })
+    const report = 'When you finish, use send_message to send a self-contained result to the agent that delegated you.'
+    const communication = async () => renderContextSnapshot(await ctx.systemPrompt.assemble({ agent: child, scope: child }))
+    await ctx.agentTeams.setEnabled(parent, false)
+    expect(await communication()).toContain(report)
+    await ctx.agentTeams.setEnabled(parent, true)
+    const team = await communication()
+    expect(team).not.toContain(report)
+    expect(team).toContain('To message other agents')
+    await ctx.agentTeams.setEnabled(parent, false)
+    expect(await communication()).toContain(report)
   })
 
   it('keeps collaboration instructions when controls are mounted in an agent scope', async () => {
@@ -243,7 +268,7 @@ describe('dsh-tool-subagent-control', () => {
   it('identifies independent roots and forks before their collaboration instructions', async () => {
     const { ctx, parent } = await setup([])
     const { agent: fork } = await ctx.agents.create({
-      sessionId: SessionId('ordinary-fork'), meta: { parentSession: parent.id },
+      sessionId: brandString<SessionId>('ordinary-fork'), meta: { parentSession: parent.id },
     })
     for (const agent of [parent, fork]) {
       const built = await ctx.systemPrompt.assemble({ agent, scope: agent })
@@ -258,7 +283,7 @@ describe('dsh-tool-subagent-control', () => {
 
   it.each([
     new Error('root lookup failed'),
-    new SubagentError('root data is unreadable', 'CORRUPT'),
+    new SubagentError('root data is unreadable', 'PERSISTENCE_UNAVAILABLE'),
   ])('propagates identity lookup errors other than an unavailable root: $message', async (error) => {
     const { ctx, parent } = await setup([])
     const lookup = vi.spyOn(ctx.subagents, 'namesOf').mockImplementation(() => { throw error })
@@ -285,7 +310,7 @@ describe('dsh-tool-subagent-control', () => {
     }
   })
 
-  it('keeps required identity while both discovery and messaging are filtered', async () => {
+  it('keeps identity and messaging guidance while both discovery and messaging are filtered', async () => {
     const { ctx, parent } = await setup([])
     ctx.systemPrompt.suppressRuntimeContext()
     const available = await ctx.systemPrompt.assemble({ agent: parent, scope: parent })
@@ -294,14 +319,13 @@ describe('dsh-tool-subagent-control', () => {
     expect(renderContextSnapshot(available)).toContain('Use list_agents')
     expect(renderContextSnapshot(available)).toContain('To message other agents')
     parent.ctx.tools.restrict({ deny: ['send_message', 'list_agents'] })
-    const toolSet = await ctx.tools.resolve({ agent: parent, modelSelection: { provider: 'mock', model: 'mock' }, signal: testToolSignal })
-    const filtered = await ctx.systemPrompt.assemble({ agent: parent, scope: parent, toolSet })
+    expect(ctx.tools.getAll(parent).map(tool => tool.name)).not.toContain('list_agents')
+    const filtered = await ctx.systemPrompt.assemble({ agent: parent, scope: parent, toolStep: ToolStep.capture(ctx.tools, parent) })
     expect(filtered.tools.some(tool => tool.name === 'list_agents')).toBe(false)
     const context = renderContextSnapshot(filtered)
     expect(context).toContain('You are the root agent. Your name is "lead".')
-    expect(context).not.toContain('Use list_agents')
-    expect(context).not.toContain('To message other agents')
-    toolSet.dispose()
+    expect(context).toContain('Use list_agents')
+    expect(context).toContain('To message other agents')
   })
 
   it.each(['parent', 'caller'] as const)('keeps %s result delivery independent of messaging tools', async (delivery) => {
@@ -422,6 +446,7 @@ describe('dsh-tool-subagent-control', () => {
         : [])
       : [])
     expect(prompts).toEqual([
+      'Agent lead sent a message: ',
       'long work',
       'Agent lead sent a message: ',
       'also consider Y',
@@ -448,7 +473,7 @@ describe('dsh-tool-subagent-control', () => {
       signal: testToolSignal,
     })
     await waitNoActivation(ctx, started.childId)
-    const stranger = await ctx.agentLoop.create(SessionId('stranger'), { provider: 'mock', model: 'mock' })
+    const stranger = await ctx.agentLoop.create(brandString<SessionId>('stranger'), { provider: 'mock', model: 'mock' })
 
     const result = await callTool(ctx, 'send_message', {
       agent: started.childId,
@@ -463,19 +488,20 @@ describe('dsh-tool-subagent-control', () => {
     const result = await callTool(ctx, 'send_message', { agent: 'x', message: 'y' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('requires a calling agent')
+    expect(result.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
   })
 
   it.each([{}, { interrupt: true }, { interrupt: false }])('unregisters and reloads with config %j (HMR safety)', async (config) => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(tool, config)
-    const parent = await ctx.agentLoop.create(SessionId('hmr-parent'), { provider: 'mock', model: 'mock' })
+    const parent = await ctx.agentLoop.create(brandString<SessionId>('hmr-parent'), { provider: 'mock', model: 'mock' })
     const { agent: child } = await ctx.agents.create({
-      sessionId: SessionId('hmr-child'),
+      sessionId: brandString<SessionId>('hmr-child'),
       meta: { origin: 'subagent', parentSession: parent.id },
       setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
     })
@@ -483,7 +509,7 @@ describe('dsh-tool-subagent-control', () => {
     expect(await communication()).toContain('You are a subagent delegated by agent')
     const names = ['send_message', 'list_agents', 'wait_agent']
     if (config.interrupt !== false) names.push('interrupt_agent')
-    for (const name of names) expect(ctx.tools.schemas().filter(schema => schema.name === name)).toHaveLength(1)
+    for (const name of names) expect(ctx.tools.getAll().filter(schema => schema.name === name)).toHaveLength(1)
     expect(ctx.tools.get('list_agents')?.description).not.toContain('interrupt')
     if (config.interrupt === false) {
       expect(ctx.tools.get('interrupt_agent')).toBeUndefined()
@@ -496,7 +522,7 @@ describe('dsh-tool-subagent-control', () => {
     const reloaded = await ctx.plugin(tool)
     expect(await communication()).toContain('You are a subagent delegated by agent')
     for (const name of ['send_message', 'interrupt_agent', 'list_agents', 'wait_agent']) {
-      expect(ctx.tools.schemas().filter(schema => schema.name === name)).toHaveLength(1)
+      expect(ctx.tools.getAll().filter(schema => schema.name === name)).toHaveLength(1)
     }
     await reloaded.dispose()
   })
@@ -518,8 +544,9 @@ describe('dsh-tool-subagent-control', () => {
 describe('dsh-tool-subagent-control interrupt_agent', () => {
   it('registers interrupt_agent with the single agent parameter and current-turn wording', async () => {
     const { ctx } = await setup([])
-    const schemas = ctx.tools.schemas().filter(schema => schema.name === 'interrupt_agent')
+    const schemas = ctx.tools.getAll().filter(schema => schema.name === 'interrupt_agent')
     expect(schemas).toHaveLength(1)
+    expect(ctx.tools.get('interrupt_agent')?.host).toBe('independent')
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props)).toEqual(['agent'])
     expect(schemas[0]!.description).toContain('stop its current work')
@@ -575,6 +602,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
         : [])
       : [])
     expect(prompts).toEqual([
+      'Agent lead sent a message: ',
       'long work',
       'Agent lead sent a message: ',
       'parked follow-up',
@@ -647,7 +675,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
     const targetAgent = ctx.agents.get(target.childId)!
     const siblingAgent = ctx.agents.get(sibling.childId)!
-    const stranger = await ctx.agentLoop.create(SessionId('stranger'), { provider: 'mock', model: 'mock' })
+    const stranger = await ctx.agentLoop.create(brandString<SessionId>('stranger'), { provider: 'mock', model: 'mock' })
     const cancelSpy = vi.spyOn(targetAgent, 'cancel')
 
     const self = await callTool(ctx, 'interrupt_agent', { agent: target.childId }, targetAgent)
@@ -692,5 +720,6 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     const result = await callTool(ctx, 'interrupt_agent', { agent: 'x' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('requires a calling agent')
+    expect(result.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
   })
 })

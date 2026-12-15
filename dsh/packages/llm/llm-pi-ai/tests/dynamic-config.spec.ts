@@ -9,6 +9,7 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
+import { recordKeyFor } from '../src/auth.ts'
 import AuthorizationService from '@deepseek-ai/dsh-authorization'
 import { assemble } from './assemble.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
@@ -61,7 +62,7 @@ describe('login flows in a real composition', () => {
 
     // Zero routes configured: signing in is what makes a route worth adding,
     // so the offer cannot wait for a profile to name the provider.
-    const codex = ctx.authorization.describe(LlmPiAi.recordKeyFor('openai-codex'))
+    const codex = ctx.authorization.describe(recordKeyFor('openai-codex'))
     expect(codex?.methods.map(method => method.id)).toEqual(['oauth'])
   })
 
@@ -87,8 +88,9 @@ describe('request-level dynamic profiles', () => {
     } } }
     await writeFile(join(dir, '.credentials.yaml'), 'version: 1\nrefs:\n  PI_DYNAMIC_KEY: fake-key\n', { mode: 0o600 })
     const ctx = await boot(dir, stored)
-    const failure = 'llm-pi-ai: provider "openrouter" model "111" needs an api; '
-      + 'the installed catalog does not describe it, so set the route\'s api to the wire protocol its endpoint speaks'
+    const failure = 'llm-pi-ai: provider "openrouter" cannot serve model "111"; the installed catalog does not list '
+      + 'it, and this provider\'s models use more than one API protocol, so its protocol cannot be inferred; add the '
+      + 'model through a custom model API instead'
 
     expect(ctx.llm.listProviders()).toEqual([{ id: 'openrouter', name: 'openrouter' }])
     expect(ctx.llm.listConfigurableProviders()).toContainEqual({

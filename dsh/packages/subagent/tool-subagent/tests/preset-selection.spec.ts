@@ -11,9 +11,10 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AgentPresets from '@deepseek-ai/dsh-agent-preset-registry'
 import SubagentRuntime, { applyChildComposition } from '@deepseek-ai/dsh-subagent'
-import { assembleContextFor } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +22,7 @@ import * as tool from '../src/index.ts'
 import { SubagentPresetSelection } from '../src/preset-selection.ts'
 import { mountScriptedProvider, type Config as ProviderConfig } from './scripted-provider.ts'
 import { callSubagent, text } from './harness.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const contexts: Context[] = []
 const roots: string[] = []
@@ -45,7 +47,7 @@ async function setup(config: Omit<tool.Config, 'provider'>, providerConfig: Part
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(AgentPresets, { default: 'writer' })
   const presets = new Map<string, () => Promise<void>>()
   for (const id of ['writer', 'reviewer']) {
@@ -74,7 +76,7 @@ describe('spawn preset selection', () => {
       allowedAgentPresets: ['writer', 'reviewer'],
       modelSelection,
     })
-    const schema = ctx.tools.schemas().find(schema => schema.name === 'subagent')
+    const schema = ctx.tools.getAll().find(schema => schema.name === 'subagent')
     expect(JSON.stringify(schema)).toContain('agent_preset')
     expect(schema).toHaveProperty('parameters.properties.agent_preset.enum', ['writer', 'reviewer'])
     expect(schema?.parameters.properties).toHaveProperty('agent_preset')
@@ -92,12 +94,13 @@ describe('spawn preset selection', () => {
 
   it('uses a default without exposing a model selector', async () => {
     const { ctx, onStart } = await setup({ agentPreset: 'reviewer' })
-    expect(JSON.stringify(ctx.tools.schemas())).not.toContain('agent_preset')
+    expect(JSON.stringify(ctx.tools.getAll().map(tool => projectToolSchema(tool, true)))).not.toContain('agent_preset')
     await callSubagent(ctx, args)
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ agentPreset: 'reviewer' }))
     const forced = await callSubagent(ctx, { ...args, agent_preset: 'writer' })
     expect(forced.isError).toBe(true)
     expect(text(forced)).toContain('selection is disabled')
+    expect(forced.error?.info).toEqual({ name: 'SubagentError', code: 'PRESET_SELECTION_DISABLED' })
     expect(onStart).toHaveBeenCalledTimes(1)
   })
 
@@ -134,14 +137,19 @@ describe('spawn preset selection', () => {
 
   it('rejects forced selection at the model JSON resolver', () => {
     const selection = new SubagentPresetSelection({ allowedAgentPresets: ['writer'] })
-    expect(() => selection.resolve({ agent_preset: 'unlisted' })).toThrow(/must be one of/)
-    expect(() => selection.resolve({ agent_preset: 1 })).toThrow(/must be one of/)
+    for (const agent_preset of ['unlisted', 1]) {
+      expect(() => selection.resolve({ agent_preset })).toThrow(expect.objectContaining({
+        name: 'SubagentError',
+        code: 'PRESET_NOT_ALLOWED',
+        message: 'agent_preset must be one of: writer',
+      }))
+    }
   })
 
   it('requires the preset service when selection is configured', async () => {
     const ctx = new Context()
     contexts.push(ctx)
-    await expect(tool.apply(ctx, { provider: 'spawn', agentPreset: 'writer' })).rejects.toThrow(/requires the agent-presets service/)
+    expect(() => { tool.apply(ctx, { provider: 'spawn', agentPreset: 'writer' }) }).toThrow(/requires the agent-presets service/)
   })
 
   it.each([
@@ -151,11 +159,12 @@ describe('spawn preset selection', () => {
     const { ctx, provider } = await setup(config)
     await provider.dispose()
     await mountSpawn(ctx, 'custom-spawn')
-    const parent = await ctx.agents.create({ sessionId: SessionId('missing-child-preset') })
+    const parent = await ctx.agents.create({ sessionId: brandString<SessionId>('missing-child-preset'), agentOptions: { provider: 'mock', model: 'mock' } })
     const sessions = ctx.sessions.list()
     const result = await callSubagent(ctx, { ...args, ...selection }, { agent: parent.agent })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('Unknown agent preset: absent')
+    expect(result.error?.info).toEqual({ name: 'RemoteError', code: 'agent-preset/not-found' })
     expect(ctx.agents.list()).toEqual([parent.agent])
     expect(ctx.sessions.list()).toEqual(sessions)
   })
@@ -168,11 +177,12 @@ describe('spawn preset selection', () => {
     await ctx.agentPresets.register({
       id: 'reviewer', plugins: [{ name: 'cordis:missing-plugin' }],
     })
-    const parent = await ctx.agents.create({ sessionId: SessionId('broken-child-preset') })
+    const parent = await ctx.agents.create({ sessionId: brandString<SessionId>('broken-child-preset'), agentOptions: { provider: 'mock', model: 'mock' } })
     const sessions = ctx.sessions.list()
     const result = await callSubagent(ctx, args, { agent: parent.agent })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('missing-plugin')
+    expect(result.error?.info).toEqual({ name: 'RemoteError', code: 'agent-preset/invalid' })
     expect(ctx.agents.list()).toEqual([parent.agent])
     expect(ctx.sessions.list()).toEqual(sessions)
   })
@@ -187,10 +197,10 @@ describe('spawn preset selection', () => {
       }],
     })
     const handle = await ctx.agents.create({
-      sessionId: SessionId('self-selecting-preset'),
+      sessionId: brandString<SessionId>('self-selecting-preset'),
       setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'self') },
     })
-    const schema = ctx.tools.schemas(handle.agent).find(schema => schema.name === 'self_delegate')
+    const schema = ctx.tools.getAll(handle.agent).find(schema => schema.name === 'self_delegate')
     expect(schema).toHaveProperty('parameters.properties.agent_preset.enum', ['self'])
   })
 
@@ -211,10 +221,10 @@ describe('spawn preset selection', () => {
     for (const id of [first, second]) {
       const other = id === 'alpha' ? 'beta' : 'alpha'
       const handle = await ctx.agents.create({
-        sessionId: SessionId(`mutually-selecting-${id}`),
+        sessionId: brandString<SessionId>(`mutually-selecting-${id}`),
         setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, id) },
       })
-      const schema = ctx.tools.schemas(handle.agent).find(schema => schema.name === 'peer_delegate')
+      const schema = ctx.tools.getAll(handle.agent).find(schema => schema.name === 'peer_delegate')
       expect(schema).toHaveProperty('parameters.properties.agent_preset.enum', [other])
     }
   })
@@ -231,7 +241,7 @@ describe('spawn preset selection', () => {
       }))
     }
     const create = (id: string, preset: string) => ctx.agents.create({
-      sessionId: SessionId(id),
+      sessionId: brandString<SessionId>(id),
       setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, preset) },
     })
     const [standard, moving] = await Promise.all([
@@ -276,14 +286,14 @@ describe('spawn preset selection', () => {
     const adapter = new MockAdapter([textResponse('Ready.')])
     ctx.llm.registerAdapter(['mock'], adapter)
     const { agent } = await ctx.agents.create({
-      sessionId: SessionId('switch-ready'),
+      sessionId: brandString<SessionId>('switch-ready'),
       agentOptions: { provider: 'mock', model: 'mock' },
       setup: async (owner) => { await ctx.agentPresets.mount(owner, 'planning') },
     })
     const views: Array<{ preset: string; names: string[] }> = []
     for (const preset of ['coding', 'planning', 'coding', 'planning']) {
       await ctx.agentPresets.select(agent, preset)
-      views.push({ preset, names: ctx.tools.schemas(agent).map(schema => schema.name) })
+      views.push({ preset, names: ctx.tools.getAll(agent).map(schema => schema.name) })
     }
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Reply with Ready.' }], source: { kind: 'user' } }))
     await agent.whenIdle()
@@ -298,17 +308,18 @@ describe('spawn preset selection', () => {
   it.each(['agent restriction', 'inherited historical filter', 'selected historical filter'] as const)(
     'hides preset delegation from schemas, guidance, and execution with %s', async (mode) => {
       const { ctx, onStart } = await setup({})
+      await ctx.loader.root.update([])
       await ctx.agentPresets.register({ id: 'delegating', plugins: [{
         name: 'cordis:subagentTool', config: { provider: 'custom-spawn', agentPreset: 'reviewer' },
       }] })
       const create = (id: string) => ctx.agents.create({
-        sessionId: SessionId(id),
+        sessionId: brandString<SessionId>(id),
         setup: async (owner) => { await ctx.agentPresets.mount(owner, 'delegating') },
       })
       const parent = await create('restricted-parent')
       const peer = await create('unrestricted-peer')
       const subject = mode === 'agent restriction' ? parent : await ctx.agents.create({
-        sessionId: SessionId('restricted-child'),
+        sessionId: brandString<SessionId>('restricted-child'),
         setup: owner => applyChildComposition(owner, parent.agent, {
           ...mode === 'selected historical filter' ? { agentPreset: 'delegating' } : {},
           toolFilter: { deny: ['subagent'] },
@@ -316,25 +327,29 @@ describe('spawn preset selection', () => {
       })
       const removeRestriction = mode === 'agent restriction'
         ? subject.agent.ctx.tools.restrict({ deny: ['subagent'] }) : undefined
-      expect(ctx.tools.schemas(subject.agent).map(schema => schema.name)).not.toContain('subagent')
-      const assembly = await ctx.systemPrompt.assemble(assembleContextFor(subject.agent))
-      expect(assembly.sections.find(section => section.name === 'tool:subagent')?.text).toBe('')
+      expect(ctx.tools.getAll(subject.agent).map(schema => schema.name)).not.toContain('subagent')
+      const guidance = async (agent: Agent) => (await ctx.systemPrompt.assemble(assembleContextFor(agent)))
+        .sections.find(section => section.name === 'tool:subagent')?.text
+      expect(await guidance(subject.agent)).toBe('')
+      expect(await guidance(peer.agent)).toContain('Start independent delegations with `subagent`')
       const denied = await callSubagent(ctx, args, { agent: subject.agent })
       expect(denied.isError).toBe(true)
       expect(denied.error?.info?.code).toBe('UNKNOWN_TOOL')
       expect(onStart).not.toHaveBeenCalled()
-      expect(ctx.tools.schemas(peer.agent).map(schema => schema.name)).toContain('subagent')
+      expect(ctx.tools.getAll(peer.agent).map(schema => schema.name)).toContain('subagent')
       expect((await callSubagent(ctx, args, { agent: peer.agent })).isError).not.toBe(true)
       expect(onStart).toHaveBeenCalledTimes(1)
       if (removeRestriction !== undefined) {
         removeRestriction()
-        expect(ctx.tools.schemas(subject.agent).map(schema => schema.name)).toContain('subagent')
+        expect(ctx.tools.getAll(subject.agent).map(schema => schema.name)).toContain('subagent')
+        expect(await guidance(subject.agent)).toContain('Start independent delegations with `subagent`')
       }
     },
   )
 
   it('switches to a preset with a missing child reference and retries delegation after declaration', async () => {
     const { ctx } = await setup({})
+    await ctx.loader.root.update([])
     await mountSpawn(ctx, 'spawn')
     await ctx.agentPresets.register({
       id: 'pending-reference',
@@ -347,7 +362,7 @@ describe('spawn preset selection', () => {
     expect(definition).toBeDefined()
     await lease[Symbol.asyncDispose]()
     const handle = await ctx.agents.create({
-      sessionId: SessionId('retry-preset'),
+      sessionId: brandString<SessionId>('retry-preset'),
       agentOptions: { provider: 'mock', model: 'mock' },
       setup: async (agentCtx) => { await ctx.agentPresets.mount(agentCtx, 'writer') },
     })
@@ -357,6 +372,7 @@ describe('spawn preset selection', () => {
     const failed = await callSubagent(ctx, args, { agent: handle.agent })
     expect(failed.isError).toBe(true)
     expect(text(failed)).toContain('Unknown agent preset: later')
+    expect(failed.error?.info).toEqual({ name: 'RemoteError', code: 'agent-preset/not-found' })
 
     await ctx.agentPresets.register({ id: 'later', plugins: [] })
     ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('reviewed')]))

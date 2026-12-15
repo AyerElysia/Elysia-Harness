@@ -1,13 +1,11 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
-import {
-  ToolCallId,
-  LlmAdapter,
-  ReasoningEffortId,
+import { Context, type Fiber } from '@deepseek-ai/cordis'
+import { type ToolCallId,
+  LlmAdapter, type ReasoningEffortId,
 } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions,
@@ -18,14 +16,16 @@ import type {
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as tool from '../src/index.ts'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SubagentModelSelectionConfig from '../src/model-selection-settings.ts'
 import { modelSelectionSetupAgent, ownContext, setup, testToolSignal, text } from './harness.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 class CatalogAdapter extends LlmAdapter {
   constructor(private readonly empty = false) {
@@ -53,10 +53,10 @@ class CatalogAdapter extends LlmAdapter {
       description: 'Focused work.',
       reasoning: {
         efforts: [
-          { id: ReasoningEffortId('low'), name: 'Low' },
-          { id: ReasoningEffortId('high'), name: 'High', description: 'Quality first.' },
+          { id: brandString<ReasoningEffortId>('low'), name: 'Low' },
+          { id: brandString<ReasoningEffortId>('high'), name: 'High', description: 'Quality first.' },
         ],
-        defaultEffort: ReasoningEffortId('high'),
+        defaultEffort: brandString<ReasoningEffortId>('high'),
       },
     })
   }
@@ -67,6 +67,7 @@ class CatalogAdapter extends LlmAdapter {
 }
 
 const callingAgents = new WeakMap<Context, Agent>()
+const toolFibers = new WeakMap<Context, Fiber>()
 
 async function setupListTool(routes = [
   { provider: 'alpha', model: 'fast' },
@@ -76,12 +77,12 @@ async function setupListTool(routes = [
 ]) {
   const ctx = ownContext(new Context())
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: routes })
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
-  await ctx.plugin(tool, { provider: 'unused', modelDiscovery: true })
-  const { agent } = await ctx.agents.create({ sessionId: SessionId('discovery-parent') })
+  toolFibers.set(ctx, await ctx.plugin(tool, { provider: 'unused', modelDiscovery: true }))
+  const { agent } = await ctx.agents.create({ sessionId: brandString<SessionId>('discovery-parent') })
   callingAgents.set(ctx, agent)
   return ctx
 }
@@ -99,7 +100,7 @@ let counter = 0
 function call(ctx: Context, args: unknown, signal = testToolSignal) {
   return executeToolFixture(ctx, {
     signal,
-    callId: ToolCallId(`list-models-${++counter}`),
+    callId: brandString<ToolCallId>(`list-models-${++counter}`),
     name: 'list_subagent_models',
     arguments: args,
     ...callingAgents.has(ctx) ? { agent: callingAgents.get(ctx)! } : {},
@@ -110,7 +111,7 @@ describe('list_subagent_models', () => {
   it('defaults discovery off independently of model selection', async () => {
     const ctx = await setup({ provider: 'mock', modelSelection: true })
     expect(ctx.tools.get('list_subagent_models')).toBeUndefined()
-    const schema = ctx.tools.schemas().find(candidate => candidate.name === 'subagent')!
+    const schema = ctx.tools.getAll().find(candidate => candidate.name === 'subagent')!
     expect(schema.parameters).toHaveProperty('properties.model')
   })
 
@@ -122,18 +123,19 @@ describe('list_subagent_models', () => {
     expect(ctx.tools.get('list_subagent_models')).toBeUndefined()
     const discoveryConfig = { provider: 'mock', toolName: 'discovery_subagent', modelDiscovery: true }
     const owner = await ctx.plugin(tool, discoveryConfig)
-    const schemas = ctx.tools.schemas()
+    const schemas = ctx.tools.getAll()
     expect(schemas.filter(schema => schema.name === 'list_subagent_models')).toHaveLength(1)
     expect(schemas.find(schema => schema.name === 'discovery_subagent')!.parameters)
       .not.toHaveProperty('properties.model')
     await sibling.dispose()
     expect(ctx.tools.get('list_subagent_models')).toBeDefined()
     expect(ctx.tools.get('list_subagent_models')?.isConcurrencySafe?.({})).toBe(true)
+    expect(['list_subagent_models', 'subagent'].map(name => ctx.tools.get(name)?.host)).toEqual(['independent', 'independent'])
     await owner.dispose()
     expect(ctx.tools.get('list_subagent_models')).toBeUndefined()
     expect(ctx.tools.get('subagent')).toBeDefined()
     const reloaded = await ctx.plugin(tool, discoveryConfig)
-    expect(ctx.tools.schemas().filter(schema => schema.name === 'list_subagent_models')).toHaveLength(1)
+    expect(ctx.tools.getAll().filter(schema => schema.name === 'list_subagent_models')).toHaveLength(1)
     await reloaded.dispose()
     expect(ctx.tools.get('list_subagent_models')).toBeUndefined()
   })
@@ -150,9 +152,9 @@ describe('list_subagent_models', () => {
 
   it('keeps discovery registration and disposal local to each tool scope', async () => {
     const ctx = await setup({ provider: 'mock' })
-    const first = await ctx.agents.create({ sessionId: SessionId('first-discovery-owner') })
-    const second = await ctx.agents.create({ sessionId: SessionId('second-discovery-owner') })
-    const config = { provider: 'mock', modelDiscovery: true }
+    const first = await ctx.agents.create({ sessionId: brandString<SessionId>('first-discovery-owner') })
+    const second = await ctx.agents.create({ sessionId: brandString<SessionId>('second-discovery-owner') })
+    const config = { provider: 'mock', toolName: 'scoped_subagent', modelDiscovery: true }
     const firstOwner = await first.agent.ctx.plugin(tool, config)
     const secondOwner = await second.agent.ctx.plugin(tool, config)
     const firstDefinition = ctx.tools.get('list_subagent_models', first.agent)
@@ -170,32 +172,36 @@ describe('list_subagent_models', () => {
 
   it('requires a calling Agent and an effective parent route', async () => {
     const ctx = ownContext(new Context())
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(tool, { provider: 'unused', modelDiscovery: true })
-    expect(text(await call(ctx, {}))).toContain('requires a calling agent')
+    const agentless = await call(ctx, {})
+    expect(text(agentless)).toContain('requires a calling agent')
+    expect(agentless.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
     await ctx.fiber.dispose()
 
     const parentContext = await setup({ provider: 'mock', withModelSelection: true, hostSelectionEnabled: false })
     const agent = modelSelectionSetupAgent(parentContext)
     const result = await executeToolFixture(parentContext, {
-      signal: testToolSignal, callId: ToolCallId('missing-parent-route'),
+      signal: testToolSignal, callId: brandString<ToolCallId>('missing-parent-route'),
       name: 'list_subagent_models', arguments: {}, agent,
     })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('without a parent provider and model')
+    expect(result.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
   })
 
-  it('reads the recorded Session allowlist through the delegation plugin', async () => {
+  it('reads the Host allowlist through the delegation plugin', async () => {
     const ctx = await setup({ provider: 'mock', withModelSelection: true })
     ctx.llm.registerAdapter(['alpha', 'secret'], new CatalogAdapter())
     const result = await executeToolFixture(ctx, {
-      signal: testToolSignal, callId: ToolCallId('recorded-routes'),
+      signal: testToolSignal, callId: brandString<ToolCallId>('recorded-routes'),
       name: 'list_subagent_models', arguments: {}, agent: modelSelectionSetupAgent(ctx),
     })
     expect(result.isError).toBe(false)
@@ -205,19 +211,22 @@ describe('list_subagent_models', () => {
   it('stays registered without the LLM service and rejects discovery calls', async () => {
     const parent = await setupListTool()
     const ctx = ownContext(new Context())
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: [{ provider: 'alpha', model: 'fast' }] })
     await ctx.plugin(tool, { provider: 'unused', modelDiscovery: true })
     callingAgents.set(ctx, callingAgents.get(parent)!)
     expect(ctx.tools.get('list_subagent_models')).toBeDefined()
     const result = await call(ctx, {})
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('`llm` service is unavailable')
+    expect(result.error?.info).toEqual({ name: 'ToolContextUnavailableError', code: 'TOOL_CONTEXT_UNAVAILABLE' })
   })
 
   it('lists registered providers and follows live registration changes', async () => {
@@ -235,9 +244,8 @@ describe('list_subagent_models', () => {
     const changed = await call(ctx, {})
     expect(text(changed)).toBe('beta — BETA API')
 
-    const tools = ctx.tools
-    await ctx.fiber.dispose()
-    expect(tools.get('list_subagent_models')).toBeUndefined()
+    await toolFibers.get(ctx)!.dispose()
+    expect(ctx.tools.get('list_subagent_models')).toBeUndefined()
   })
 
   it('lists one provider\'s advertised models without treating the catalog as a whitelist', async () => {
@@ -259,7 +267,8 @@ describe('list_subagent_models', () => {
 
     const denied = await call(ctx, { provider: 'alpha', model: 'plain' })
     expect(denied.isError).toBe(true)
-    expect(text(denied)).toContain('is not allowed for this Session')
+    expect(text(denied)).toContain('is not allowed by the current subagent model selection setting')
+    expect(denied.error?.info).toEqual({ name: 'SubagentError', code: 'MODEL_ROUTE_NOT_ALLOWED' })
   })
 
   it('rejects an unauthorized provider before calling its adapter catalog', async () => {
@@ -271,7 +280,8 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'secret' })
 
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('provider "secret" is not allowed for this Session')
+    expect(text(result)).toContain('provider "secret" is not allowed by the current subagent model selection setting')
+    expect(result.error?.info).toEqual({ name: 'SubagentError', code: 'MODEL_ROUTE_NOT_ALLOWED' })
     expect(listModels).not.toHaveBeenCalled()
   })
 
@@ -349,7 +359,7 @@ describe('list_subagent_models', () => {
     const listModels = vi.spyOn(adapter, 'listModels')
     ctx.llm.registerAdapter(['alpha'], adapter)
     const result = await executeToolFixture(ctx, {
-      signal: testToolSignal, callId: ToolCallId('parent-only-discovery'),
+      signal: testToolSignal, callId: brandString<ToolCallId>('parent-only-discovery'),
       name: 'list_subagent_models', arguments: { provider: 'alpha' }, agent: modelSelectionSetupAgent(ctx),
     })
     expect(result.isError).toBe(false)
@@ -377,22 +387,23 @@ describe('list_subagent_models', () => {
   })
 
   it.each([
-    { args: { model: 'fast' }, expected: '`model` requires `provider`' },
-    { args: { provider: '' }, expected: '`provider` must be non-empty' },
-    { args: { provider: 'missing' }, expected: 'is not allowed for this Session' },
-  ])('rejects incomplete or unavailable provider requests', async ({ args, expected }) => {
+    { args: { model: 'fast' }, expected: '`model` requires `provider`', info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+    { args: { provider: '', model: 'fast' }, expected: '`model` requires `provider`', info: { name: 'ToolArgsError', code: 'INVALID_ARGS' } },
+    { args: { provider: 'missing' }, expected: 'is not allowed by the current subagent model selection setting', info: { name: 'SubagentError', code: 'MODEL_ROUTE_NOT_ALLOWED' } },
+  ])('rejects incomplete or unavailable provider requests', async ({ args, expected, info }) => {
     const ctx = await setupListTool()
     const result = await call(ctx, args)
     expect(result.isError).toBe(true)
     expect(text(result)).toContain(expected)
+    expect(result.error?.info).toEqual(info)
   })
 
-  it('rejects an empty exact model after resolving the provider', async () => {
+  it('treats empty query fields as omitted', async () => {
     const ctx = await setupListTool()
     ctx.llm.registerAdapter(['alpha'], new CatalogAdapter())
-    const result = await call(ctx, { provider: 'alpha', model: '' })
-    expect(result.isError).toBe(true)
-    expect(text(result)).toContain('`model` must be non-empty')
+    expect(text(await call(ctx, { provider: '', model: '' }))).toBe(text(await call(ctx, {})))
+    expect(text(await call(ctx, { provider: 'alpha', model: '' }))).toBe(text(await call(ctx, { provider: 'alpha' })))
+    expect((await call(ctx, { provider: 'alpha', model: '' })).isError).toBe(false)
   })
 
   it('reports registered alternatives for an unavailable provider', async () => {
@@ -404,6 +415,7 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'missing' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('available providers: alpha')
+    expect(result.error?.info).toEqual({ name: 'SubagentError', code: 'LLM_PROVIDER_NOT_FOUND' })
     expect(text(result)).not.toContain('secret')
   })
 
@@ -412,5 +424,6 @@ describe('list_subagent_models', () => {
     const result = await call(ctx, { provider: 'missing' })
     expect(result.isError).toBe(true)
     expect(text(result)).toContain('available providers: (none)')
+    expect(result.error?.info).toEqual({ name: 'SubagentError', code: 'LLM_PROVIDER_NOT_FOUND' })
   })
 })

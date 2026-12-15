@@ -2,21 +2,33 @@
 import { createHash } from 'node:crypto'
 import { deadline, MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
+import { serializeAuthHeaders } from './auth-headers.ts'
 import type { ListingSettings } from './listing-config.ts'
 import { LISTING_TIMEOUT } from './listing.ts'
 import type { ModelListing } from './listing.ts'
+import type { DeepSeekRequestAuth } from './types.ts'
+
+/** Dispatch headers and optional credential-only headers for the listing scope. */
+export type ListingCredential = Pick<DeepSeekRequestAuth, 'headers' | 'credentialHeaders'>
+
+type HeaderMap = Readonly<Record<string, string>>
+
+/** The listing accepts either a header map or a credential with separate client metadata. */
+export type ListingCredentialInput = HeaderMap | ListingCredential
 
 /** Host-owned inputs of one cache instance. */
-export interface ListingCacheDependencies {
+export interface ListingCacheDependencies<C extends ListingCredentialInput = HeaderMap> {
   /** Latest route configuration for automatic refresh; `undefined` stops following the listing. */
   readonly settings: () => ListingSettings | undefined
-  /** The credential the route sends to `url`, or `undefined` when it has none. */
-  readonly credential: (url: string) => Promise<string | undefined>
-  /** Perform one listing request authenticated with `credential`; `signal` carries the {@link LISTING_TIMEOUT} request deadline. */
-  readonly load: (url: string, credential: string, signal: AbortSignal) => Promise<ModelListing>
+  /** An authorization or plain map of credential headers for `url`; `undefined` means no credential. */
+  readonly credential: (url: string) => Promise<C | undefined>
+  /**
+   * Perform one listing request with `headers`; `signal` carries the {@link LISTING_TIMEOUT} request deadline.
+   */
+  readonly load: (url: string, headers: Readonly<Record<string, string>>, signal: AbortSignal) => Promise<ModelListing>
   /** Wall clock used for listing age. */
   readonly now: () => number
-  /** Report a loaded listing. */
+  /** Report a loaded listing that differs from the retained one, including the first listing of a scope. */
   readonly info: (message: string) => void
   /** Report the first failure of a failing streak. */
   readonly warn: (message: string) => void
@@ -45,6 +57,11 @@ async function abandonable(task: Promise<void>, signal: AbortSignal | undefined)
   }
 }
 
+/** A plain header map has only string values, including for any header named `headers`. */
+function isAuthorization(value: ListingCredentialInput): value is ListingCredential {
+  return typeof value.headers === 'object'
+}
+
 /** One route's listing cache; each endpoint and credential pair has its own scope. */
 export class ModelListingCache {
   private scope: string | undefined
@@ -60,7 +77,7 @@ export class ModelListingCache {
   private readonly pending = new Set<Promise<void>>()
 
   /** @param dependencies - credential, transport, clock, and diagnostic callbacks. */
-  constructor(private readonly dependencies: ListingCacheDependencies) {}
+  constructor(private readonly dependencies: ListingCacheDependencies<ListingCredentialInput>) {}
 
   /**
    * The last published view, without I/O.
@@ -80,10 +97,19 @@ export class ModelListingCache {
    * @returns the view after any first load of the scope settles.
    */
   async view(settings: ListingSettings, signal?: AbortSignal): Promise<ListingView> {
-    const credential = await this.dependencies.credential(settings.url)
+    const authorization = await this.dependencies.credential(settings.url)
     signal?.throwIfAborted()
     if (this.closed) return this.current()
-    const scope = credential === undefined ? undefined : `${settings.url}\n${createHash('sha256').update(credential).digest('hex')}`
+    let credential: ListingCredential | undefined
+    if (authorization !== undefined) {
+      if (isAuthorization(authorization)) credential = authorization
+      else credential = { headers: authorization }
+    }
+    let scope: string | undefined
+    if (credential !== undefined) {
+      const key = serializeAuthHeaders(credential.credentialHeaders ?? credential.headers)
+      scope = `${settings.url}\n${createHash('sha256').update(key).digest('hex')}`
+    }
     if (scope !== this.scope) this.rescope(scope)
     if (credential !== undefined) {
       if (this.settledAt === undefined) await abandonable(this.start(settings, credential), signal)
@@ -120,7 +146,7 @@ export class ModelListingCache {
     this.generation += 1
   }
 
-  private start(settings: ListingSettings, credential: string): Promise<void> {
+  private start(settings: ListingSettings, credential: ListingCredential): Promise<void> {
     if (this.inflight !== undefined) return this.inflight
     clearTimeout(this.timer)
     this.generation += 1
@@ -128,15 +154,16 @@ export class ModelListingCache {
     const request = new AbortController()
     this.request = request
     const limit = deadline(request.signal, settings.timeoutMs, LISTING_TIMEOUT)
-    const run = this.dependencies.load(settings.url, credential, limit.signal)
+    const run = this.dependencies.load(settings.url, credential.headers, limit.signal)
       .then((listing) => {
         if (generation !== this.generation) return
         const changed = !deepEqualJson(this.listing, listing)
         this.listing = listing
         this.settledAt = this.dependencies.now()
         this.failing = false
+        if (!changed) return
         this.dependencies.info(`model listing from ${settings.url} loaded ${listing.entries.length} model(s), skipped ${listing.skipped} row(s)`)
-        if (changed) this.notify()
+        this.notify()
       }, (error: unknown) => {
         if (generation !== this.generation) return
         if (!this.failing) {

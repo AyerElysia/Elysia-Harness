@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CommandId } from '@deepseek-ai/dsh-commands/brand'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 import type { ChatNode } from '../src/client/contract/chat-nodes.ts'
 import { isVisibleChatNode } from '../src/client/contract/chat-visibility.ts'
 
@@ -11,7 +12,7 @@ const placement = {
 function command(args: string | null, outcome: ChatNode<'command'>['data']['outcome'], name: string | null = 'team'): ChatNode<'command'> {
   return {
     ...placement, kind: 'command',
-    data: { kind: 'command', seq: 1, time: 0, commandId: CommandId('test'), name, args, outcome },
+    data: { kind: 'command', seq: 1, time: 0, commandId: brandString<CommandId>('test'), name, args, outcome },
   }
 }
 
@@ -43,6 +44,15 @@ describe('Chat-only command visibility', () => {
     const failed = { ...pending, data: { ...pending.data, outcome: { kind: 'error' as const, text: 'Save failed' } } }
     expect(isVisibleChatNode(pending)).toBe(false)
     expect(isVisibleChatNode(failed)).toBe(true)
+  })
+
+  it('shows only section-attributed system prompt updates', () => {
+    const prompt = (data: ChatNode<'system-prompt'>['data']): ChatNode<'system-prompt'> => ({ ...placement, kind: 'system-prompt', data })
+    expect(isVisibleChatNode(prompt({ text: '# Prompt' }))).toBe(false)
+    expect(isVisibleChatNode(prompt({ text: '# Whole prompt', update: true }))).toBe(false)
+    const message = { reset: false, notices: [], changes: [{ name: 'plan:status', change: 'updated' as const, text: 'off', notices: [] }] }
+    expect(isVisibleChatNode(prompt({ text: 'off', update: true, message }))).toBe(true)
+    expect(isVisibleChatNode({ ...prompt({ text: 'off', update: true, message }), visibility: 'hidden' })).toBe(false)
   })
 
   it('keeps the existing permission and explicit hidden-node policies', () => {

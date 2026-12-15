@@ -34,7 +34,8 @@ import {
   type RemoteStreamOptions,
 } from './remote-stream.ts'
 
-export { RemoteStreamCarrierError } from './stream-client.ts'
+export { isRemoteStreamCarrierFailure, RemoteStreamCarrierError } from './stream-client.ts'
+export type { RemoteStreamCarrierFailure } from './stream-client.ts'
 export { RemoteJournalStream } from './journal-stream.ts'
 export type {
   RemoteJournalChange,
@@ -159,6 +160,7 @@ class ClientRemoteService extends Service implements ClientRemote {
     this.streams = new RemoteStreamMuxClient(
       path => connection.openWebSocket(path),
       connection.interactions === 'answer',
+      () => connection.generation.getSnapshot(),
     )
     if (connection.interactions === 'answer') {
       this.events = new ClientRemoteEvents(

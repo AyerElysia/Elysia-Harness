@@ -9,10 +9,12 @@ Rules for reading a Session, holding one, computing conversation nodes, and rend
 Session data is read and computed through Projection. A client reads a projection value instead of pulling the Session log, and a computation that belongs to the Session runs as a registered projection unit that publishes its result instead of being recomputed on demand. Two answers to the same question — one pulled, one pushed — drift apart, so a render can show a value the Session log no longer supports.
 
 - Judged condition: every Session-derived value a client renders arrives through a projection read at the render position, and every new in-Session computation is registered as a unit whose result reaches clients as a published value. A component that fetches Session data itself, or a computation a reader triggers on demand, is the violation.
-- State and View: a unit folds host-side State and declares the client-visible View over it, and the registration states that division. The `ProjectionDefinition` fields and the registry that drives them belong to [session-projection.md](../subsystems/session-projection.md#ctxsessionprojections--sessionprojectionregistry).
+- State computation: a Session-derived value is computed by the owning service's registered `ProjectionDefinition`: its synchronous `init`/`apply` fold produces host State, and the owning service exposes that State through its domain methods. A consumer or component that folds events, assembles event arrays, or maintains a second cache violates this division.
+- Projection computation: the same definition's optional `wire.view` maps State to the client-visible Projection value; projection readers and cached rows read that value and never recompute it from events. The `ProjectionDefinition` fields and the registry that drives them belong to [session-projection.md](../subsystems/session-projection.md#ctxsessionprojections--sessionprojectionregistry).
 - Version: `stateVersion` starts at 1. Follow the [checkpoint version rules](../../packages/session/session-projection/README.md): state fields or fold changes require a bump, except for tested optional additions that preserve historical meaning and old-checkpoint suffix equivalence with full replay. Registering one key twice with different versions throws instead of merging.
 - Compute strategy: units compute in full by default. Narrowing what a unit computes needs the owning domain expert's confirmation, never the implementer's own decision.
 - Boundary: a partial projection view may serve interface availability for individual keys, such as a cached block drawn before the connected Session answers. It never decides an externally visible result, which waits for the standard projection value.
+- History reads: `ReadonlySessionData.eventAt`/`snapshotEvents`, `SessionObservation.events`, and the existing `Session.eventAt`/`snapshotEvents`/`ownEvents` wrappers are deprecated; new production references are prohibited. Use the owning service's projection State for derived values, or await `ReadonlySessionData.readEvents()` only for an explicit event payload read. `verify-no-new-deprecated-api-uses` rejects production references not recorded in `scripts/no-new-deprecated-api-uses.baseline.json`; ordinary checks tolerate retired entries, and `pnpm run verify-no-new-deprecated-api-uses --prune` removes them on demand. Test files and auxiliary non-source files are excluded by the gate's explicit glob list, and test files may use these history readers; other deprecated APIs remain lint errors. Production source outside both compiler faces fails.
 
 A component that reads at its render position, and a computation that registers instead of being pulled, both comply:
 
@@ -64,7 +66,7 @@ type ListingView =
   | { kind: 'unknown' }
 
 function readListing(header: SessionHeader, keys: readonly ProjectionKey[]): ListingView {
-  const cached = ctx.sessionProjectionCache.cachedSnapshot(header, keys)
+  const cached = ctx.sessionProjections.getProjectionsFromCache(header, keys)
   return cached === undefined ? { kind: 'unknown' } : { kind: 'cached', snapshot: cached }
 }
 // Opening the complete log is a separate operation the caller names, never this fallback.
@@ -74,7 +76,7 @@ A cache test that falls through to the complete log turns the slow path into the
 
 ```ts ignore-check
 function readListing(header: SessionHeader, session: Session): ListingView {
-  const cached = ctx.sessionProjectionCache.cachedSnapshot(header)
+  const cached = ctx.sessionProjections.getProjectionsFromCache(header)
   if (cached !== undefined) return { kind: 'cached', snapshot: cached }
   return coldReadCompleteLog(session)   // every miss pays the full-log read
 }
@@ -97,7 +99,7 @@ class SidebarSessionView implements Disposable {
   private readonly reference: SessionReference
 
   constructor(readonly id: SessionId, sessions: ISessions) {
-    this.reference = sessions.retain(id, { source: 'sidebarView' })
+    this.reference = sessions.retain(id, { source: 'sidebarView', facets: { conversation: true } })
     void this.reference.ready.catch((error: unknown) => { console.error('opening failed:', error) })
   }
 
@@ -124,6 +126,26 @@ export function reclaimIdle(): void {
 ```
 
 Nobody can count who still uses the Session, and the next state added to the Session escapes the enumeration and is never reclaimed.
+
+## Retained excerpts do not keep their source string alive
+
+Session events, tool result `meta`, and other values kept for a Session's lifetime copy any excerpt taken from a large transient string, such as decoded file text or command output. In V8, a `slice`, `substring`, `split` piece, or regular-expression capture of 13 or more characters can reference its whole parent string, a concatenation references its parts, and `Session.append` copies objects but not string storage. A 200-character line kept in `meta` can therefore keep a 16 MB file in memory until the Session closes.
+
+- Judged condition: can a retained string be an excerpt of a larger string that would otherwise be garbage? The excerpt is copied with `Buffer.from(text, 'utf16le').toString('utf16le')` before it is retained, and a test drops a heap-allocated source, forces garbage collection, and checks that heap usage does not grow with the source size.
+- Boundary: the rule applies to excerpts that outlive the operation. It does not apply when the source itself is retained or when the value comes from `JSON.parse`, `TextDecoder`, or `Buffer#toString`. `String()`, `slice(0)`, `trim()`, `'' + text`, and `join` can return the input string itself and are not copies.
+- Ownership: the code that takes the excerpt copies it; the Session does not copy strings on append.
+
+The `read` tool copies a returned line once when it was built from a slice:
+
+```ts ignore-check
+const line = lineHasSlice ? Buffer.from(lineBuffer, 'utf16le').toString('utf16le') : lineBuffer
+```
+
+Keeping the slice keeps the decoded file:
+
+```ts ignore-check
+const line = lineBuffer // may be a slice of the whole decoded file
+```
 
 ## Node computation is incremental and streaming publication is batched
 

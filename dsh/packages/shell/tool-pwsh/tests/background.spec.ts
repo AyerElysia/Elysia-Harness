@@ -1,10 +1,12 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { type SessionId } from '@deepseek-ai/dsh-session'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
@@ -20,6 +22,7 @@ import { renderPwshPromoted } from '../src/render.ts'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import { processSources, ringDelta } from '../src/background.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const testToolSignal = new AbortController().signal
 
@@ -88,10 +91,11 @@ class FakePwsh extends ShellExecutor {
 async function setup() {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, { pumpPollMs: 5 })
   await ctx.plugin(ToolTasks)
@@ -105,7 +109,7 @@ let callCounter = 0
 function call(ctx: Context, args: Record<string, unknown>) {
   return executeToolFixture(ctx, {
     signal: testToolSignal,
-    callId: ToolCallId(`pwsh-background-${++callCounter}`),
+    callId: brandString<ToolCallId>(`pwsh-background-${++callCounter}`),
     name: 'pwsh',
     arguments: args,
   })
@@ -186,7 +190,7 @@ describe('background pwsh output', () => {
     proc.exitCode = 0
     resolveDone()
     await until(() => jobs.get(job!.id).status !== 'running' ? true : undefined)
-    expect(jobs.get(job!.id)).toMatchObject({ status: 'completed', detail: 'exit code: 0' })
+    expect(jobs.get(job!.id)).toMatchObject({ status: 'completed', detail: 'exit code: 0', exitCode: 0 })
   })
 
   it('a silent process settles with an empty ring', async () => {
@@ -208,12 +212,12 @@ describe('background pwsh output', () => {
 describe('owned background output (pwsh)', () => {
   it('keeps an owned background run under the owning session', async () => {
     const { ctx, pwsh } = await setup()
-    const ownerId = SessionId('pwsh-background-owner')
+    const ownerId = brandString<SessionId>('pwsh-background-owner')
     const owner: Agent = {
       id: ownerId,
       options: {},
-      session: Session.create(ownerId, undefined, {
-        version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false,
+      session: await createUnpublishedSession(ctx, {
+        id: ownerId, header: { version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false },
       }),
       model: unsupportedModel(),
       inbox: unsupportedInbox(),
@@ -232,7 +236,7 @@ describe('owned background output (pwsh)', () => {
     pwsh.backgroundHandler = () => scripted.proc
     await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('pwsh-background-owned'),
+      callId: brandString<ToolCallId>('pwsh-background-owned'),
       name: 'pwsh',
       arguments: { command: 'Get-Slow', description: 'test command', run_in_background: true },
       agent: owner,
@@ -407,7 +411,7 @@ describe('foreground commands as jobs (pwsh)', () => {
     const controller = new AbortController()
     const pending = executeToolFixture(ctx, {
       signal: controller.signal,
-      callId: ToolCallId('pwsh-call-aborted'),
+      callId: brandString<ToolCallId>('pwsh-call-aborted'),
       name: 'pwsh',
       arguments: { command: 'Get-Slow', description: 'test command', timeoutMs: 5_000 },
     })
@@ -430,7 +434,7 @@ describe('foreground commands as jobs (pwsh)', () => {
     const controller = new AbortController()
     const pending = executeToolFixture(ctx, {
       signal: controller.signal,
-      callId: ToolCallId('pwsh-call-aborted-slow-kill'),
+      callId: brandString<ToolCallId>('pwsh-call-aborted-slow-kill'),
       name: 'pwsh',
       arguments: { command: 'Get-Slow', description: 'test command', timeoutMs: 100 },
     })
@@ -459,12 +463,12 @@ describe('foreground commands as jobs (pwsh)', () => {
 
   it('registers the job under the calling agent and stops it through the registry kill', async () => {
     const { ctx, pwsh } = await setup()
-    const ownerId = SessionId('pwsh-promote-owner')
+    const ownerId = brandString<SessionId>('pwsh-promote-owner')
     const owner: Agent = {
       id: ownerId,
       options: {},
-      session: Session.create(ownerId, undefined, {
-        version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false,
+      session: await createUnpublishedSession(ctx, {
+        id: ownerId, header: { version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false },
       }),
       model: unsupportedModel(),
       inbox: unsupportedInbox(),
@@ -484,7 +488,7 @@ describe('foreground commands as jobs (pwsh)', () => {
 
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('pwsh-observe-promote-owned'),
+      callId: brandString<ToolCallId>('pwsh-observe-promote-owned'),
       name: 'pwsh',
       arguments: { command: 'Get-Slow', description: 'test command', timeoutMs: 250 },
       agent: owner,
@@ -510,10 +514,11 @@ describe('foreground commands as jobs (pwsh)', () => {
     // and the call runs under the executor's deadline instead.
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(BashEnvPlugin)
@@ -550,10 +555,11 @@ describe('foreground commands as jobs (pwsh)', () => {
   it('keeps the kill deadline and the plain timeout parameter when keeping timed-out commands is off', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry)
     await ctx.plugin(ToolTasks)

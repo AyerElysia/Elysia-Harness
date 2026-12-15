@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ReplayEntry, ReplayOverrideDoc } from '@deepseek-ai/dsh-llm-replay'
-import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionId, SessionEvent } from '@deepseek-ai/dsh-session'
 import { createChatScrollFixture } from './chat-scroll-fixture.ts'
 import {
   launchWebScaffold,
@@ -19,7 +19,8 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { conversationContextKey, expandOwningTurnProcess, newEnglishPage, saveFailureShot } from './support.ts'
+import { conversationContextKey, expandOwningTurnProcess, loadEarlierChatPage, newEnglishPage, saveFailureShot } from './support.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const MODE = webSnapshotMode()
 const SESSION_ID = 'chat-long-interactions-e2e'
@@ -31,7 +32,7 @@ const TARGET_CALL_2 = 'chat-scroll-088-2'
 const CONTINUE_PROMPT = 'CHAT_INTERACTION_CONTINUE Continue from this exact branch point.'
 const CONTINUE_FIRST = 'CHAT_INTERACTION_CONTINUE_FIRST'
 const CONTINUE_DONE = 'CHAT_INTERACTION_CONTINUE_DONE'
-const FIXTURE = createChatScrollFixture({
+const FIXTURE = await createChatScrollFixture({
   markerPrefix: 'INTERACTION',
   title: 'CHAT_INTERACTION long semantic identity session',
   turns: FIXTURE_TURNS,
@@ -174,10 +175,10 @@ describe('web e2e: long Chat interaction contract', () => {
   it.skipIf(MODE === 'record')('keeps heterogeneous rows and their actions bound to exact semantic identities', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-chat-long-interactions'))
     await expect.poll(
-      () => scaffold.ctx.agents.get(SessionId(SESSION_ID)) !== undefined,
+      () => scaffold.ctx.agents.get(brandString<SessionId>(SESSION_ID)) !== undefined,
       { timeout: 10_000 },
     ).toBe(true)
-    const source = scaffold.ctx.agents.get(SessionId(SESSION_ID))
+    const source = scaffold.ctx.agents.get(brandString<SessionId>(SESSION_ID))
     if (source === undefined) throw new Error('seeded long-history agent is not attached')
 
     const toolUserMarker = FIXTURE.markers.user(TOOL_TURN)
@@ -219,10 +220,9 @@ describe('web e2e: long Chat interaction contract', () => {
     ))
     expect(await markPitch()).toBe(10)
 
-    const loadEarlier = page.getByRole('button', { name: 'Load earlier', exact: true })
     const loadedRows = page.locator('[data-chat-flow-key]')
     const loadedBefore = await loadedRows.count()
-    await loadEarlier.click()
+    await loadEarlierChatPage(page)
     await expect.poll(() => loadedRows.count(), { timeout: 15_000 }).toBeGreaterThan(loadedBefore)
     await railScroller.hover()
     await page.mouse.wheel(0, -FIXTURE_TURNS * 10)
@@ -241,7 +241,7 @@ describe('web e2e: long Chat interaction contract', () => {
       { timeout: 5_000 },
     ).toBe(1)
 
-    // Desktop-only affordance: a narrow Chat container hides the rail outright.
+    // A narrow Chat container leaves no room for the rail beside the transcript.
     await page.setViewportSize({ width: 800, height: 900 })
     await turnNavigation.waitFor({ state: 'hidden', timeout: 5_000 })
     await page.setViewportSize({ width: 1_680, height: 900 })
@@ -282,8 +282,8 @@ describe('web e2e: long Chat interaction contract', () => {
     ))))
     expect(toolKinds).toEqual(['tool-call', 'tool-call'])
 
-    const summary1 = call1.locator('[data-sample="bash"]')
-    const summary2 = call2.locator('[data-sample="bash"]')
+    const summary1 = call1.locator('[data-sample="bash"] [data-disclosure-row]')
+    const summary2 = call2.locator('[data-sample="bash"] [data-disclosure-row]')
     await expandOwningTurnProcess(page, call2)
     expect(await summary1.getAttribute('aria-expanded')).toBe('false')
     expect(await summary2.getAttribute('aria-expanded')).toBe('false')

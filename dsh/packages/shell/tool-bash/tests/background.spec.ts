@@ -1,13 +1,15 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { type SessionId } from '@deepseek-ai/dsh-session'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
@@ -25,6 +27,7 @@ import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import { processSources, ringDelta } from '../src/background.ts'
 import { renderPromoted } from '../src/render.ts'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 // Readiness polling stays on wall time while a test controls the execution deadline.
 const pollingTimeout = setTimeout
@@ -39,10 +42,11 @@ const spillDir = mkdtempSync(join(tmpdir(), 'dsh-tool-bash-background-spec-'))
 async function setup() {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LocalJobRegistry, { pumpPollMs: 25 })
   await ctx.plugin(ToolTasks)
@@ -58,7 +62,7 @@ let callCounter = 0
 function call(ctx: Context, args: Record<string, unknown>) {
   return executeToolFixture(ctx, {
     signal: testToolSignal,
-    callId: ToolCallId(`background-call-${++callCounter}`),
+    callId: brandString<ToolCallId>(`background-call-${++callCounter}`),
     name: 'bash',
     arguments: args,
   })
@@ -134,7 +138,7 @@ describe('background bash output', () => {
     await until(() => jobs.get(job!.id).status === 'killed' ? true : undefined)
     const read = text(await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('background-spawn-failure-read'),
+      callId: brandString<ToolCallId>('background-spawn-failure-read'),
       name: 'job_output',
       arguments: { job_id: String(job!.id) },
     }))
@@ -336,7 +340,7 @@ describe('foreground commands as jobs', () => {
     const controller = new AbortController()
     const pending = executeToolFixture(ctx, {
       signal: controller.signal,
-      callId: ToolCallId('background-call-aborted'),
+      callId: brandString<ToolCallId>('background-call-aborted'),
       name: 'bash',
       arguments: { command: 'sleep 30', description: 'test command' },
     })
@@ -368,7 +372,7 @@ describe('foreground commands as jobs', () => {
     const controller = new AbortController()
     const pending = executeToolFixture(ctx, {
       signal: controller.signal,
-      callId: ToolCallId('background-call-aborted-slow-kill'),
+      callId: brandString<ToolCallId>('background-call-aborted-slow-kill'),
       name: 'bash',
       arguments: { command: 'sleep 30', description: 'test command', timeoutMs: 100 },
     })
@@ -397,12 +401,12 @@ describe('foreground commands as jobs', () => {
 
   it('registers the job under the calling agent so it is fenced to its session', async () => {
     const ctx = await setup()
-    const ownerId = SessionId('promote-owner')
+    const ownerId = brandString<SessionId>('promote-owner')
     const owner: Agent = {
       id: ownerId,
       options: {},
-      session: Session.create(ownerId, undefined, {
-        version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false,
+      session: await createUnpublishedSession(ctx, {
+        id: ownerId, header: { version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false },
       }),
       model: unsupportedModel(),
       inbox: unsupportedInbox(),
@@ -419,7 +423,7 @@ describe('foreground commands as jobs', () => {
     ctx.agents.register(owner)
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('background-promote-owned'),
+      callId: brandString<ToolCallId>('background-promote-owned'),
       name: 'bash',
       arguments: { command: 'printf "held\\n"; sleep 30', description: 'test command', timeoutMs: 250 },
       agent: owner,
@@ -468,10 +472,11 @@ describe('foreground commands as jobs', () => {
   it('keeps the plain timeout kill when keeping timed-out commands is configured off', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
+    await ctx.plugin(PersistedSessionDataService)
+    await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(LocalJobRegistry, { pumpPollMs: 25 })
     await ctx.plugin(ToolTasks)
@@ -514,12 +519,12 @@ describe('renderPromoted', () => {
 describe('owned background output', () => {
   it('fences an owned background run under the owning session', async () => {
     const ctx = await setup()
-    const ownerId = SessionId('background-owner')
+    const ownerId = brandString<SessionId>('background-owner')
     const owner: Agent = {
       id: ownerId,
       options: {},
-      session: Session.create(ownerId, undefined, {
-        version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false,
+      session: await createUnpublishedSession(ctx, {
+        id: ownerId, header: { version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false },
       }),
       model: unsupportedModel(),
       inbox: unsupportedInbox(),
@@ -536,7 +541,7 @@ describe('owned background output', () => {
     ctx.agents.register(owner)
     await executeToolFixture(ctx, {
       signal: testToolSignal,
-      callId: ToolCallId('background-owned-1'),
+      callId: brandString<ToolCallId>('background-owned-1'),
       name: 'bash',
       arguments: { command: 'echo owned', description: 'test command', run_in_background: true },
       agent: owner,

@@ -18,8 +18,8 @@
   en: a0a9d655187f285d
   zh: 230b4556fff9f08b
 /deepseek-ai-dsh-tool-workflow/use-this-package/calling-the-tool:
-  en: aeebba9469f0558d
-  zh: e2e74d4272e94201
+  en: 6c0da68a33e5501e
+  zh: ff683dd4de65fc7b
 /deepseek-ai-dsh-tool-workflow/use-this-package/what-to-expect-during-a-run:
   en: 19ec4f830edb8e1a
   zh: 8579ae5274aca6de
@@ -36,8 +36,8 @@
   en: 6d09119d1393c254
   zh: a7cc03daa59650ec
 /deepseek-ai-dsh-tool-workflow/understand-the-implementation/run-lifecycle:
-  en: 8ea9ce564251249a
-  zh: a59b88cc14a25a1f
+  en: ef2c2a573b30c262
+  zh: 5a078b9fe31e333d
 /deepseek-ai-dsh-tool-workflow/understand-the-implementation/background-lifecycle:
   en: 35950b2015800ec5
   zh: 5ae6f5a5e53dc585
@@ -45,14 +45,14 @@
   en: e5bbbb7788d6dcdf
   zh: aa035f074f7ac021
 /deepseek-ai-dsh-tool-workflow/understand-the-implementation/render-intent:
-  en: 389b3740ec1f5ac2
-  zh: 78430014f5e270e2
+  en: d33da3c4f2b6710a
+  zh: a838e86022152360
 /deepseek-ai-dsh-tool-workflow/understand-the-implementation/source-map:
   en: c22defb9681d39c7
   zh: 0856b88d731fb127
 /deepseek-ai-dsh-tool-workflow/further-exploration:
-  en: 7522ab6b5866e47b
-  zh: 0fdfb25026defbff
+  en: 314d6236e8a3aa4b
+  zh: cc2fe1d9ae7ee41b
 /deepseek-ai-dsh-tool-workflow/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -87,8 +87,8 @@
   en: 9717b983b6a857e3
   zh: 611a2dadf7c0c706
 /deepseek-ai-dsh-tool-workflow/model-experience/tool-call-history-and-result/what-the-model-sees:
-  en: acd5e87161ced588
-  zh: 5ffe85926ee1b88d
+  en: 483515bf4c1dc710
+  zh: 69b23bd7f331ddea
 /deepseek-ai-dsh-tool-workflow/model-experience/tool-call-history-and-result/token-effect:
   en: 88cfc89c7dc19dbb
   zh: 75e674844f311937
@@ -99,5 +99,5 @@
   en: 28e362db0d4d929f
   zh: d2b1a4da09f55a42
 /deepseek-ai-dsh-tool-workflow/known-limitations-and-deferred-work/dev-note:
-  en: 9e9abf9ef01e719a
-  zh: df286968b39ec955
+  en: f6d17721032d03e2
+  zh: 1ffc4647c4037d18

@@ -1,4 +1,6 @@
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+/* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
+
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,13 +9,16 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as CheckpointPolicy from '@deepseek-ai/dsh-session-checkpoint-policy'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const fixtures: { ctx: Context; agent?: Agent; root: string }[] = []
 afterEach(async () => {
@@ -37,17 +42,18 @@ async function harness() {
   fixtures.push(fixture)
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
   await ctx.plugin(CheckpointPolicy)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new MockAdapter(Array.from({ length: 5 }, () => textResponse('ok')))
   ctx.llm.registerAdapter(['mock'], adapter)
-  const handle = await ctx.agents.create({ sessionId: SessionId('diagnostic'), agentOptions: { provider: 'mock', model: 'mock' } })
+  const handle = await ctx.agents.create({ sessionId: brandString<SessionId>('diagnostic'), agentOptions: { provider: 'mock', model: 'mock' } })
   fixture.agent = handle.agent
   return { ctx, root, adapter, handle, agent: handle.agent }
 }
@@ -70,7 +76,9 @@ it('cancellation still aborts the running request when queue clearing fails', as
       if (session === agent.session && event.type === 'agent/inbox/spliced' && event.data.target === 'next-turn'
         && (event.data.removedCount ?? 0) > 0) throw new Error('injected queue clear failure')
     })
-    expect(() => { agent.cancel({ kind: 'user' }) }).toThrow('injected queue clear failure')
+    expect(() => { agent.cancel({ kind: 'user' }) }).toThrow(expect.objectContaining({
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('injected queue clear failure') })]),
+    }))
     expect(signal.aborted).toBe(true)
     expect(agent.inbox.nextTurn).toEqual([queued])
   } finally {
@@ -110,7 +118,9 @@ it('waits for admitted maintenance after a queue-clear failure before releasing 
     expect(ctx.sessions.get(agent.id)).toBe(agent.session)
     release.resolve(undefined)
     await work
-    expect(await closing).toEqual(new Error('queue clear failed'))
+    const closingError: unknown = await closing
+    expect(closingError).toBeInstanceOf(AggregateError)
+    expect((closingError as AggregateError).errors).toEqual([new Error('queue clear failed')])
     expect(scopeDisposed).toBe(true)
     expect(agent.session.snapshotEvents().at(-1)?.type).toBe('request/context')
   } finally {
@@ -140,7 +150,7 @@ it('keeps creation resources alive until an interrupted creation listener finish
   const entered = Promise.withResolvers<Agent>()
   const release = Promise.withResolvers<undefined>()
   const signal = new AbortController()
-  const id = SessionId('interrupted-announcement')
+  const id = brandString<SessionId>('interrupted-announcement')
   const stop = ctx.on('agent/created', async ({ agent }) => {
     if (agent.id !== id) return
     entered.resolve(agent)

@@ -15,7 +15,8 @@ import { Peer } from '@deepseek-ai/dsh-client-connection'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import { randomUUID } from 'node:crypto'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -30,6 +31,7 @@ import { apply } from '../src/host/share-host.ts'
 import { SHARED_TOOL_PROFILES } from '../src/host/shared-tools.ts'
 import type { TunnelWorkerInput } from '../src/host/tunnel-worker.ts'
 import { shareViewerPrincipal } from '../src/host/viewer-principal.ts'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 const worker = vi.hoisted(() => ({
   event: undefined as ((event: TunnelWorkerEvent) => void) | undefined,
@@ -83,10 +85,11 @@ async function host(options: HostOptions = {}) {
   }] }))
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(RemoteAccessService)
-  const session = Session.create(SessionId('source'), [], {
-    version: SESSION_FORMAT_VERSION, id: SessionId('source'), cwd: root, createdAt: 0, isSeeded: false,
-  })
+  const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('source'), seed: [], header: {
+    version: SESSION_FORMAT_VERSION, id: brandString<SessionId>('source'), cwd: root, createdAt: 0, isSeeded: false,
+  } })
   let registrations = 0
   const tools = {
     get: () => ({ execute: () => Promise.resolve({ path: root }), parameters: {} }),

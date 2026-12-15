@@ -1,3 +1,5 @@
+/* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
+
 import { mountWorkingDirectoryFixture } from '../../subagent/tests/working-directory-fixture.ts'
 import { mountLocalActivations, startTestActivation as start } from '../../subagent/tests/local-activation.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -5,14 +7,16 @@ import { describe, expect, it } from 'vitest'
 import { Context, symbols, type EffectMeta } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as spawn from '../src/index.ts'
 import { STRUCTURED_OUTPUT_TOOL } from '@deepseek-ai/dsh-subagent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
 
@@ -27,12 +31,12 @@ async function setup(script: Script) {
   const adapter = new MockAdapter(script)
   await mountAgentLoopTestDependencies(ctx)
   await mountLocalActivations(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(spawn, { providerName: 'spawn' })
   ctx.llm.registerAdapter(['mock'], adapter)
-  const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+  const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
   return { ctx, parent, adapter }
 }
 
@@ -131,7 +135,10 @@ describe('dsh-subagent-spawn-in-process', () => {
     const { ctx, parent } = await setup([])
     // parent is depth 0, child would be depth 1 — cap at 0 forbids any child.
     await expect(start(ctx, 'spawn', { prompt: [{ type: 'text', text: 'p' }], parent, maxDepth: 0 }))
-      .rejects.toThrow('subagent depth 1 exceeds maxDepth 0')
+      .rejects.toMatchObject({
+        name: 'SubagentDepthError', code: 'DEPTH_EXCEEDED', message: 'subagent depth 1 exceeds maxDepth 0',
+        attemptedDepth: 1, maxDepth: 0,
+      })
   })
 
   it('maps a child that hit its token ceiling to stopReason "max-tokens"', async () => {
@@ -206,23 +213,16 @@ describe('dsh-subagent-spawn-in-process', () => {
     expect(result.stopReason).toBe('aborted')
   })
 
-  it('the provider supplies fresh local preparation for managed activations', async () => {
+  it('declares continuable children that start without parent context', async () => {
     const { ctx, parent } = await setup([textResponse('x')])
     const run = await start(ctx, 'spawn', { prompt: [{ type: 'text', text: 'p' }], parent })
     expect('steer' in run).toBe(false)
     expect('resume' in run).toBe(false)
     await run.result
-    // The spawn provider DOES advertise continuable creation, and — because a
-    // spawned child starts fresh — contributes no seed.
     const provider = ctx.subagents.getProvider('spawn')!
-    expect(typeof provider.prepareContinuable).toBe('function')
-    const spec = await provider.prepareContinuable!({
-      cwd: process.cwd(),
-      sessionId: SessionId('continuable-child'),
-      parent,
-      signal: new AbortController().signal,
-    })
-    expect(spec.seed).toBeUndefined()
+    expect(provider.continuable).toBe(true)
+    expect(provider.inheritsParentContext).toBe(false)
+    expect(run.localAgent.session.header.isSeeded).toBe(false)
     await run.dispose()
   })
 
@@ -230,7 +230,7 @@ describe('dsh-subagent-spawn-in-process', () => {
     const { ctx } = await setup([textResponse('x')])
     // A parent WITH a cwd (config agents have none, so create one explicitly).
     const parentHandle = await ctx.agents.create({
-      sessionId: SessionId('cwd-parent-session'),
+      sessionId: brandString<SessionId>('cwd-parent-session'),
       meta: { cwd: '/tmp/parent-workspace' },
       agentOptions: { provider: 'mock', model: 'mock' },
     })
@@ -246,7 +246,7 @@ describe('dsh-subagent-spawn-in-process', () => {
     const { ctx } = await setup([textResponse('explicit model child')])
     // A parent with NO model (its own turns would need one supplied per-request).
     const parentHandle = await ctx.agents.create({
-      sessionId: SessionId('modelless-parent-session'),
+      sessionId: brandString<SessionId>('modelless-parent-session'),
       agentOptions: {},
     })
     // The request supplies the child's model explicitly.
@@ -275,6 +275,7 @@ describe('dsh-subagent-spawn-in-process', () => {
 
   it('unregisters the provider when its fiber is disposed (HMR safety)', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
 
     await mountWorkingDirectoryFixture(ctx)
@@ -308,12 +309,12 @@ describe('dsh-subagent-spawn-in-process', () => {
     const adapter = new MockAdapter(['hang'])
     await mountAgentLoopTestDependencies(ctx)
     await mountLocalActivations(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+    const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
     const controller = new AbortController()
     const run = await start(ctx, 'spawn', {
       prompt: [{ type: 'text', text: 'q' }],
@@ -337,11 +338,11 @@ describe('dsh-subagent-spawn-in-process', () => {
   it('a start racing an already-unloading backend cannot begin child creation', async () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })
-    const parent = await ctx.agentLoop.create(SessionId('parent'), { provider: 'mock', model: 'mock' })
+    const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
     const parentEffects = parent.ctx.fiber.getEffects().length
     const published: string[] = []
     ctx.on('session/created', () => void published.push('session/created'))
@@ -373,7 +374,7 @@ describe('dsh-subagent-spawn-in-process', () => {
     const { ctx } = await setup([])
     // A handle-owned parent we can dispose (config agents dispose with the loop fiber).
     const parentHandle = await ctx.agents.create({
-      sessionId: SessionId('doomed-s'),
+      sessionId: brandString<SessionId>('doomed-s'),
       agentOptions: { provider: 'mock', model: 'mock' },
     })
     await parentHandle.dispose()
@@ -394,7 +395,7 @@ describe('dsh-subagent-spawn-in-process', () => {
   it('parent disposal during the child setup transaction prevents every publication notification', async () => {
     const { ctx } = await setup([])
     const parentHandle = await ctx.agents.create({
-      sessionId: SessionId('setup-race-parent-session'),
+      sessionId: brandString<SessionId>('setup-race-parent-session'),
       agentOptions: { provider: 'mock', model: 'mock' },
     })
     const published: string[] = []
@@ -414,7 +415,11 @@ describe('dsh-subagent-spawn-in-process', () => {
     // The factory has entered its awaited unpublished setup transaction. The
     // parent context owns that transaction, so disposal wins without an
     // observer ever seeing the child.
-    await expect(starting).rejects.toThrow(/owner disposed during setup|inactive context|child lifecycle effect not found/)
+    await expect(starting).rejects.toThrow(expect.objectContaining({
+      errors: expect.arrayContaining([expect.objectContaining({
+        message: expect.stringMatching(/owner disposed during setup|inactive context|child lifecycle effect not found/),
+      })]),
+    }))
     await parentHandle.dispose()
 
     expect(published).toEqual([])

@@ -1,11 +1,14 @@
 /** Owner choices and management reads constrain live external execution. */
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { Context } from '@deepseek-ai/cordis'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { FsTargetKey } from '@deepseek-ai/dsh-fs'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { FsTargetKey } from '@deepseek-ai/dsh-fs'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { MemorySessionDataService, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ShareAccessStateFrame, TunnelRegistrationToken, TunnelRequestToken, TunnelWorkerEvent } from '@deepseek-ai/dsh-experimental-liveshare-protocol'
@@ -20,7 +23,7 @@ import { apply } from '../src/host/share-host.ts'
 import { executeOneTool } from './tool-call.ts'
 import type { TunnelWorkerInput } from '../src/host/tunnel-worker.ts'
 import type { ForkEnforcementFs } from '../src/host/fork-enforcement.ts'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 
 const worker = vi.hoisted(() => ({ listener: undefined as ((event: TunnelWorkerEvent) => void) | undefined,
   sent: [] as TunnelWorkerInput[] }))
@@ -54,11 +57,13 @@ async function fixture(mode: 'view' | 'write') {
     shares: [{ relay: 'https://relay.test', shareId: 'share', sessionId: 'source',
       sessionTitle: 'Source', accessMode: 'selected', allowedSubjectIds: [identityKeyOf(alice), identityKeyOf(bob)],
       gatewayToken: 'token', createdAt: '2026-10-08T00:00:00Z', sessionMode: mode, allowsFork: mode !== 'view' }] }))
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
-  const session = Session.create(SessionId('source'), [], { version: SESSION_FORMAT_VERSION,
-    id: SessionId('source'), cwd: directory, createdAt: 0, isSeeded: false })
+  await ctx.plugin(NativeToolRegistry)
+  const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('source'), seed: [], header: { version: SESSION_FORMAT_VERSION,
+    id: brandString<SessionId>('source'), cwd: directory, createdAt: 0, isSeeded: false } })
   const unsupported = (): never => { throw new Error('this fixture does not drive the Inbox') }
   const key: Omit<Agent, 'ctx'> = { id: session.id, session, status: 'running', options: {},
     model: { current: () => undefined, select: () => {} },
@@ -74,7 +79,7 @@ async function fixture(mode: 'view' | 'write') {
   for (const name of ['read', 'write']) ctx.effect(() => ctx.tools.register(defineTool({ name, description: 'Use a file',
     parameters: { file_path: { type: 'string', required: true } },
     output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute: delegated })))
-  const root = { targetKey: FsTargetKey('root'), displayPath: directory }
+  const root = { targetKey: brandString<FsTargetKey>('root'), displayPath: directory }
   let holdOpen = false
   // A held read blocks while resolving its target, after admission and before the deployment's read runs.
   const fs: ForkEnforcementFs = {
@@ -134,7 +139,7 @@ async function fixture(mode: 'view' | 'write') {
     stateLegacyUploadSwitch: (value: boolean) => { legacyUploadSwitch = value },
     releaseOpen: () => { release.resolve(undefined) },
     startRead: (turn = 1) => { session.append('turn/start', { turn }); holdOpen = true; const reading = executeOneTool(ctx, { name: 'read',
-      arguments: { file_path: join(directory, 'file') }, callId: ToolCallId(`external-read-${turn}`),
+      arguments: { file_path: join(directory, 'file') }, callId: brandString<ToolCallId>(`external-read-${turn}`),
       agent, signal: new AbortController().signal }); pending.push(reading); return reading } }
 }
 

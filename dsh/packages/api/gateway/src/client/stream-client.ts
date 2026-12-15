@@ -1,6 +1,6 @@
 /** Client owner for the Gateway multiplexed Remote stream socket. */
-import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import type { ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import type { ConnectionGeneration, ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
 
 import {
   parseRemoteStreamServerMessage,
@@ -11,8 +11,22 @@ import {
 import { Deque } from '@deepseek-ai/dsh-deque'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 
+/**
+ * Retryable physical Remote stream carrier failure. {@link RemoteStream} reconnects on any error whose `code` is
+ * `gateway/carrier-lost`, so a domain `ended` callback may return a plain `Error` carrying that code. The code is
+ * produced only inside this Client process; a `RemoteError` returned by the Host never counts as a carrier loss.
+ */
+export interface RemoteStreamCarrierFailure extends Error {
+  /** Stable carrier-loss code; class identity is not part of the retry decision. */
+  readonly code: 'gateway/carrier-lost'
+}
+
+const REMOTE_STREAM_CARRIER_CODE: RemoteStreamCarrierFailure['code'] = 'gateway/carrier-lost'
+
 /** Physical Remote stream socket failure that may be retried by a domain transport. */
-export class RemoteStreamCarrierError extends Error {
+export class RemoteStreamCarrierError extends Error implements RemoteStreamCarrierFailure {
+  readonly code: RemoteStreamCarrierFailure['code'] = REMOTE_STREAM_CARRIER_CODE
+
   /**
    * @param message - physical carrier failure description.
    * @param options - optional causal error.
@@ -21,6 +35,30 @@ export class RemoteStreamCarrierError extends Error {
     super(message, options)
     this.name = 'RemoteStreamCarrierError'
   }
+}
+
+/** Carrier failure raised because the shared physical socket closed, failed to open, or is being replaced. */
+export class RemoteStreamSocketLostError extends RemoteStreamCarrierError {
+  /**
+   * @param message - physical carrier failure description.
+   * @param lostGeneration - Connection generation published when the loss occurred: the lost socket's generation, an older one, or none.
+   * @param options - optional causal error.
+   */
+  constructor(message: string, readonly lostGeneration: ConnectionGeneration | undefined, options?: ErrorOptions) {
+    super(message, options)
+  }
+}
+
+/**
+ * Whether a failure is a retryable carrier loss, judged by its `code` rather than its class. {@link RemoteStream} uses
+ * this test, and domains that classify their own failures, such as a disconnected view, reuse it.
+ * @param error - thrown or returned failure.
+ * @returns true for a locally produced `Error` whose `code` is `gateway/carrier-lost`; false for any `RemoteError`,
+ * which reached this Client from the Host and terminates the stream even when it carries that code.
+ */
+export function isRemoteStreamCarrierFailure(error: unknown): error is RemoteStreamCarrierFailure {
+  return error instanceof Error && remoteErrorOf(error) === undefined
+    && 'code' in error && error.code === REMOTE_STREAM_CARRIER_CODE
 }
 
 interface SocketWaiter {
@@ -59,15 +97,17 @@ export class RemoteStreamMuxClient {
   private readonly socketClosures = new Set<Promise<void>>()
   private running = false
   private disposed = false
-  private failure: RemoteStreamCarrierError | undefined
+  private failure: RemoteStreamCarrierFailure | undefined
 
   /**
    * @param openSocket - selected authenticated carrier; omission uses the browser socket.
    * @param waitForReconnect - answering Clients wait for Connection to replace a lost socket; passive Clients fail later opens immediately.
+   * @param generation - current Connection generation, recorded on each socket-loss failure.
    */
   constructor(
     private readonly openSocket: (path: string) => ConnectionWebSocket = () => new WebSocket(remoteStreamUrl()),
     private readonly waitForReconnect = false,
+    private readonly generation: () => ConnectionGeneration | undefined = () => undefined,
   ) {}
 
   /** Ensure a physical attempt exists, following the current attempt once if needed. */
@@ -83,7 +123,7 @@ export class RemoteStreamMuxClient {
   /** Cancel the current socket or retry wait and start a fresh attempt immediately. */
   reconnect(): void {
     if (!this.running || this.disposed) return
-    const failure = new RemoteStreamCarrierError('api gateway: Remote stream reconnect requested')
+    const failure = this.socketLost('api gateway: Remote stream reconnect requested')
     const pending = this.keepAlive
     this.revision++
     this.failure = undefined
@@ -264,12 +304,10 @@ export class RemoteStreamMuxClient {
       }
       const failed = (): void => {
         if (!settled) {
-          rejectCandidate(new RemoteStreamCarrierError(
-            'api gateway: Remote stream WebSocket failed to open',
-          ))
+          rejectCandidate(this.socketLost('api gateway: Remote stream WebSocket failed to open'))
           return
         }
-        const error = new RemoteStreamCarrierError('api gateway: Remote stream WebSocket failed')
+        const error = this.socketLost('api gateway: Remote stream WebSocket failed')
         this.lost(socket, error)
         if (socket.readyState < 2) socket.close()
       }
@@ -278,9 +316,7 @@ export class RemoteStreamMuxClient {
         socket.removeEventListener('error', failed)
         socket.removeEventListener('message', received)
         if (!settled) {
-          rejectCandidate(new RemoteStreamCarrierError(
-            'api gateway: Remote stream WebSocket closed before opening',
-          ))
+          rejectCandidate(this.socketLost('api gateway: Remote stream WebSocket closed before opening'))
           return
         }
         this.lost(socket)
@@ -336,18 +372,20 @@ export class RemoteStreamMuxClient {
       // A terminal frame ends the uplink now, not on the consumer's next read.
       if (frame.type !== 'item') stream.pump?.stop()
     } catch (error) {
-      const failure = new RemoteStreamCarrierError('api gateway: invalid Remote stream frame', { cause: error })
+      const failure = this.socketLost('api gateway: invalid Remote stream frame', { cause: error })
       this.failAll(failure)
       this.lost(socket, failure)
       socket.close(4002, 'invalid Remote stream frame')
     }
   }
 
+  private socketLost(message: string, options?: ErrorOptions): RemoteStreamSocketLostError {
+    return new RemoteStreamSocketLostError(message, this.generation(), options)
+  }
+
   private lost(
     socket: ConnectionWebSocket,
-    error: RemoteStreamCarrierError = new RemoteStreamCarrierError(
-      'api gateway: Remote stream WebSocket closed',
-    ),
+    error: RemoteStreamSocketLostError = this.socketLost('api gateway: Remote stream WebSocket closed'),
   ): void {
     if (this.socket !== socket) return
     this.socket = undefined
@@ -367,8 +405,8 @@ export class RemoteStreamMuxClient {
       () => undefined,
       (error: unknown) => {
         if (!this.running) return
-        const failure = error instanceof RemoteStreamCarrierError ? error
-          : new RemoteStreamCarrierError('api gateway: Remote stream WebSocket failed to open', { cause: error })
+        const failure = isRemoteStreamCarrierFailure(error) ? error
+          : this.socketLost('api gateway: Remote stream WebSocket failed to open', { cause: error })
         if (this.revision === revision) this.failure = failure
         for (const waiter of [...this.waiters]) {
           if (waiter.revision <= revision) waiter.reject(failure)

@@ -2,11 +2,22 @@
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { ModelListingCache } from '../src/listing-cache.ts'
+import type { ListingCacheDependencies, ListingCredential, ListingCredentialInput } from '../src/listing-cache.ts'
 import type { ListingSettings } from '../src/listing-config.ts'
 import { LISTING_TIMEOUT } from '../src/listing.ts'
 import type { ModelListing } from '../src/listing.ts'
 
 afterEach(() => { vi.useRealTimers() })
+
+/** Header the fixture route sends its credential under. */
+const TOKEN_HEADER = 'x-test-token'
+/** Client identity sent alongside the fixture credential. */
+const CLIENT_HEADERS = { 'x-client-platform': 'web' }
+const headersOf = (token: string | undefined): ListingCredential | undefined => {
+  if (token === undefined) return undefined
+  const credentialHeaders = { [TOKEN_HEADER]: token }
+  return { headers: { ...credentialHeaders, ...CLIENT_HEADERS }, credentialHeaders }
+}
 
 const listing = (...ids: string[]): ModelListing => ({
   skipped: 0,
@@ -16,20 +27,25 @@ const listing = (...ids: string[]): ModelListing => ({
 function harness(timeoutMs = 60_000, honorsAbort = true) {
   let clock = 0
   let token: string | undefined = 'token-a'
-  const loads: Array<{ token: string; signal: AbortSignal; settle: PromiseWithResolvers<ModelListing> }> = []
+  const loads: Array<{
+    token: string | undefined
+    headers: Readonly<Record<string, string>>
+    signal: AbortSignal
+    settle: PromiseWithResolvers<ModelListing>
+  }> = []
   const info = vi.fn()
   const warn = vi.fn()
   const changed = vi.fn()
   const settings: { -readonly [K in keyof ListingSettings]: ListingSettings[K] } = { url: 'https://api.example/models', timeoutMs, maxAgeMs: 100 }
   const resolveSettings = vi.fn<() => ListingSettings | undefined>(() => settings)
-  const resolveCredential = vi.fn(() => Promise.resolve(token))
+  const resolveCredential = vi.fn<ListingCacheDependencies<ListingCredentialInput>['credential']>(() => Promise.resolve(headersOf(token)))
   const cache = new ModelListingCache({
     settings: resolveSettings,
     credential: resolveCredential,
-    load: (_url, value, signal) => {
+    load: (_url, headers, signal) => {
       const settle = Promise.withResolvers<ModelListing>()
       if (honorsAbort) signal.addEventListener('abort', () => { settle.reject(signal.reason) }, { once: true })
-      loads.push({ token: value, signal, settle })
+      loads.push({ token: headers[TOKEN_HEADER], headers, signal, settle })
       return settle.promise
     },
     now: () => clock,
@@ -58,6 +74,33 @@ it('reports an unauthenticated view without loading', async () => {
   credential(undefined)
   await expect(catalog.view()).resolves.toEqual({ authenticated: false, listing: undefined })
   expect(loads).toEqual([])
+})
+
+it('sends client and credential headers without changing the listing scope', async () => {
+  const { catalog, loads, flush, resolveCredential } = harness()
+  const first = catalog.view()
+  await flush()
+  expect(loads[0]!.headers).toEqual({ 'x-client-platform': 'web', [TOKEN_HEADER]: 'token-a' })
+  loads[0]!.settle.resolve(listing('a'))
+  await first
+  resolveCredential.mockResolvedValueOnce({
+    headers: { [TOKEN_HEADER]: 'token-a', 'x-client-locale': 'en-US' }, credentialHeaders: { [TOKEN_HEADER]: 'token-a' },
+  })
+  const second = catalog.view()
+  await flush()
+  expect(loads).toHaveLength(1)
+  await expect(second).resolves.toEqual({ authenticated: true, listing: listing('a') })
+})
+
+it('accepts a plain credential-header map, including a header named headers', async () => {
+  const { catalog, loads, flush, resolveCredential } = harness()
+  const headers = { [TOKEN_HEADER]: 'token-a', headers: 'custom-value' }
+  resolveCredential.mockResolvedValueOnce(headers)
+  const view = catalog.view()
+  await flush()
+  expect(loads[0]!.headers).toEqual(headers)
+  loads[0]!.settle.resolve(listing('a'))
+  await expect(view).resolves.toEqual({ authenticated: true, listing: listing('a') })
 })
 
 it('shares one first load between concurrent callers', async () => {
@@ -99,7 +142,7 @@ it('rejects a caller whose signal is already aborted', async () => {
 })
 
 it('refreshes a stale listing in the background and keeps it through a failing streak', async () => {
-  const { catalog, loads, warn, flush, advance } = harness()
+  const { catalog, loads, info, warn, flush, advance } = harness()
   const first = catalog.view()
   await flush()
   loads[0]!.settle.resolve(listing('a'))
@@ -123,6 +166,8 @@ it('refreshes a stale listing in the background and keeps it through a failing s
   loads[3]!.settle.resolve(listing('a', 'b'))
   await flush()
   expect(catalog.current().listing).toEqual(listing('a', 'b'))
+  expect(info).toHaveBeenLastCalledWith('model listing from https://api.example/models loaded 2 model(s), skipped 0 row(s)')
+  expect(info).toHaveBeenCalledTimes(2)
   advance(100)
   await catalog.view()
   loads[4]!.settle.reject(new Error('down again'))
@@ -258,9 +303,9 @@ it.each(['failure', 'timeout'] as const)('retains badges after refresh %s and re
   expect(changed).toHaveBeenCalledTimes(3)
 })
 
-it('does not notify for identical listings and stops its timer on disposal', async () => {
+it('does not notify or log for identical listings and stops its timer on disposal', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const { catalog, loads, changed, flush, advance } = harness()
+  const { catalog, loads, changed, info, flush, advance } = harness()
   const first = catalog.view()
   await flush()
   loads[0]!.settle.resolve(badgedListing('New'))
@@ -270,6 +315,7 @@ it('does not notify for identical listings and stops its timer on disposal', asy
   loads[1]!.settle.resolve(badgedListing('New'))
   await flush()
   expect(changed).toHaveBeenCalledTimes(1)
+  expect(info).toHaveBeenCalledTimes(1)
   await catalog.dispose()
   advance(1000)
   await vi.advanceTimersByTimeAsync(1000)
@@ -373,7 +419,7 @@ it('retains badges on credential lookup failures, reports the streak once, and r
   expect(catalog.current().listing).toEqual(badgedListing('New'))
   expect(changed).toHaveBeenCalledTimes(1)
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('check listing configuration and credentials'))
-  resolveCredential.mockResolvedValue('token-a')
+  resolveCredential.mockResolvedValue(headersOf('token-a'))
   advance(100)
   await vi.advanceTimersByTimeAsync(100)
   loads[1]!.settle.resolve(badgedListing('Back'))
@@ -389,7 +435,7 @@ it.each(['resolve', 'reject'] as const)('awaits a pending automatic credential l
   await flush()
   loads[0]!.settle.resolve(listing('a'))
   await first
-  const credential = Promise.withResolvers<string | undefined>()
+  const credential = Promise.withResolvers<ListingCredential | undefined>()
   resolveCredential.mockReturnValue(credential.promise)
   advance(100)
   await vi.advanceTimersByTimeAsync(100)
@@ -397,7 +443,7 @@ it.each(['resolve', 'reject'] as const)('awaits a pending automatic credential l
   const disposal = catalog.dispose().then(() => { disposed = true })
   await flush()
   expect(disposed).toBe(false)
-  if (outcome === 'resolve') credential.resolve('token-a')
+  if (outcome === 'resolve') credential.resolve(headersOf('token-a'))
   else credential.reject(new Error('lookup failed'))
   await disposal
   expect(loads).toHaveLength(1)
