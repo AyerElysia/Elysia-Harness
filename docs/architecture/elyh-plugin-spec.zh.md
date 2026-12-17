@@ -271,7 +271,7 @@ npm publish --access public
     "README.en.md"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.2",
+    "dsh": "^0.3.0-rc.3",
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
@@ -281,10 +281,10 @@ npm publish --access public
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": "^0.3.0-rc.2"
+    "@deepseek-ai/dsh": "^0.3.0-rc.3"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh": "0.3.0-rc.2"
+    "@deepseek-ai/dsh": "0.3.0-rc.3"
   },
   "dsh": {
     "client": {
@@ -307,8 +307,8 @@ npm publish --access public
 规则：
 
 - 没有 Web 页面时删除 `exports["./client"]`、客户端 `files`、`dsh.client` 和 `tsdown.config.ts`。
-- `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `^0.3.0-rc.2`；`devDependencies` 用精确 `0.3.0-rc.2`，不写 `link:` 或 `workspace:`。
-- `@deepseek-ai/cordis` 用 `^4.2.0`，`@deepseek-ai/schemastery` 用 `^3.20.0`；peer 与 dev 使用同一版本线。
+- `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `^0.3.0-rc.3`；`devDependencies` 用精确 `0.3.0-rc.3`，不写 `link:` 或 `workspace:`。
+- `@deepseek-ai/cordis` 用 `^4.2.1`，`@deepseek-ai/schemastery` 用 `^3.20.1`；peer 与 dev 使用同一版本线。
 - `engines.dsh` 必填，声明插件兼容的 DSH 版本线；`engines.node` 与仓库基线一致。
 - 不再声明 `capability-core` 或 `capability-panel` 依赖。
 - 工具插件不安装编排插件也能运行；编排插件只是可选的会话管理层。
@@ -565,8 +565,11 @@ src/client/*        工具/预设视图、模式胶囊
 ### 8.3 工具编辑模式
 
 - 会话标题栏有一个胶囊：**工具编辑模式**。
-- 关闭：隐藏 `工具 | 预设` 标签；属于会话群组的 Daybreak Sentinel `事件 | 定时 | 日志` 仍然显示。
+- 关闭：隐藏 `工具 | 预设` 标签；属于会话群组的 Daybreak Sentinel `事件 | 定时 | 日志` 仍然显示；
+  若当前正停留在被隐藏的视图，客户端立即回落到可见视图，不保留选中态或占位内容。
 - 开启：显示 `工具 | 预设`；所有全局工具初始 deny；预设静态工具保留。
+  每次从关闭切换到开启时都把会话的全局工具重置为初始 deny（清空已启用的全局工具），
+  不沿用关闭前的工具勾选。
 - 无会话群组：不显示 `事件 | 定时 | 日志`。
 - 模式持久化到 session；切换不新开会话；下一次 step 生效。
 - 现有会话和新会话都可以切换。

@@ -2,7 +2,7 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@linxin666/dsh-client-ui-skill-explorer": "0.4.26",
+    "@linxin666/dsh-client-ui-skill-explorer": "0.4.27",
     "@linxin666/dsh-remote-web-ui": "0.4.22",
     "@liustack/modsearch": "5.10.17",
     "@trisetide/daybreak-sentinel": "link:../../../../daybreak-sentinel",
@@ -12,7 +12,7 @@
     "@trisetide/trickster-contraption": "link:../../../../trickster-contraption",
     "billion-context": "0.1.219",
     "ds-harness-remote": "0.6.11",
-    "dshmarket": "1.88.2"
+    "dshmarket": "1.88.3"
   },
   "dsh": {
     "profile": {

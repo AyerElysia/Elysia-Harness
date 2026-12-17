@@ -20,7 +20,10 @@
     searchProvider: modsearch
     fetchProvider: http
 # Keep the exposed capability identical to the pre-ModSearch web tools. The
-# optional settings route does not inherit DSH connection authentication.
+# optional settings route does not inherit DSH connection authentication, so
+# settingsCard stays false. ModSearch's browser half still probes
+# /modsearch/config once; that 404 is an upstream probe in 5.10.17, not a
+# missing profile row (the route only exists while settingsCard is enabled).
 - id: modsearch
   name: '@liustack/modsearch'
   config:
@@ -45,10 +48,30 @@
   config:
     transcriptView: detailed
 
-# The main-owner plan gate mounts the same native Schedule Host after setup.
+# Keep the native Schedule Host enabled: the shipped web-app bundle mounts the
+# 自动化任务 page (ui-schedule) unconditionally, and that page needs
+# schedule/catalog. Daybreak Sentinel owns ElyH session time events separately
+# and does not import or mount this Host.
 - id: schedule
-  disabled: true
+  disabled: false
+# Open-in-app discovery reads five registry roots sequentially; the shipped 10s
+# per-probe budget made cold /open-in-app/apps wait 13-14s on this host. A 1s
+# cap drops Sublime Text and IntelliJ, which exist only in the HKLM Uninstall
+# root, so the probe stays at 5s. Config rows replace wholesale, so all three
+# keys are restated.
+- id: open-in-app
+  name: "@deepseek-ai/dsh-host-open-in-app"
+  config:
+    probeTimeoutMs: 5000
+    iconTimeoutMs: 1000
+    launchWatchMs: 1000
 - id: ui-theme
   name: "@deepseek-ai/dsh-client-ui-theme"
   config:
     preference: light
+
+# DSH 0.3.0-rc.3 enables Computer Use by default on Windows. Keep ElyH's
+# pre-upgrade capability surface unchanged unless Computer Use is opted in.
+- id: ui-cua
+  config:
+    enabled: false

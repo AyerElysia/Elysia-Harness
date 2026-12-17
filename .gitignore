@@ -92,6 +92,14 @@ homes/*/profiles/*/pnpm-lock.yaml
 homes/*/profiles/*/.dsh-module-fallback/
 homes/*/profiles/*/.plugin-manager/
 
+# Writers serialize profile edits with a `<file>.lock` sibling beside the
+# manifest file and the home patch; boot also records version exemptions in
+# compatibility.json. They are run artifacts, not profile definitions.
+homes/*/cordis.patch.yml.lock
+homes/*/profiles/*/package.json.lock
+homes/*/profiles/*/compatibility.json
+homes/*/profiles/*/compatibility.json.lock
+
 # ── dsh-tui's own preference directory ──────────────────────────────────────
 # dsh-tui keeps UI preferences and history under a hardcoded $HOME/.dsh-tui;
 # the launchers point HOME at a surface's home so that tree lands here. Ship an
@@ -146,6 +154,15 @@ homes/*/dsh-livestream/
 
 # Local Ayla login and refresh state.
 homes/*/ayla-app/
+
+# The Ayla CLI bridge keeps its state beside the surface home: CLI config,
+# session, state database, and the runtime unpacked from the bundled executable.
+homes/*/trickster-contraption/
+
+# Remote access state: device keys, server credentials, trusted peers, and the
+# one-shot migration staging copy are secrets belonging to one machine.
+homes/*/ds-harness-remote/
+homes/*/.ds-harness-remote-migration/
 
 # ── TypeScript emit beside the vendored sources ─────────────────────────────
 # Several packages under dsh/ compile in place: `tsc -b` writes x.js,
@@ -209,6 +226,10 @@ archive/breeze-realtime-review/results/
 *.bak-*
 *.bak
 .backup-*/
+
+# One surface's one-off DSH update verification tree: probe scripts, raw logs,
+# UI screenshots, and a pre-update backup. Not read by any build.
+homes/*/tmp-update-test/
 
 # ── Browser-automation run artifacts ────────────────────────────────────────
 # A Playwright MCP session started from the repo root drops its console log and
