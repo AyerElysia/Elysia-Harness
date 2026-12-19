@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1180" viewBox="0 0 1600 1180" role="img" aria-labelledby="title desc">
+<title id="title">LLM Wiki 插件架构</title><desc id="desc">模型只调用少量 Wiki 工具，WikiService 管理权威存储、版本、来源和可见性，旧资料只读导入，Daybreak-Sentinel 与 DSH Skill 是可选配套。</desc>
+<style>text {font-family:"Microsoft YaHei","Noto Sans CJK SC","PingFang SC",sans-serif} .mono {font-family:Consolas,"SFMono-Regular",monospace} .eyebrow {letter-spacing:2px}</style>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker></defs>
+<rect width="1600" height="1180" fill="#f3f7fb"/><rect width="12" height="1180" fill="#152a43"/>
+<text x="64" y="33" font-size="15" font-weight="700" fill="#5a708a" text-anchor="start" class="eyebrow">ELYH 插件设计 · 2026-12-19</text>
+<text x="64" y="82" font-size="44" font-weight="700" fill="#152a43" text-anchor="start">LLM Wiki 插件架构</text>
+<text x="66" y="118" font-size="20" font-weight="400" fill="#465b73" text-anchor="start">模型只看见 5 个工具；所有可信写入、版本与来源都留在 Host 的 WikiService。</text>
+<rect x="1244" y="34" width="292" height="36" rx="18" fill="#fff4dc" stroke="#efd096" stroke-width="1.4"/>
+<text x="1390" y="58" font-size="15" font-weight="700" fill="#8a5a10" text-anchor="middle">设计基线 · 尚未实现</text>
+<rect x="64" y="148" width="350" height="114" rx="14" fill="#eaf3fb" stroke="#b5cfe6" stroke-width="1.6"/>
+<text x="82" y="180" font-size="22" font-weight="700" fill="#235783" text-anchor="start">主意识 Session</text>
+<text x="82" y="207" font-size="15.5" font-weight="400" fill="#30485f" text-anchor="start">按需回忆，不自动带入</text>
+<text x="82" y="231" font-size="14.5" font-weight="600" fill="#235783" text-anchor="start" class="mono">wiki_search · wiki_read · wiki_history</text>
+<text x="82" y="253" font-size="13.5" font-weight="400" fill="#5f7388" text-anchor="start">当前对话永远优先于旧页</text>
+<rect x="438" y="148" width="350" height="114" rx="14" fill="#e7f3ef" stroke="#a9d2c8" stroke-width="1.6"/>
+<text x="456" y="180" font-size="22" font-weight="700" fill="#11665b" text-anchor="start">记忆 Session</text>
+<text x="456" y="207" font-size="15.5" font-weight="400" fill="#30485f" text-anchor="start">回顾；决定写、改或暂不整理</text>
+<text x="456" y="231" font-size="14.5" font-weight="600" fill="#11665b" text-anchor="start" class="mono">wiki_read · wiki_commit · wiki_lint</text>
+<text x="456" y="253" font-size="13.5" font-weight="400" fill="#5f7388" text-anchor="start">普通 DSH Session，不归插件创建</text>
+<rect x="812" y="148" width="350" height="114" rx="14" fill="#efedf7" stroke="#cfc5e5" stroke-width="1.6"/>
+<text x="830" y="180" font-size="22" font-weight="700" fill="#5f4986" text-anchor="start">学习 Session（后期）</text>
+<text x="830" y="207" font-size="15.5" font-weight="400" fill="#30485f" text-anchor="start">用正例、反例验证维护指南</text>
+<text x="830" y="231" font-size="14.5" font-weight="600" fill="#5f4986" text-anchor="start">DSH Skill · 指南候选</text>
+<text x="830" y="253" font-size="13.5" font-weight="400" fill="#5f7388" text-anchor="start">不替爱莉写记忆正文</text>
+<rect x="1186" y="148" width="350" height="114" rx="14" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.6"/>
+<text x="1204" y="180" font-size="22" font-weight="700" fill="#152a43" text-anchor="start">Web 记忆页（同包 Client）</text>
+<text x="1204" y="207" font-size="15.5" font-weight="400" fill="#30485f" text-anchor="start">搜索 · 阅读 · 版本 diff · 来源 · lint</text>
+<text x="1204" y="231" font-size="14.5" font-weight="600" fill="#152a43" text-anchor="start">Connection RPC（只读）</text>
+<text x="1204" y="253" font-size="13.5" font-weight="400" fill="#5f7388" text-anchor="start">不直接开库 / 不轮询</text>
+<text x="800" y="287" font-size="14.5" font-weight="700" fill="#607993" text-anchor="middle">▼  模型调用工具  /  Client 经 Connection RPC 进入插件边界  ▼</text>
+<rect x="64" y="302" width="1472" height="642" rx="20" fill="#f7fafe" stroke="#92abc5" stroke-width="2.2"/>
+<text x="88" y="337" font-size="24" font-weight="700" fill="#152a43" text-anchor="start">插件边界 · @trisetide/llm-wiki · 一个包（Host + Client）</text>
+<text x="1508" y="336" font-size="14.5" font-weight="400" fill="#526c84" text-anchor="end">模型可见 = 5 个工具；其余能力都不是模型可调用工具</text>
+<rect x="88" y="354" width="454" height="372" rx="16" fill="#edf4fb" stroke="#b5cfe6" stroke-width="1.6"/>
+<text x="108" y="388" font-size="22" font-weight="700" fill="#235783" text-anchor="start">① 模型可见：Tool Provider</text>
+<text x="108" y="411" font-size="14" font-weight="400" fill="#526c84" text-anchor="start">只注册普通工具；不设置插件级全局开关</text>
+<rect x="100" y="421" width="430" height="42" rx="8" fill="#ffffff" stroke="#c8d9e8" stroke-width="1.2"/>
+<text x="112" y="448" font-size="15" font-weight="700" fill="#235783" text-anchor="start" class="mono">wiki_search</text>
+<text x="278" y="448" font-size="14.2" font-weight="400" fill="#3c556d" text-anchor="start">找候选页：ID / 标题 / 修订 / 摘要</text>
+<rect x="100" y="469" width="430" height="42" rx="8" fill="#ffffff" stroke="#c8d9e8" stroke-width="1.2"/>
+<text x="112" y="496" font-size="15" font-weight="700" fill="#235783" text-anchor="start" class="mono">wiki_read</text>
+<text x="278" y="496" font-size="14.2" font-weight="400" fill="#3c556d" text-anchor="start">读当前或旧版；按来源引用读原文</text>
+<rect x="100" y="517" width="430" height="42" rx="8" fill="#fff7e8" stroke="#dfb66e" stroke-width="1.8"/>
+<text x="112" y="544" font-size="15" font-weight="700" fill="#8a5a10" text-anchor="start" class="mono">wiki_commit</text>
+<text x="278" y="544" font-size="14.2" font-weight="400" fill="#3c556d" text-anchor="start">唯一写入口：整批原子提交与修订</text>
+<rect x="100" y="565" width="430" height="42" rx="8" fill="#ffffff" stroke="#c8d9e8" stroke-width="1.2"/>
+<text x="112" y="592" font-size="15" font-weight="700" fill="#235783" text-anchor="start" class="mono">wiki_history</text>
+<text x="278" y="592" font-size="14.2" font-weight="400" fill="#3c556d" text-anchor="start">版本链、作者、时间与差异</text>
+<rect x="100" y="613" width="430" height="42" rx="8" fill="#ffffff" stroke="#c8d9e8" stroke-width="1.2"/>
+<text x="112" y="640" font-size="15" font-weight="700" fill="#235783" text-anchor="start" class="mono">wiki_lint</text>
+<text x="278" y="640" font-size="14.2" font-weight="400" fill="#3c556d" text-anchor="start">断链 / 重复 / 缺来源；只报告</text>
+<rect x="100" y="661" width="430" height="42" rx="8" fill="#f5f7fa" stroke="#c8d9e8" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="112" y="688" font-size="15" font-weight="700" fill="#697b8e" text-anchor="start" class="mono">wiki_request_review</text>
+<text x="278" y="688" font-size="14.2" font-weight="400" fill="#697b8e" text-anchor="start">二期：有界回顾请求（可选）</text>
+<rect x="566" y="354" width="482" height="372" rx="16" fill="#e7f3ef" stroke="#a9d2c8" stroke-width="1.6"/>
+<text x="586" y="388" font-size="22" font-weight="700" fill="#11665b" text-anchor="start">② WikiService（Host，不进模型上下文）</text>
+<rect x="582" y="405" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="594" y="430" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">变更集 / 修订</text>
+<text x="594" y="455" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">期望版本 · 幂等键</text>
+<text x="594" y="477" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">原子提交 · 冲突整批拒绝</text>
+<rect x="812" y="405" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="824" y="430" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">页面 / 链接</text>
+<text x="824" y="455" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">稳定 pageId · 别名解析</text>
+<text x="824" y="477" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">链接 / 反向链接</text>
+<rect x="582" y="500" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="594" y="525" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">来源登记</text>
+<text x="594" y="550" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">定位 · 内容哈希 · 快照</text>
+<text x="594" y="572" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">读取时重新校验权限</text>
+<rect x="812" y="500" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="824" y="525" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">可见性</text>
+<text x="824" y="550" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">scopeId · 作者取证</text>
+<text x="824" y="572" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">标题/正文/旧版/来源统一过滤</text>
+<rect x="582" y="595" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="594" y="620" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">搜索 / 检查</text>
+<text x="594" y="645" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">FTS 索引（可重建）</text>
+<text x="594" y="667" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">lint 只报告，不自动改</text>
+<rect x="812" y="595" width="220" height="87" rx="10" fill="#ffffff" stroke="#bfdcd4" stroke-width="1.4"/>
+<text x="824" y="620" font-size="16.5" font-weight="700" fill="#11665b" text-anchor="start">导出 / 指南</text>
+<text x="824" y="645" font-size="14.2" font-weight="400" fill="#30485f" text-anchor="start">只读 Markdown 导出</text>
+<text x="824" y="667" font-size="13.5" font-weight="400" fill="#526c84" text-anchor="start">记录提交时的指南版本</text>
+<text x="586" y="714" font-size="14.5" font-weight="600" fill="#2e594f" text-anchor="start">读、写、检查都只经这里；它从不替她决定写什么。</text>
+<rect x="1068" y="354" width="440" height="372" rx="16" fill="#f3f1fa" stroke="#cfc5e5" stroke-width="1.6"/>
+<text x="1088" y="388" font-size="22" font-weight="700" fill="#5f4986" text-anchor="start">③ 配套 / 可接入口</text>
+<text x="1088" y="411" font-size="14" font-weight="400" fill="#61738a" text-anchor="start">不是模型工具；缺了也不破坏核心读写</text>
+<rect x="1084" y="424" width="408" height="82" rx="10" fill="#ffffff" stroke="#d9d1ea" stroke-width="1.4"/>
+<text x="1098" y="449" font-size="16.5" font-weight="700" fill="#5f4986" text-anchor="start">Daybreak-Sentinel（可选）</text>
+<text x="1098" y="472" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">暂存并投递有界回顾请求</text>
+<text x="1098" y="493" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">无它时不注册 review 工具</text>
+<rect x="1084" y="516" width="408" height="82" rx="10" fill="#ffffff" stroke="#d9d1ea" stroke-width="1.4"/>
+<text x="1098" y="541" font-size="16.5" font-weight="700" fill="#5f4986" text-anchor="start">DSH 原生 Skill</text>
+<text x="1098" y="564" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">维护指南：SKILL.md · 按需加载</text>
+<text x="1098" y="585" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">候选在扫描根外；采用后发布</text>
+<rect x="1084" y="608" width="408" height="82" rx="10" fill="#ffffff" stroke="#d9d1ea" stroke-width="1.4"/>
+<text x="1098" y="633" font-size="16.5" font-weight="700" fill="#5f4986" text-anchor="start">Host 管理面</text>
+<text x="1098" y="656" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">导入 · 备份 · 索引重建 · 一致性检查</text>
+<text x="1098" y="677" font-size="14.2" font-weight="400" fill="#3c4b63" text-anchor="start">指南发布/回退；不是模型工具</text>
+<line x1="542" y1="540" x2="564" y2="540" stroke="#507596" stroke-width="2.4" marker-end="url(#arrow)"/>
+<text x="553" y="529" font-size="12.5" font-weight="400" fill="#507596" text-anchor="middle">调用</text>
+<line x1="700" y1="726" x2="700" y2="746" stroke="#8a5a10" stroke-width="2.4" marker-end="url(#arrow)"/>
+<text x="708" y="743" font-size="12.5" font-weight="400" fill="#8a5a10" text-anchor="start">读 / 原子写</text>
+<line x1="936" y1="726" x2="936" y2="746" stroke="#5d7890" stroke-width="2.4" marker-end="url(#arrow)"/>
+<text x="944" y="743" font-size="12.5" font-weight="400" fill="#5d7890" text-anchor="start">派生</text>
+<rect x="88" y="746" width="684" height="154" rx="14" fill="#fff7e8" stroke="#e5c48f" stroke-width="1.7"/>
+<text x="108" y="780" font-size="21" font-weight="700" fill="#8a5a10" text-anchor="start">④ 权威存储 · 唯一事实来源</text>
+<text x="108" y="806" font-size="15" font-weight="600" fill="#8a5a10" text-anchor="start" class="mono">memoryRoot/store/wiki.sqlite</text>
+<text x="108" y="830" font-size="15" font-weight="400" fill="#3c4c5e" text-anchor="start" class="mono">pages · revisions · changesets · sources · links · blobs</text>
+<text x="108" y="854" font-size="15.5" font-weight="400" fill="#45566e" text-anchor="start">WAL 事务 · 期望版本 · 幂等结果 · 旧版不可变</text>
+<text x="108" y="880" font-size="14.5" font-weight="400" fill="#8a5a10" text-anchor="start">唯一写入口：wiki_commit（整批成功或整批没有变化）</text>
+<rect x="792" y="746" width="716" height="154" rx="14" fill="#eef5f7" stroke="#c4d8e1" stroke-width="1.7"/>
+<text x="812" y="780" font-size="21" font-weight="700" fill="#45566e" text-anchor="start">⑤ 派生 / 视图 · 可整份重建</text>
+<text x="812" y="806" font-size="15.5" font-weight="400" fill="#354b60" text-anchor="start">FTS 搜索索引 · catalog · log.md · 只读 Markdown 导出</text>
+<text x="812" y="830" font-size="15" font-weight="400" fill="#45566e" text-anchor="start" class="mono">memoryRoot/exports/... 是给人看的，不是权威</text>
+<text x="812" y="854" font-size="15.5" font-weight="400" fill="#45566e" text-anchor="start">索引丢失不影响正文；重建失败不得当作“没有记忆”</text>
+<text x="812" y="880" font-size="14.5" font-weight="400" fill="#5d7890" text-anchor="start">每次提交更新派生；通知只在提交点之后发出</text>
+<rect x="88" y="911" width="1420" height="25" rx="6" fill="#fff1d7" stroke="#f0d6a8" stroke-width="1.1"/>
+<text x="100" y="929" font-size="15.5" font-weight="700" fill="#8a5a10" text-anchor="start">硬规则：唯一写入口 wiki_commit · 冲突整批拒绝 · 不物理删除 · 不自动合并 · 不自动摘要 · 不写 SOUL / USER / MEMORY</text>
+<text x="64" y="975" font-size="22" font-weight="700" fill="#152a43" text-anchor="start">输入与基础（不属于插件所有）</text>
+<rect x="64" y="992" width="350" height="112" rx="14" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.6"/>
+<text x="82" y="1021" font-size="20" font-weight="700" fill="#152a43" text-anchor="start">DSH 原始历史</text>
+<text x="82" y="1048" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">Session 对话 · 工具活动 · 渠道事件</text>
+<text x="82" y="1070" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">获准引用 → 来源证据</text>
+<text x="82" y="1092" font-size="14.4" font-weight="400" fill="#5f7388" text-anchor="start">不改写，不复制全量历史</text>
+<rect x="438" y="992" width="350" height="112" rx="14" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.6"/>
+<text x="456" y="1021" font-size="20" font-weight="700" fill="#152a43" text-anchor="start">旧资料 · Data（只读）</text>
+<text x="456" y="1048" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">diaries · notes · witness · author?</text>
+<text x="456" y="1070" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">清单 → 导入器 → 新库</text>
+<text x="456" y="1092" font-size="14.4" font-weight="400" fill="#5f7388" text-anchor="start">保留原路径、时间、哈希；不原地改</text>
+<rect x="812" y="992" width="350" height="112" rx="14" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.6"/>
+<text x="830" y="1021" font-size="20" font-weight="700" fill="#152a43" text-anchor="start">DSH 原生能力</text>
+<text x="830" y="1048" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">Skill 加载 · 工具面 · Connection RPC</text>
+<text x="830" y="1070" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">Session / 工具结果 / 事件队列</text>
+<text x="830" y="1092" font-size="14.4" font-weight="400" fill="#5f7388" text-anchor="start">插件不自造调度、会话或总线</text>
+<rect x="1186" y="992" width="350" height="112" rx="14" fill="#ffffff" stroke="#cbd9e7" stroke-width="1.6"/>
+<text x="1204" y="1021" font-size="20" font-weight="700" fill="#152a43" text-anchor="start">宿主 / 运维动作</text>
+<text x="1204" y="1048" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">导入 · 备份 · 完整性检查 · 索引重建</text>
+<text x="1204" y="1070" font-size="14.4" font-weight="400" fill="#30485f" text-anchor="start">指南候选验证 → 发布 → 回退</text>
+<text x="1204" y="1092" font-size="14.4" font-weight="400" fill="#5f7388" text-anchor="start">不是模型工具；入口不暴露给模型</text>
+<line x1="64" y1="1128" x2="1536" y2="1128" stroke="#cbd9e7" stroke-width="2"/>
+<text x="64" y="1157" font-size="17.5" font-weight="600" fill="#263f56" text-anchor="start">读懂这张图：模型只接触 5 个工具；WikiService 守卫版本、来源、可见性；权威库只有一个写入事务边界。</text>
+<text x="1536" y="1157" font-size="13.5" font-weight="400" fill="#6f8499" text-anchor="end" class="mono">docs/architecture/llm-wiki/</text>
+</svg>

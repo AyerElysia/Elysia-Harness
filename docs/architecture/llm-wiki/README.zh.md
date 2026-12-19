@@ -2,6 +2,8 @@
 
 讨论记录 · 2026-11-18
 
+> 2026-12-19 的插件设计落点：[需求文档](REQUIREMENTS.zh.md) · [开发文档](DEVELOPMENT.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [一次 wiki_commit 的提交流程](diagrams/plugin-commit-flow.png)。这些是待实现的设计基线，不改写本讨论稿的历史内容。
+
 当前方向是把 **LLM Wiki 作为爱莉的统一记忆系统**。日记、笔记、认知主题页和她自己写的短索引共同维护在这个体系里。长期 `memory` Session 的首要职责是整理这份 Wiki。未来的 `learning` Session 主要维护 Skills 库，第一项适合验证的技能是 Wiki 维护指南。下面记录的是设计方向和建议的实施顺序。
 
 ## 统一记忆
@@ -39,7 +41,7 @@ Spark 已有 DSH 原生 Skill 目录和加载机制。候选稿应放在扫描�
 2. 复用现有记忆 Session 和派工闭环交付有界回顾任务。让主意识能提出回顾，并控制每次送给记忆 Session 的材料范围。
 3. 把 Wiki 维护指南作为学习 Session 的首个案例，验证候选、对照测试、采用、发布和回退。用真实的使用结果判断改进是否成立。
 
-Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识的原生 Skills 加载能力，以及派工文档第 20 节记录的「Router 派工、记忆 Session 写日记、Report 回传」实测。`@elysium/memory` 的 README 仍将其列为占位。统一 Wiki、学习 Session 和指南发布流程是本次讨论提出的设计。[记忆插件](../../../plugins/memory/README.md) · [记忆 Session 需求](../../../plugins/subconscious/sessions/memory/REQUIREMENTS.zh.md) · [派工与验收](../../../plugins/subconscious/DISPATCH.zh.md) · [主意识 Skills](../../../plugins/conscious-mind/SKILLS-PLAN.zh.md)
+Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识的原生 Skills 加载能力，以及派工文档第 20 节记录的「Router 派工、记忆 Session 写日记、Report 回传」实测。`@elysium/memory` 的 README 仍将其列为占位。统一 Wiki、学习 Session 和指南发布流程是本次讨论提出的设计。[记忆插件](../../../archive/_archive-elysium-v1/memory/README.md) · [记忆 Session 需求](../../../archive/_archive-elysium-v1/subconscious/sessions/memory/REQUIREMENTS.zh.md) · [派工与验收](../../../archive/_archive-elysium-v1/subconscious/DISPATCH.zh.md) · [主意识 Skills](../../../archive/_archive-elysium-v1/conscious-mind/SKILLS-PLAN.zh.md)
 
 待确定的事项是 `MEMORY.md` 与 Wiki 短索引的分工、旧文件纳管方式、哪些回顾适合经 Router 触发，以及谁作为爱莉的授权窗口采用 Skill 的正式版本。
 
@@ -56,3 +58,5 @@ Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识
 | LLM Wiki 的原理 | 原始模式 | [PNG](diagrams/principle.png) · [SVG](diagrams/principle.svg) |
 | nashsu/llm_wiki 的架构 | 上游桌面项目 | [PNG](diagrams/repository-architecture.png) · [SVG](diagrams/repository-architecture.svg) |
 | 给爱莉接入 LLM Wiki | 早期工程资料库提案 | [PNG](diagrams/elyharn-integration.png) · [SVG](diagrams/elyharn-integration.svg) |
+ | [LLM Wiki 插件架构](diagrams/plugin-architecture.png) | 2026-12-19 插件设计基线：工具、WikiService、权威存储与可选配套 | [PNG](diagrams/plugin-architecture.png) · [SVG](diagrams/plugin-architecture.svg) |
+ | [一次 wiki_commit 的提交流程](diagrams/plugin-commit-flow.png) | 2026-12-19 插件设计基线：版本检查、原子提交、冲突与重试 | [PNG](diagrams/plugin-commit-flow.png) · [SVG](diagrams/plugin-commit-flow.svg) |
