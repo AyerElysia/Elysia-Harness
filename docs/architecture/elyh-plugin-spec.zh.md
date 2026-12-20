@@ -271,7 +271,7 @@ npm publish --access public
     "README.en.md"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.3",
+    "dsh": "^0.3.0-rc.4",
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
@@ -281,10 +281,10 @@ npm publish --access public
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": "^0.3.0-rc.3"
+    "@deepseek-ai/dsh": "^0.3.0-rc.4"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh": "0.3.0-rc.3"
+    "@deepseek-ai/dsh": "0.3.0-rc.4"
   },
   "dsh": {
     "client": {
@@ -307,7 +307,7 @@ npm publish --access public
 规则：
 
 - 没有 Web 页面时删除 `exports["./client"]`、客户端 `files`、`dsh.client` 和 `tsdown.config.ts`。
-- `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `^0.3.0-rc.3`；`devDependencies` 用精确 `0.3.0-rc.3`，不写 `link:` 或 `workspace:`。
+- `peerDependencies` 只列真正需要的运行时服务，每个 `@deepseek-ai/dsh-*` 用 `^0.3.0-rc.4`；`devDependencies` 用精确 `0.3.0-rc.4`，不写 `link:` 或 `workspace:`。
 - `@deepseek-ai/cordis` 用 `^4.2.1`，`@deepseek-ai/schemastery` 用 `^3.20.1`；peer 与 dev 使用同一版本线。
 - `engines.dsh` 必填，声明插件兼容的 DSH 版本线；`engines.node` 与仓库基线一致。
 - 不再声明 `capability-core` 或 `capability-panel` 依赖。

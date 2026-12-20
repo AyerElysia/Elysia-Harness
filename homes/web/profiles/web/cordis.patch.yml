@@ -70,7 +70,7 @@
   config:
     preference: light
 
-# DSH 0.3.0-rc.3 enables Computer Use by default on Windows. Keep ElyH's
+# Since DSH 0.3.0-rc.3, Computer Use is enabled by default on Windows. Keep ElyH's
 # pre-upgrade capability surface unchanged unless Computer Use is opted in.
 - id: ui-cua
   config:
