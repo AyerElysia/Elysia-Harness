@@ -18,3 +18,7 @@
 	path = trickster-contraption
 	url = https://github.com/TriSeTide/dsh-trickster-contraption.git
 	branch = main
+[submodule "vicissitude-plume"]
+	path = vicissitude-plume
+	url = https://github.com/TriSeTide/dsh-vicissitude-plume.git
+	branch = main

@@ -1,8 +1,10 @@
-# 爱莉的 LLM Wiki、记忆与学习
+# 爱莉的 LLM Wiki、记忆与学习（历史讨论稿）
 
 讨论记录 · 2026-11-18
 
-> 2026-12-19 的插件设计落点：[需求文档](REQUIREMENTS.zh.md) · [开发文档](DEVELOPMENT.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [一次 wiki_commit 的提交流程](diagrams/plugin-commit-flow.png)。这些是待实现的设计基线，不改写本讨论稿的历史内容。
+> **本页是历史讨论稿。** 最终实现边界与命名已收束为 **Vicissitude-Plume（渡尘之羽）**，不再包含记忆 Session、学习 Session、派工、`wiki_request_review` 或维护指南。
+> 当前口径：[插件契约](../../plugins/vicissitude-plume.zh.md) · [需求文档](REQUIREMENTS.zh.md) · [开发文档](DEVELOPMENT.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
+> 最终存储：**Git + Markdown 是唯一原文，SQLite 只作每仓库 `.cache/llm-wiki/` 中可重建的搜索索引。**
 
 当前方向是把 **LLM Wiki 作为爱莉的统一记忆系统**。日记、笔记、认知主题页和她自己写的短索引共同维护在这个体系里。长期 `memory` Session 的首要职责是整理这份 Wiki。未来的 `learning` Session 主要维护 Skills 库，第一项适合验证的技能是 Wiki 维护指南。下面记录的是设计方向和建议的实施顺序。
 
@@ -51,12 +53,12 @@ Spark 当前可复用的基础包括已装配的固定记忆 Session、主意识
 
 | 图稿 | 适用范围 | 文件 |
 | --- | --- | --- |
-| 爱莉的记忆与学习总体架构 | 最新方案 | [PNG](diagrams/architecture.png) · [SVG](diagrams/architecture.svg) |
-| 记忆维护指南怎样持续改进 | 最新方案 | [PNG](diagrams/guide-lifecycle.png) · [SVG](diagrams/guide-lifecycle.svg) |
-| 一条记忆如何形成、使用与修订 | 认知手册示例，仍适用于统一 Wiki | [PNG](diagrams/cognition-lifecycle.png) · [SVG](diagrams/cognition-lifecycle.svg) |
-| 爱莉的个人认知手册接入架构 | 中间方案，日记与笔记随后并入同一 Wiki | [PNG](diagrams/cognition-architecture.png) · [SVG](diagrams/cognition-architecture.svg) |
+| 爱莉的记忆与学习总体架构 | 当时方案（历史） | [PNG](diagrams/architecture.png) · [SVG](diagrams/architecture.svg) |
+| 记忆维护指南怎样持续改进 | 当时方案（历史） | [PNG](diagrams/guide-lifecycle.png) · [SVG](diagrams/guide-lifecycle.svg) |
+| 一条记忆如何形成、使用与修订 | 认知手册示例（历史） | [PNG](diagrams/cognition-lifecycle.png) · [SVG](diagrams/cognition-lifecycle.svg) |
+| 爱莉的个人认知手册接入架构 | 中间方案（历史） | [PNG](diagrams/cognition-architecture.png) · [SVG](diagrams/cognition-architecture.svg) |
 | LLM Wiki 的原理 | 原始模式 | [PNG](diagrams/principle.png) · [SVG](diagrams/principle.svg) |
 | nashsu/llm_wiki 的架构 | 上游桌面项目 | [PNG](diagrams/repository-architecture.png) · [SVG](diagrams/repository-architecture.svg) |
-| 给爱莉接入 LLM Wiki | 早期工程资料库提案 | [PNG](diagrams/elyharn-integration.png) · [SVG](diagrams/elyharn-integration.svg) |
- | [LLM Wiki 插件架构](diagrams/plugin-architecture.png) | 2026-12-19 插件设计基线：工具、WikiService、权威存储与可选配套 | [PNG](diagrams/plugin-architecture.png) · [SVG](diagrams/plugin-architecture.svg) |
- | [一次 wiki_commit 的提交流程](diagrams/plugin-commit-flow.png) | 2026-12-19 插件设计基线：版本检查、原子提交、冲突与重试 | [PNG](diagrams/plugin-commit-flow.png) · [SVG](diagrams/plugin-commit-flow.svg) |
+| 给爱莉接入 LLM Wiki | 早期工程资料库提案（历史） | [PNG](diagrams/elyharn-integration.png) · [SVG](diagrams/elyharn-integration.svg) |
+| [Vicissitude-Plume 插件架构](diagrams/plugin-architecture.png) | 2026-12-21 定稿：多仓库、会话选库、Git-Markdown 权威 | [PNG](diagrams/plugin-architecture.png) · [SVG](diagrams/plugin-architecture.svg) |
+| [一次 wiki_commit 的提交流程](diagrams/plugin-commit-flow.png) | 2026-12-21 定稿：Git 提交、版本检查、冲突与重试 | [PNG](diagrams/plugin-commit-flow.png) · [SVG](diagrams/plugin-commit-flow.svg) |

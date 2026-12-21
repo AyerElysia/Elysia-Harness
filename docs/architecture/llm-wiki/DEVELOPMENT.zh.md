@@ -1,335 +1,279 @@
-# LLM Wiki 插件开发文档
+# 渡尘之羽（Vicissitude-Plume）插件开发文档
 
-> 状态：2026-12-19，v0.1 设计基线；**尚未实现**。本文说明怎么把[需求文档](REQUIREMENTS.zh.md)落成一个可独立安装的 DSH 插件。
-> 关联：[LLM Wiki 讨论稿](README.zh.md) · [需求文档](REQUIREMENTS.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
+> 状态：2026-12-21，v1.0 设计定稿；仓库已初始化，**功能尚未实现**。
+> 关联：[需求文档](REQUIREMENTS.zh.md) · [插件契约](../../plugins/vicissitude-plume.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
 
-## 1. 目标与边界
+## 1. 目标与约束
 
-暂定包名：`@trisetide/llm-wiki`；插件 id：`llm-wiki`；目录：仓库根 `llm-wiki/`（独立 git 子模块）。
+包名 `@trisetide/vicissitude-plume`，插件 id `vicissitude-plume`，仓库 `dsh-vicissitude-plume`，目录 `vicissitude-plume/`（ElyH 根目录下的独立 git 子模块）。
 
-它提供：
+它是泛用 DSH 插件：一个 Host 服务 + 同包 Web Client，凭 DSH 标准工具注册、会话作用域、凭据、Connection RPC 和 Slot 工作；可单独安装，不依赖 Daybreak-Sentinel、Relentless-Sword、Flawless-Ego 或任何 ElyH 专有服务。实现遵守 [ElyH 插件开发规范](../elyh-plugin-spec.zh.md)：不修改 `dsh/`、一个包、一条 bundle row、所有注册可释放、Client 不直接读文件、不轮询。
 
-- 一个 Host 侧 Wiki 服务：权威存储、版本、来源、链接、搜索、可见性和检查；
-- 5 个模型工具：`wiki_search`、`wiki_read`、`wiki_commit`、`wiki_history`、`wiki_lint`；
-- 可选的二期 `wiki_request_review`，经 Daybreak-Sentinel 投递；
-- 同包的一个只读 Web 记忆浏览页；
-- 管理侧的导入器、恢复与导出能力（**不是模型工具**）。
+本插件的职责到此为止：**仓库配置、Git 凭据、初始化与同步、会话绑定与继承、5 个模型工具、Markdown+Git 存储、SQLite 派生搜索、只读浏览页**。Session 预设、工具逐项开关、谁可以写、`wiki_request_review` 和记忆 Session 都不在插件内。
 
-它不提供：自动总结、向量库、知识图谱后端、Session 创建、定时心跳、新的上下文总线、全局开启开关、自动修改提示词。没有记忆 Session、Relay 或 UI 时，Host 与工具仍要工作。
+## 2. 总览
 
-实现必须遵守 [ElyH 插件开发规范](../elyh-plugin-spec.zh.md)：一个包同时拥有 Host 和强相关 Client、只改一行 bundle、不编辑 `dsh/`、所有注册在 `ctx.effect` 中释放、Client 只经 Connection RPC 访问 Host、不轮询。
-
-## 2. 结构总览
-
-![LLM Wiki 插件架构](diagrams/plugin-architecture.png)
+![Vicissitude-Plume 插件架构](diagrams/plugin-architecture.png)
 
 ```text
-模型 Session / Client
-      │ 工具调用 / RPC
-      ▼
-Tool Provider（5 个首版工具 + 1 个二期工具）
-      │
-      ▼
-WikiService（Host，唯一权威）
-  ├─ VisibilityGuard：调用者、scope、来源权限
-  ├─ ChangeSetService：期望版本、幂等、原子提交
-  ├─ SourceRegistry：来源引用、哈希、权限
-  ├─ LinkResolver：稳定 pageId、链接与反链
-  ├─ SearchIndex：FTS，可重建
-  ├─ LintEngine：结构化检查与语义复核候选
-  └─ GuideVersionProvider：提交时的指南版本
-      │
-      ▼
-memoryRoot/store/wiki.sqlite  ← 唯一权威（WAL）
-memoryRoot/exports/...        ← 按需生成的只读 Markdown 导出
+设置页 + 会话选择器           DSH 模型（选库的 Session）
+        │ RPC                           │ 5 个工具调用
+        ▼                               ▼
+VicissitudePlume Host 服务 ←──────────────┘
+  ├─ RepoRegistry：多个 Wiki 仓库配置与状态
+  ├─ CredentialRefs：凭据引用（不存明文）
+  ├─ SessionBindings / WorkspaceDefaults：会话选库、工作区最近选择
+  ├─ ToolGate：全局工具登记 + 按会话绑定限制可用
+  ├─ GitManager：init / clone / commit / push / 状态机
+  ├─ WikiService：页、来源、提交、历史、lint
+  └─ SearchIndex：每仓库一份可重建 SQLite FTS 缓存
+        │
+        ├─ <仓库 A>/wiki/**.md + sources/ + raw/ + .git/
+        ├─ <仓库 B>/wiki/**.md + ...
+        └─ <插件状态目录>/repositories.json · bindings · workspace-defaults
 ```
 
-可选的旁路：
+可用的边界：
 
-- **Daybreak-Sentinel**：`wiki_request_review` 生成的请求只在这里排队、去重、注入；无服务时不注册这个工具，不创建私有事件总线。
-- **DSH 原生 Skill**：记忆 Session 按需 `skill` 加载 Wiki 维护指南；指南候选放在扫描目录之外，采用后由宿主发布。
-- **导入器**：只读旧资料，将原样正文和来源写入新库；不经过模型，不生成主题页。
+- **DSH 工具管理插件**（若用户安装）：仍按自己的规则对全局工具做默认关闭和逐项开关；本插件不实现自己的工具开关。
+- **DSH 凭据 / 系统凭据**：本插件只保存 credential 引用与显示名，秘密不进入仓库或插件状态。
+- **Git CLI**：执行真正的 clone/commit/push；不修改全局 Git 配置。
 
 ## 3. 包布局
 
 ```text
-llm-wiki/
-  package.json                  # @trisetide/llm-wiki，dsh.bundle.patch，可选 dsh.client
-  cordis.patch.yml              # 一条 bundle row，例如 elysia-llm-wiki
+vicissitude-plume/
+  package.json
+  cordis.patch.yml
   README.md / README.en.md
-  tsconfig.json / tsconfig.build.json
-  tsdown.config.ts              # 有 Client 时
+  tsconfig*.json / tsdown.config.ts / vitest.config.ts
+  build/harness/...          # 有 dsh.client 时的客户端打包预设
   src/
-    index.ts                    # name / inject / Config / apply
-    config.ts
-    errors.ts
-    db/
-      database.ts               # node:sqlite、WAL、busy_timeout、schema 迁移
-      schema.ts
-    service/
-      wiki-service.ts           # 对外 service；所有模板方法在这里编排
-      pages.ts                  # 读页、修订链、别名
-      changeset.ts              # 校验、事务、幂等、冲突
-      sources.ts                # 来源登记、快照和解析
-      links.ts                  # 链接解析、反链
-      search.ts                 # FTS 查询、重建
-      lint.ts
-      visibility.ts
-      export.ts                 # 只读 Markdown / 备份
-      importer.ts               # 非模型工具，管理操作
-      guides.ts                 # 可选指南版本读取
-    tools/
-      search.ts / read.ts / commit.ts / history.ts / lint.ts / review.ts
-    review-bridge.ts            # 可选 Daybreak 适配
+    index.ts                 # name / inject / Config / apply
+    config.ts / errors.ts
+    repo/
+      registry.ts            # repos.json 读写与仓库校验
+      git.ts                 # Git 子进程适配、超时、取消、状态
+      init.ts                # 空仓库/远程初始化与格式校验
+      sync.ts                # auto push、状态、重试
+      credentials.ts         # 凭据引用与认证适配
+    session/
+      bindings.ts            # sessionId → repoId|null
+      workspace-defaults.ts  # workspace → 最近选择
+      tool-gate.ts           # 对五个全局工具的按会话可用性过滤
+    wiki/
+      service.ts
+      pages.ts               # frontmatter、旧版、pageId、别名
+      commit.ts              # 临时 index/tree/commit-tree/update-ref
+      history.ts / sources.ts / links.ts / lint.ts
+      search.ts              # 每仓库 .cache/llm-wiki/search.sqlite
     client/
-      index.ts / api.ts / WikiPage.tsx / ...
+      index.ts / api.ts / SettingsPage.tsx / WikiBrowserPage.tsx / RepoPicker.tsx
+      locales.ts / *.module.css
   tests/
-    unit/ · host/ · client/ · acceptance/
+    host/ · repo/ · session/ · client/ · acceptance/
 ```
 
-`src/index.ts` 不在模块加载时做 I/O。`apply()` 构造服务、打开/校验数据库、注册工具与可选适配器；所有副作用登记在 `ctx.effect` 中，释放时先停止接新调用，再等正在进行的写事务结束，最后关闭 DB。可选服务用 `ctx.inject([...], scope => ...)` 等待，不允许一次 `ctx.get()` 后永久返回。
+所有工具、作用域过滤、监听器、Slot、RPC 都在 `ctx.effect` 内注册并释放。`apply()` 不阻塞在首次网络或 Git 操作上；耗时操作由服务状态和 UI 异步刷新。
 
-## 4. 配置与路径
+## 4. 插件状态与配置
 
-建议的 `cordis.patch.yml` 配置只放部署相关项：
-
-```yaml
-- insert:
-    - id: elysia-llm-wiki
-      name: '@trisetide/llm-wiki'
-      config:
-        memoryRoot: !!js dshHomePath('llm-wiki')
-        scopeId: owner
-        review: false
-```
-
-实际部署为了让 Web 与 TUI 读到同一份记忆，把 `memoryRoot` 指到两者都可访问的显式目录；例如 `[/home/ayerelysia/Elysia/Data/workspace/llm-wiki]` 仅作为示例。默认值由配置解析器显式补出，不能在 `run()` 内部偷偷用 `??` 兜底。
-
-- `memoryRoot` 是用户数据目录，不放 profile、日志或凭据。
-- `scopeId` 是首版唯一可见性域；工具参数不能改它。
-- `review` 打开且 Daybreak-Sentinel 可用时才注册 `wiki_request_review`。
-- 插件自己的其余运行状态放在 `dshHomePath('llm-wiki')`；Wiki 正文、修订、搜索都放 `memoryRoot`。
+插件自己只保存**不含秘密的元数据**，放在 `dshHomePath('vicissitude-plume')` 指向的 `stateDir`：
 
 ```text
-<memoryRoot>/
-  store/wiki.sqlite           # 权威：整页、修订、来源、变更集、索引（0600）
-  exports/<exportId>/         # 按需导出的 Markdown 视图，不是权威
-  imports/<runId>/            # 导入清单与报告，可供人工核对
-  backups/                    # sqlite 一致性快照，可用 sqlite backup API 生成
+stateDir/
+  repositories.json        # 仓库配置与最近状态
+  credentials.json         # credentialId、显示名、类型；不含密码/token
+  session-bindings.json    # sessionId → repoId | null
+  workspace-defaults.json  # workspaceKey → repoId | null
 ```
 
-**权威拒绝与导出混淆。** 模型看到的页面从 DB 读；`exports/` 的 Markdown 只是给人看或备份的投影。即使普通文件工具改了导出文件，下一次导出会被覆盖，`wiki_read` 也不会读到它。
+仓库配置至少包含 `repoId`、`name`、`location`、`branch`、`credentialRef?`、`autoPush`、格式版本。远程地址中的账号信息在日志/界面显示前必须脱敏。秘密通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
 
-## 5. 持久化选型
+`cordis.patch.yml` 只负责挂一个 bundle row 并传入 `stateDir: !!js dshHomePath('vicissitude-plume')`；不把动态仓库列表写成加载期配置。启动时读取状态文件，按版本校验并容忍旧格式迁移。
 
-权威库使用一个本地 SQLite 文件（Node 24 的 `node:sqlite`，与 DSH 自带 SQLite 后端同代），独立维护 schema；`PRAGMA journal_mode=WAL`、`foreign_keys=ON`、写事务 `BEGIN IMMEDIATE`。为保证提交已落盘，使用 `synchronous=FULL`；如要调整，需用崩溃测试证明可接受。
+## 5. 仓库格式与初始化
 
-**不复用 `ctx.storageDomain` 作为权威写入 API。** DSH 的领域 KV 保证单条读改写与批量删除的原子性，但多个 `put` 不在一个跨记录事务里（见 [DSH 存储子系统](../../../dsh/docs/subsystems/storage.zh.md)）；而这里必须把页面、修订、头指针、来源与链接放进一个多页变更集。另建插件拥有的 SQLite schema，才有一处能定义并测试提交边界。
-
-### 5.1 逻辑表
-
-表名只表达职责；最终 DDL 由实现确定，但以下约束必须保留：
-
-| 表 | 内容与关键约束 |
-|---|---|
-| `meta` | `schema_version`、创建时间；迁移之前先备份并校验版本。 |
-| `blobs` | `sha256` 主键，`bytes`、`mime`。正文修订和来源快照相内容寻址；写入后不可变。 |
-| `pages` | `page_id`（`pg_` + ULID）、`scope_id`、当前 `title` / `kind` / `path`、`head_revision_id`、`status`（active / archived）、创建与更新时间。`(scope_id, path)` 唯一。 |
-| `page_aliases` | `scope_id`、规范化后的 `alias`、`page_id`；同域不能有两个页面占同一别名。 |
-| `revisions` | `revision_id`（`rv_` + ULID）、`page_id`、`parent_revision_id`、`change_set_id`、标题/路径/kind 的历史快照、`body_sha256`、`actor_session_id`、`created_at`、`guide_version?`；**只插入，不更新**。 |
-| `changesets` | `change_set_id`（`cs_` + ULID）、`scope_id`、`idempotency_key`、`request_hash`、`result_json`、`actor_session_id`、`created_at`；`(scope_id,idempotency_key)` 唯一。 |
-| `change_ops` | 每个变更集的有序操作：`op`、`page_id`、`old_revision_id`、`new_revision_id`。用于审计和导出，不为模型生成正文。 |
-| `sources` | `source_id`（`src_` + ULID）、`scope_id`、`origin_kind`、`locator_json`、`content_sha256`、`snapshot_sha256?`、`captured_at`、`status`；不可变。 |
-| `revision_sources` | 修订与来源的关联；一条来源可以支撑多个修订，一个修订可有多个来源。 |
-| `revision_links` | 由某个修订正文解析出的内部链接：`from_revision_id`、`to_page_id`、`label?`。反向链接按当前 head 查询。 |
-| `page_fts`（派生） | FTS5 虚表，只索引当前可见修订的标题、别名和正文；可删除重建。 |
-| `guide_versions`（可选） | 已知生效指南的 `version_key`、内容 hash、启用时间、状态；未接入时 `revisions.guide_version` 可为空。 |
-
-`revisions` 不指向可变行；新旧修订之间只通过 `parent_revision_id` 连接。`pages` 里的标题/路径/kind 是为了快速列目录的当前投影，必须与 head 修订的快照在同一个事务中更新。
-
-### 5.2 链接语法与解析
-
-首版正文可直接写 Markdown，内部引用约定为：
+每个 Wiki 是独立 Git 仓库：
 
 ```text
-[[pg_01...|显示文字]]
+<repo>/
+  llm-wiki.json            # 追踪: {"format":"llm-wiki","version":1}
+  .gitignore               # 至少包含 .cache/
+  wiki/
+    index.md               # 带 pageId 的初始短索引页
+    journal/ notes/ topics/… # 之后由作者决定，不设固定分类
+  sources/<sourceId>.json
+  raw/                     # 可选的不可变来源/快照
+  .cache/llm-wiki/         # 不追踪：search.sqlite、catalog、派生日志
+  .git/
 ```
 
-解析和入库规则：
+初始化／接入流程：
 
-- 只按 `pageId` 解析；不按标题、目录或旧路径解析。显示文字只是展示，不参与身份。
-- `wiki_commit` 解析正文中的链接，生成新修订的 `revision_links` 行；未知/归档目标在线性校验中报错或警告（归档目标按悬空链接报告）。
-- 同一批新建页没有已知 ID 时，调用可用临时键（如 `[[~new-topic|...]]`）写入；宿主先在内存为 `create` 分配稳定 `pageId`，提交时替换成真实 ID，再落库。替换只限链接的 ID 部分。
-- 不改写普通 Markdown 链接文本；如果正文存在无法解析的 Wiki 链接，返回 `INVALID_LINK` 并以行号/片段解释，不把全文退回重试。
+1. **本地路径**：不存在或为空目录 → `git init -b <branch>`；已有仓库 → 检查 HEAD 的 `llm-wiki.json` 和 `wiki/`。
+2. **远程地址**：使用 Git 凭据助手 clone 到本机（或检查已有 clone）。空远程仓库则创建初始结构后首次 push；已有合法 Wiki 则直接登记；有内容但没有合法格式标记的普通仓库 → `WIKI_REPO_NOT_COMPATIBLE`，不写任何文件。
+3. 初始化只写 `llm-wiki.json`、`.gitignore`、最小 `wiki/index.md`（合法 frontmatter 与 `kind: index`，正文不是伪造记忆）并生成第一笔 commit。
+4. 登记仓库为“待连接／需要认证／已就绪／同步失败”等明确状态；失败的初始化不留下被当成成功的状态。
 
-### 5.3 来源引用
+不自动在已有普通仓库里初始化；不自动覆盖用户改动。若仓库的工作区存在未提交改动，`wiki_read` 仍读 HEAD；写入会报 `WIKI_WORKTREE_DIRTY`。
 
-`SourceRecord` 至少包括 `sourceId`、`originKind`、`locator`、`contentHash`、`capturedAt`、`visibilityScope` 和可选 `snapshotSha`。`locator` 可指向 DSH Session/事件、导入文件的原路径与行号，或获准的来源快照。来源只追加，不修改。
+## 6. Git 与凭据
 
-`wiki_commit` 的来源字段接受两种输入：已经存在的 `sourceId`；或由宿主/导入器已登记并可解析的 locator（仅当宿主有对应解析能力）。无解析能力的宿主必须要求 `sourceId`，并报 `SOURCE_UNAVAILABLE`，不能编造来源。正文中的来源引用在 `wiki_read` 返回时仍由宿主按当前权限解析。
+### 6.1 Git 操作
 
-## 6. `wiki_commit` 协议
+- 所有 Git 命令走统一子进程适配器：记录仓库、操作、开始时间与退出码；设置超时、可取消；避免在终端 prompt 上无限等待。
+- 读取从 HEAD 的 Git 对象；写入经临时 index，`hash-object -w` → 新 tree → commit 对象 → `update-ref` 的 expected-old CAS。只切换引用后才同步工作区。
+- 提交后同步：若配置了远程且 `autoPush`（有远程时默认 true），按顺序 push。push 失败/远程不可达/认证失败不回滚 commit，不清掉提交；只把 `sync` 状态标为 pending 并显示 `commitsAhead` 与可重试错误。
+- 远程非快进或分支分叉时停止，不自动 pull/merge/rebase，不 force push。保留本地提交和状态；由用户处理。
+- Git 的作者身份来自可配置的提交身份；真实调用 Session 写入 commit trailer `Actor-Session:`；幂等键也写 trailer，用于重试找回同一 commit。
 
-这是唯一写入口。建议的模型输入形状（最终 JSON Schema 在实现时固化）：
+### 6.2 凭据模型
+
+`CredentialProfile` 是独立资源：`credentialId`、显示名、类型（HTTPS/SSH）、宿主凭据引用。多个仓库可以引用同一 `credentialId`，也可以各自引用不同条目。
+
+- HTTPS 优先使用系统 Git 凭据助手（Windows Git Credential Manager、macOS Keychain、Linux 上已配置的 GCM/libsecret 等）。系统助手能弹认证窗就让它弹；不能弹时由设置页提供凭据输入、测试连接和保存，并保存在 DSH 凭据服务/系统 keychain。
+- 运行 Git 时设 `GIT_TERMINAL_PROMPT=0` 防止等终端输入；允许凭证助手自己的 GUI。认证失败转为明确状态，由 UI 解释下一步。
+- SSH 使用系统 ssh-agent/已知 key；不能交互时报告需要配置，不把密码写进配置。
+- 设置界面只显示“已配置／未配置”，不回显 secret；日志、错误、仓库配置和 remote URL 中都不能出现 secret。
+
+## 7. 会话绑定、继承与工具可用性
+
+### 7.1 状态和算法
+
+`SessionBinding(sessionId) -> repoId | null`，`WorkspaceDefault(workspaceKey) -> repoId | null`。`null` 是合法的“不使用”。
+
+- **新会话**：读取工作区当前默认；不存在则 `null`。把结果写为该 session 的绑定。
+- **用户改选择**（创建页或会话内）：写 SessionBinding，并写 WorkspaceDefault，包括 `null`。不修改同工作区的其它 session。
+- **工作区键**：优先用 DSH 的工作区标识；缺少时用规范化的 `cwd`。不按标题或项目显示名。
+- **改库生效**：在下一模型步骤开始时解析绑定；已开始的步骤一直使用旧 `repoId`。选择更改只切换指针，不迁移旧历史。
+- **仓库失效/删除**：绑定值保留，工具报 `WIKI_REPO_UNAVAILABLE`，下拉框显示不可用，不自动改绑别的仓库。
+
+### 7.2 全局注册 + 会话资格过滤
+
+1. 插件挂载时 `ctx.tools.register()` 注册 5 个**普通全局工具**；它们对工具管理插件是可识别、可统一列出的全局工具。
+2. 对每个 live Agent（`agent/created` 及启动时已有列表），如果该 session 的绑定为 `null`，在 `agent.ctx.tools.restrict({ deny: [五个 wiki 工具] })` 安装本插件的会话过滤；绑定非 `null` 时释放这个过滤。
+3. 不能使用 `agent.ctx.tools.register()` 把 5 个工具作为 agent 自带工具加入——这些属于该作用域自身，不受同作用域 `tools.restrict()`（以及现有工具管理插件的开关）控制。
+4. 工具管理插件如果已按自己的规则限制/允许这些全局工具，那些限制照旧存在；本插件只决定“是否具备选库资格”，不提供逐项开关，也不改写工具管理插件的数据。
+5. 没有工具管理插件时：会话未选库 → 被本插件过滤掉；选库 → 5 个工具恢复为普通可用全局工具。
+6. `dispose` 时释放每个 Agent 的过滤、全局工具注册、监听器和 UI。卸载后再挂载能从 `stateDir` 恢复选择。
+
+## 8. 页面与数据
+
+### 8.1 Markdown 页面
+
+```markdown
+---
+pageId: pg_01J...
+title: 关于……
+kind: topic
+aliases: []
+status: active
+sources: [src_...]
+---
+
+正文由作者写；仍是普通 Markdown。
+```
+
+- `pageId` 稳定由宿主分配；路径/标题/别名不是身份。`status` 为 `active` 或 `archived`；`kind` 是可选开放标签，不固定分类。`sources` 是可选来源 ID 列表。
+- `wiki/index.md` 也是页面。`wiki_history` 用 Git 历史生成版本链；`revision`/`baseRevision` 是文件 blob OID，`changeSetId` 是 commit SHA。
+- 正文链接 `[[pg_01J...|显示文字]]` 只按 pageId 解析；链接与反链解析结果写进 `.cache`，不是权威表。
+- 来源记录 `sources/<sourceId>.json` 记录定位、内容哈希、采集时间；不可变；原文/快照放 `raw/`。读取来源时按当前调用者权限重新检查。
+
+### 8.2 搜索缓存
+
+每个仓库独立一份 `.cache/llm-wiki/search.sqlite`（由 `.gitignore` 忽略）：`page_fts`（FTS5：pageId、path、blob、title、aliases、body）、`links` 与 `index_meta(head, builtAt, status)`。`catalog.json` / `log.md` 同样是派生视图。
+
+- `wiki_commit` 成功并切换 HEAD 后，标 dirty 或更新缓存；下一次 `wiki_search` 必须确认对应 HEAD，必要时重建。
+- 中文用 FTS5 trigram 或等效分词；短词回退到标题/别名匹配。缓存缺失、损坏或 `index_meta.head != HEAD` 时从 HEAD 重建。
+- 索引重建失败时报告 `index degraded`，绝不把它当作“这个 Wiki 没有记忆”。无向量检索，无跨仓库搜索。
+
+## 9. `wiki_commit` 协议
+
+唯一写入口。模型输入：
 
 ```json
 {
   "idempotencyKey": "caller-generated-stable-string",
   "operations": [
     { "op": "create", "tempKey": "new-topic", "title": "...", "kind": "topic", "path": "topics/...md", "body": "Markdown...", "sourceRefs": [] },
-    { "op": "revise", "pageId": "pg_...", "baseRevision": "rv_...", "body": "Markdown...", "sourceRefs": ["src_..."] },
-    { "op": "archive", "pageId": "pg_...", "baseRevision": "rv_..." },
-    { "op": "restore", "pageId": "pg_...", "baseRevision": "rv_..." }
+    { "op": "revise", "pageId": "pg_...", "baseRevision": "<git blob oid>", "body": "...", "sourceRefs": ["src_..."] },
+    { "op": "archive", "pageId": "pg_...", "baseRevision": "<git blob oid>" },
+    { "op": "restore", "pageId": "pg_...", "baseRevision": "<git blob oid>" }
   ],
-  "note": "可选，说明本次修订的依据"
+  "note": "可选"
 }
 ```
 
-约束：`operations` 非空；每个页面每批最多一个操作；`revise/archive/restore` 必带当前已知 `baseRevision`；`create` 的 `tempKey` 只在本次请求内有效。`kind` 是可选开放标签，不设封闭分类约束；`path` 是展示位置，不是身份，不合法路径拒绝，不作跨目录逃逸。`note` 可进入审计，不属于正文。
+`operations` 非空；每页每批最多一个操作；修改/归档/恢复要带 `baseRevision`。`create` 的 `tempKey` 只在本次请求内有效，正文可用 `[[~tempKey|label]]` 引用同批新页，宿主生成 pageId 后解析。`kind` 是可选开放标签；`path` 是展示位置、不可逃出仓库。
 
-成功输出至少包含 `changeSetId`、每个操作的 `pageId`、新 `revisionId`（create/revise 时）、临时键到真实 ID 的映射，以及新 head 版本。冲突输出包含 `code: WIKI_VERSION_CONFLICT`、冲突页的 `pageId` 与当前修订的读取句柄（不拼一份自动合并后的全文）。
+### 9.1 提交算法
 
-### 6.1 提交算法
+1. 解析并校验 schema、调用者 Session、当前绑定的仓库和可见错误；计算请求指纹。
+2. 取该仓库写锁；按 `Idempotency-Key` 查 Git 历史：已成功则回放结果，同键异指纹报错。未选仓库直接 `WIKI_NO_REPO_SELECTED`。
+3. 确认工作区没有未提交修改；按 HEAD 核对所有 `baseRevision`（blob OID），检查路径、别名、来源、链接与归档状态；失败不创建 commit。
+4. 为 create 预分配 `pageId`、解析临时链接；用临时 Git index 基于 HEAD 的新 tree 写对象（`hash-object -w`、commit 对象）；提交信息含 `Actor-Session:`、`Idempotency-Key:` trailer。
+5. 用 `update-ref` 以旧 HEAD 为 expected 原子切换。失败的更新不会移动引用；期间外部移动 HEAD 会 CAS 失败，报 `WIKI_REF_CONFLICT`。
+6. 成功后检出新 HEAD 到工作区、更新 cache、触发 auto push（若有远程且启用）。commit 一旦成功，工作区或缓存同步失败只记 recovery 状态，不能报成提交失败。
+7. 响应丢失时同幂等键重试，按 trailer 找回原 commit；不产生第二次提交。
 
-1. 解析并校验输入 schema；确定调用者真实 Session、scope 和当前配置；检查调用者能读到的 scope。
- 2. 计算请求指纹（规范化后的完整参数哈希）。在事务外做一次快速幂等查找：已成功则直接返回存的 `result_json`；同键不同指纹则 `IDEMPOTENCY_MISMATCH`。
-3. 在事务外完成昂贵且只读的工作：解析文内链接候选、校验正文大小、预解析已有来源引用。
- 4. `BEGIN IMMEDIATE`。**在事务内再次按幂等键查询**（并发时以数据库唯一约束为准）；已有同指纹成功结果则回放，异指纹报错。然后重新读取所有被改页面的当前 head，与 `baseRevision` 逐一比对；任一不符立即 `ROLLBACK` 并返回冲突。**检查必须与写入在同一个事务内。**
-5. 在事务内检查：临时键唯一；目标路径和别名在 scope 内不冲突（除非是同一页）；来源可解析且可见；链接目标存在/允许；归档/恢复状态合法。
- 6. 生成新 `revisionId`（revise 的 parent 为旧 head）；对 create 预分配 `pageId` 并机械解析 `[[~tempKey|label]]`；写入 blobs、revisions、revision_sources、revision_links、change_ops，更新 pages 的当前头，写 changesets 的幂等结果。派生 FTS 可以和权威表在同一事务更新，也可以提交后标记 dirty 再重建；**它不能成为权威提交事实的来源，也不能把已 COMMIT 的成功说成失败。**
-7. `COMMIT`。成功后更新进程内只读缓存（若有）、发 UI 更新事件；任何通知都只在提交点之后发生。
-8. 提交结果未知（进程被杀、连接断开等）时不猜：调用者以同 `idempotencyKey` 重试；宿主从 changesets 返回已成功的结果，或确认尚未提交后再处理。
-
-### 6.2 不变量与错误码
+### 9.2 错误边界
 
 | 条件 | 结果 |
 |---|---|
-| 任一 `baseRevision` 不等于当前 head | `WIKI_VERSION_CONFLICT`，事务完全回滚 |
-| 幂等键已用，请求指纹相同 | 返回原 `changeSetId` 与结果，不再写 |
-| 幂等键已用，请求指纹不同 | `WIKI_IDEMPOTENCY_MISMATCH` |
-| 正文/结果/参数超过配置上限 | `WIKI_LIMIT_EXCEEDED` |
-| 页面或来源不可见 | `WIKI_NOT_FOUND` 或 `WIKI_FORBIDDEN`，不泄露对象是否存在 |
-| 链接目标缺失/归档或别名冲突 | `WIKI_INVALID_LINK` / `WIKI_ALIAS_CONFLICT`，整批失败 |
-| 存储无法读取或损坏 | `WIKI_STORE_UNAVAILABLE` / `WIKI_STORE_CORRUPT`；拒绝写入 |
+| 任一 `baseRevision` 不一致 | `WIKI_VERSION_CONFLICT`，不创建 commit |
+| 同幂等键不同请求指纹 | `WIKI_IDEMPOTENCY_MISMATCH` |
+| 未选仓库 / 仓库不可用 | `WIKI_NO_REPO_SELECTED` / `WIKI_REPO_UNAVAILABLE` |
+| 工作区有未提交相关修改 | `WIKI_WORKTREE_DIRTY`，不覆盖 |
+| 外部提交使 HEAD 改变 | `WIKI_REF_CONFLICT`，重读后重试 |
+| 链接/别名/来源错误 | `WIKI_INVALID_LINK` / `WIKI_ALIAS_CONFLICT` / `WIKI_SOURCE_UNAVAILABLE`，整批不提交 |
+| Git 仓库不可读 | `WIKI_STORE_UNAVAILABLE` / `WIKI_STORE_CORRUPT` |
+| HEAD 已提交但工作区/缓存未同步 | 成功 + recovery 标记，不宣称提交失败 |
 
-错误要带 `retryable`、冲突对象及安全可展示的说明。`wiki_lint` 发现问题与 `wiki_commit` 的合法性检查是两层：前者只报告软问题；后者阻止破坏身份/链接完整性的硬错误。
+## 10. 工具实现要点
 
-## 7. 工具实现要点
+- **`wiki_search`**：必需 `query`；可选 kind、时间、includeArchived、limit。限定当前仓库和 HEAD 状态后查询 FTS，返回稳定 ID、标题、blob revision、摘要与命中原因。不返回整页、不直接作答。
+- **`wiki_read`**：`ref`（pageId 或 sourceId）、可选 `revision`（旧提交/blob）、offset/limit。从 HEAD 或 Git 对象读；返回正文、版本、链接/反链、来源引用；大小有界、可续读。只读。
+- **`wiki_commit`**：见第 9 节。不得在工具内直接写文件或 SQLite。
+- **`wiki_history`**：按 pageId 列提交、blob、时间、作者 Session 和 diff 摘要，分页；正文读取仍走 `wiki_read`。
+- **`wiki_lint`**：结构化检查（`dangling_link`、`missing_source`、`duplicate_alias`、`index_missing`、`fts_missing` 等）加只给阅读的候选；不得自动改写。
+- 所有工具在步骤开始解析 Session→repo；同一调用只读一个仓库；没有匹配仓库就报错。
 
-### 7.1 `wiki_search`
+## 11. UI 与 RPC
 
-- 输入 `query` 必需、`kind?`、`after?`、`before?`、`includeArchived?=false`、`limit?`（默认小值，有最硬上限）。
-- 先限定 `scope_id` 和状态，再查 FTS；标题和别名加权。中文可用 FTS5 trigram；低于 trigram 最小长度的查询走标题/别名 LIKE 或短词回退，不因索引切词而漏掉。
-- 输出候选为稳定 ID、标题、当前修订、短摘要和分数；不返回整页。没有命中时区分“无结果”与“索引不完整/正在重建”。
-- 首版不生成嵌入，不联网；向量检索若以后加入，只能是可重建的派生检索，不能替代页面和引用。
+**设置页**（用 `settings.section`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接）；Git 凭据列表（共享条目）；失败状态、待同步与重试。
 
-### 7.2 `wiki_read`
+**会话下拉**：用 `conversation.hero.options` 或等效的新会话区域在新会话页显示；用 `conversation.input.left` / `right` 在已有会话的输入区保留。二者共用同一选择器组件与 Host RPC。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
 
-- 输入 `ref`（`pg_...` 页面 ID 或 `src_...` 来源 ID）、可选 `revision` 与 `offset`/`limit` 或 cursor。页面版返回标题、正文、版本、时间、作者、链接/反链、来源引用；来源版返回获准原文或快照片段及定位信息。
-- 结果大小有界；超限时返回 `truncated: true` 和可续读游标，不把整个大页塞进一次工具结果。
-- 读页面旧修订必须仍然按当时权限检查；来源按当前可访问性检查。返回 `WIKI_SOURCE_UNAVAILABLE`，不得改用页面摘要假装原话。
-- 读取响应带当前 `revision`，供后续 `wiki_commit` 当作 `baseRevision`。
+**只读记忆浏览页**：搜索、正文、链接/来源、版本链与 diff、lint 结果；只读 RPC。可在侧栏或设置空间的独立入口展示，具体 slot 以当前 DSH 的 slot 能力为准。
 
-### 7.3 `wiki_commit`
+Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更新。UI 文案中英文齐全；所有 slot、监听器与 RPC 注册在 effect 中。
 
-见第 6 节。注册成普通工具，不在插件内维护 enabled 状态。模型工具调用只调用 WikiService；不得从工具里直接写文件或 SQL。
+## 12. 失败、恢复与安全
 
-### 7.4 `wiki_history`
+- 仓库状态机：`uninitialized → needs-auth → ready`、`sync-pending`、`sync-failed`、`unavailable`；每种错误给可操作说明，禁止自动换库。
+- 认证失败或凭据缺失：保留本地仓库并提示需要凭据；不把密码/Token 写日志；远程 URL 显示时遮掉账号段。
+- Git 仓库损坏：拒绝写并报告；不自动 `reset --hard` 或清理用户文件。缓存损坏：删除 `.cache/llm-wiki` 并从 HEAD 重建。
+- 卸载：移除 5 个全局工具、每个 Agent 的 restrict、UI slot、RPC 和监听；不删仓库和状态文件。
 
-按 `pageId` 列出版本链摘要，按游标分页；diff 仅针对相邻修订，返回差异或足够读旧版的修订 ID/句柄。正文读取仍经 `wiki_read`，不把多页全文复制进历史响应。
+## 13. 测试与验收
 
-### 7.5 `wiki_lint`
+- 单元：仓库配置校验、凭据引用；空/已有/非法仓库初始化；页面 frontmatter、链接、别名、幂等/冲突、Git 临时 index/commit/update-ref；绑定解析、工作区继承（含 `null`）、工具过滤算法；FTS 重建。
+- 集成：临时 DSH profile 装载/卸载；没有 ElyH 其它插件时工作；有工具管理插件时其默认关闭/逐项开关不被破坏；两个 Session 绑不同仓库互不干扰；一个 Session 切换仓库从下一 step 生效。
+- Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、远端分叉不 force。
+- UI 验收：设置、凭据不回显、新会话与会话内选择器、只读浏览、事件刷新无轮询。
+- 完整验收按[需求文档第 9 节](REQUIREMENTS.zh.md#9-验收)的 AC-01 至 AC-11；真实记忆库首次接入另需用户授权。
 
-- 结构化部分在 Host 实现；返回固定编码的 findings：`dangling_link`、`missing_source`、`duplicate_alias`、`index_missing`、`index_stale`、`alias_conflict`、`fts_missing` 等。
-- “同主题疑似重复”“语义过时”只能作为需要阅读的提示，禁止工具内自动调用模型后修改正文。记忆 Session 用维护指南阅读候选并自行决定。
-- 只读，不写 audit 之外的状态；输出有页面上限和游标。
+## 14. 实施顺序（不代表另一个架构）
 
-### 7.6 `wiki_request_review`（二期）
-
-输入 `reason`、可选 `pageIds` / `sourceRefs`、可选 `maxBytes`。宿主要检查这些引用可见、预算有界，生成请求 ID 并保存请求行（如果部署有请求表）。调用 Daybreak-Sentinel 的 `registerContextKind` 注册 `llm-wiki.review-requested`，`publish` 的内容只含获准摘要与引用，不夹带完整私密原文。
-
-不要用本插件创建记忆 Session；它由用户在群组中用现成 `session_create` 创建。请求投递只走 Daybreak 的订阅、队列与可见性；无该服务时不注册本工具。未实现前不把 `llm-wiki.review-requested` 说成已经存在。
-
-## 8. 读取、搜索与权限
-
-### 8.1 调用者身份
-
-- 工具执行从真实执行上下文取 `sessionId`、调用 ID 和 preset（可获取多少取多少）；这些不是模型参数。
-- 请求的 `scope_id` 来自服务配置；首版不提供跨域选择。用户或模型说“换一个可见性域”不改配置。
-- 任何按标题/ID 的直接读取、历史、反链与来源读取都在 Host 重新做可见性过滤；搜索在返回前过滤，不先取全文再靠 UI 隐藏。
-
-### 8.2 可见性
-
-首版每个对象只有一个 `scope_id`，并必须来自当前配置。将来支持多域前，不应在当前 schema 上偷偷实现“跨域统一搜索”。无权访问的对象对模型统一表现为不存在（不返回标题、计数和 snippet）；诊断日志也不能带正文。
-
-### 8.3 读取与搜索一致性
-
-读请求在单一 SQLite 读快照中完成，至少保证同一次 `wiki_read` 里 head、链接和来源互相一致。搜索索引可以略滞后于刚提交的修订，但必须记录索引状态；正在重建时不得宣称“确认没有”。提交完成后再发 UI 刷新，不在提交前通知。
-
-## 9. 指南、检查与学习边界
-
-- 维护指南是普通 DSH Skill，目录放扫描根之外作为候选；生效版由宿主按现有 skill 机制发布。插件不实现另一套 skill registry，也不新增模型工具来编辑它。
-- 记忆 Session 在整理任务开始时加载指定指南版本。若 Host 能拿到已加载版本的 digest，则写入 `revisions.guide_version`；拿不到就写空并标记未知，不能由模型参数自称。版本化属于审计信息，不改变正文。
-- 学习 Session 的候选评估属于后续流程；可以读 Wiki、复制到隔离副本跑正例和反例，但不能在候选验收时直接改当前 Wiki。
-- `wiki_lint` 的语义发现只是复核入口；真正的“哪句过时”由爱莉阅读，再由 `wiki_commit` 形成新修订。
-
-## 10. 导入器与运维
-
-导入器是 Host 管理面（独立脚本或受保护 RPC），**不注册为模型工具**。第一步只做清单和报告，第二步才写入新库。
-
-1. 只读遍历指定旧根，记录绝对/相对路径、字节数、mtime、UTF-8 可读性、SHA-256、检测到的 frontmatter/既有来源字段。
-2. 运维配置决定映射：日期日记与 `notes/` 的 Markdown 可作为原样页面（带原始路径、原时间、内容哈希、`import:<runId>` 作者）；带 `source_event_ids` 的 witness 作为来源证据或原样页面，不能自动升格成主题页；`streams.json` 等结构数据默认只列清单，是否导入需单独映射。
-3. 导入以自己的导入键 `(origin, path, sha256)` 去重。正文不改写、不补写、不自动摘要；原始时间能从文件名/metadata 确认就保留，不能确认就记录未知，不猜。
-4. 导入到新 `memoryRoot`，绝不写回 `Data/workspace`；导入前做 SQLite 一致性备份，失败时保留报告和未改的原数据。
-5. 小资料域验收后再考虑更大范围。不要用一次模型请求“整理全部 5,113 个文件”。
-
-其他运维能力：用 SQLite backup API（不是直接复制正在写的 WAL 文件）做一致性快照；检查 `integrity_check`；从权威库重建 FTS 与 catalog。导出 Markdown 可通过 `exports/<exportId>/` 生成当前页面对应文件，只读、可丢弃。
-
-## 11. UI 与生命周期
-
-首版 Web 页只读：
-
-- 搜索框和结果列表；页面正文；链接/反链；来源引用列表；某页版本链与 diff；`wiki_lint` 结果。
-- Client 通过 Connection RPC 调 Host 的查询端点（例如 `llmWiki/search`、`llmWiki/read`、`llmWiki/history`、`llmWiki/lint`；名称最终随宿主约定）。不读取 `memory_root` 的文件或 SQLite。
-- 页面在提交/重建后通过事件或显式刷新更新，不设 setInterval。UI 文案中英 locale 齐全。
-
-生命周期要求：
-
-- `apply` 时等待 DB 和服务就绪，装完工具后返回；注册 `ctx.tools.register`、可选 `relentlessSword.registerToolName`（中文显示名，纯展示）、可选 `daybreakSentinel.registerContextKind` 的返回 dispose 一律交给 `ctx.effect`。
-- `wiki_request_review` 的 kind 只在 Daybreak 服务可用且配置开启时注册；服务晚到时用 `ctx.inject`，不首次检测不到就永久退出。
-- 卸载时停止新调用，等已开始的提交完成，再关闭连接；再挂载从头恢复，旧数据仍在。
-- 不写任何 `SOUL.md` / `USER.md` / `MEMORY.md`，不改旧 standing prompt。
-
-## 12. 测试计划
-
-### 12.1 单元
-
-- 链接解析、别名规范化、路径校验、ID/ULID 生成；
-- 事务：baseline 相等正常提交、任一 stale 全回滚、同键重放返回原结果、同键异指纹拒绝、空操作/非法操作拒绝；
-- 读旧修订、diff、归档与恢复不丢正文；
-- FTS 查询与完整重建；搜索不返回归档/越权页；
-- 来源登记、哈希、权限隔离、不可读时 `SOURCE_UNAVAILABLE`；
-- 在提交的每个步骤注入失败/取消，检查只存在完整旧态或完整新态。
-
-### 12.2 Host 集成与 Client
-
-- 在临时 profile 里真实装载/卸载插件，断言 5 个工具注册和释放、中文显示名有/无编排插件时的回退。
-- 无 Daybreak-Sentinel：核心 5 工具可用，不注册 review 工具，不发私总线。有 Daybreak 时验证 kind 注册、publish 与卸载清理。
-- Client：通过 RPC 渲染搜索/读页/历史/来源/检查；不直接访问文件；不轮询；有中英 locale。
-- 记录模型的搜索结果、错误、冲突提示等快照，不把内部实现词泄漏给模型。
-
-### 12.3 验收
-
-按[需求文档第 11 节](REQUIREMENTS.zh.md#11-验收)的 AC-01 至 AC-10 在临时目录实跑。真实记忆接入不在自动化验收范围内，需另行取得用户授权。
-
-## 13. 实施顺序
-
-| 里程碑 | 可交付 | 通过条件 |
+| 阶段 | 内容 | 出口 |
 |---|---|---|
-| M0 规则与清单 | 数据合同、schema 草案、导入 dry-run 报告 | 原目录未动；能给出文件数、来源数、不可读项、重复/去重报告 |
-| M1 只读骨架 | 只读权威库、FTS、`wiki_search` / `wiki_read` | 小样本能找到页、读正文、读来源；FTS 可重建 |
-| M2 写闭环 | `wiki_commit` / `wiki_history`、幂等、冲突、恢复 | 多页原子提交与 AC-04/05/06 通过；无自动合并 |
-| M3 可维护 | `wiki_lint`、只读浏览页、指南版本记录 | AC-03/07/08/09 通过；UI 只经 RPC |
-| M4 可选回顾 | Daybreak 的 review 工具与事件 | 无该服务时核心不退化；不创建 Session |
+| M0 | 脚手架、状态文件与格式标识、仓库配置模型 | 能创建空仓库、加载状态；不实现功能 |
+| M1 | Git 适配器、空/远程仓库初始化、凭据连接测试 | 多仓库接入、初始 commit、失败状态可读 |
+| M2 | 会话绑定、工作区继承、全局注册 + 会话过滤、5 个工具读写 | 选库→调用闭环；无库不可用；工具管理可共存 |
+| M3 | 搜索缓存重建、lint、只读浏览、自动 push 与同步状态 | AC-05 至 AC-11 通过 |
+| M4 | 体验补齐：错误提示、中英 locale、跨平台凭据覆盖 | 可以发首个公开版本 |
 
-第一轮 `v1` 的目标是 M0–M3 的核心；向量检索、知识图谱、多可见性域、跨机同步、自动摘要都不在首版路径上。真实数据的首次导入必须单独批准并留有可恢复快照。
+## 15. 已知未做（审查基线）
+
+当前只初始化仓库和文档；没有模型工具注册、没有 UI、没有任何仓库存储可运行。`README.md`、`README.en.md` 必须明确标示“规划/尚未实现”，不把设计当成现状。

@@ -1,6 +1,6 @@
 # ElyH 扩展组件架构
 
-> 状态：2026-12-10。本文是 [ElyH 扩展能力架构](../architecture.md) 的组件展开。
+> 状态：2026-12-21。本文是 [ElyH 扩展能力架构](../architecture.md) 的组件展开。
 > 旧的 `capability-core` / `capability-panel` / “主意识插件 / 潜意识插件”设计已归档，不再代表当前实现。
 
 ![ElyH 扩展组件架构](elyh-plugin-architecture.png)
@@ -90,6 +90,13 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 - **职责**：把 Ayla CLI 的 `ayla mcp` 注册给宿主 `mcpManager`（`mcp__ayla__ayla_exec` / `mcp__ayla__ayla_read`），并提供设置页；Python CLI 与插件同仓库、同版本
 - **不是**：Ayla API 客户端；插件不重复实现 CLI 的 REST/WS 客户端
 - **边界**：入站事件依赖 CLI 的 `ayla watch --json`；未提供该入口时只提供 MCP 工具
+
+### `@trisetide/vicissitude-plume`（规划，未实现）
+
+- **职责**：泛用 DSH 多仓库 LLM Wiki：仓库与 Git 凭据配置、会话选库/工作区继承、5 个模型工具、只读浏览页。
+- **不是**：记忆 Session、Session 预设、工具管理插件或 Daybreak-Sentinel 的事件源。
+- **边界**：不依赖任何 ElyH 插件；工具为普通全局工具，按会话绑定控制可用资格，逐项开关交给现有工具管理插件。
+- **当前状态**：仅仓库和设计文档；未实现、未挂载 profile。
 
 ### 第三方扩展
 
@@ -263,7 +270,7 @@ Provider publish
 |---|---|
 | 当前启用 | `relentless-sword`（工具）、`daybreak-sentinel`（上下文）、`flawless-ego`（预设）、profile 第三方包 |
 | 目标能力 | 渠道消息、会话通信、语音媒体、可观测 |
-| 可选能力 | 感知 / 记忆 |
+| 可选能力 | 感知 / 记忆；`vicissitude-plume` 规划中（未实现） |
 | 已归档 | 旧 conscious-mind、subconscious、渠道、语音、直播、归档插件 |
 
 ## 8. 相关图

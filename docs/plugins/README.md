@@ -1,6 +1,6 @@
 # ElyH 插件文档索引
 
-> 状态：2026-12-10。每个 ElyH 插件一份独立文档；开发约束见
+> 状态：2026-12-21。每个 ElyH 插件一份独立文档；开发约束见
 > [插件开发规范](../architecture/elyh-plugin-spec.zh.md)。
 >
 > 本文解决两个问题：
@@ -16,12 +16,13 @@
 | [Flawless-Ego](flawless-ego.zh.md) | `@trisetide/flawless-ego` | 当前启用 | 预设管理 | 无 | 否 |
 | [Hoarding-Calico](hoarding-calico.zh.md) | `@trisetide/hoarding-calico` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
 | [Trickster-Contraption](trickster-contraption.zh.md) | `@trisetide/trickster-contraption` | 已实现（待真实 Ayla 联调） | Ayla CLI 接入：两个 MCP 工具 + 入站事件 + 设置页 + 独立二进制 | Daybreak-Sentinel | 是 |
+| [Vicissitude-Plume](vicissitude-plume.zh.md) | `@trisetide/vicissitude-plume` | 规划（仓库已初始化；未实现、未挂载） | 通用多仓库 LLM Wiki：会话选库、Git+Markdown 原文、5 个模型工具、只读浏览页 | 无 | 不适用 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
-五个插件各自是独立仓库，并以 git submodule 挂在父仓库根目录；包名统一使用 `@trisetide/<name>`，版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内维护。
+这些插件各自是独立仓库，并以 git submodule 挂在父仓库根目录；包名统一使用 `@trisetide/<name>`，版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内维护。`vicissitude-plume` 当前只有设计文档与占位脚手架，尚未实现、未挂载 profile。
 
-“规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。
+“规划”表示只定义了契约，代码尚未实现。不要把规划中的包当作当前运行组件描述。Vicissitude-Plume 是通用 DSH 插件，不接入三层事件模型，不依赖 Daybreak-Sentinel。
 Event-Scripts 不再安装为独立包。
 
 Hoarding-Calico v1 子文档：[需求文档](hoarding-calico-requirements.zh.md)、[开发文档](hoarding-calico-development.zh.md)、[验收文档](hoarding-calico-acceptance.zh.md)。
