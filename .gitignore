@@ -159,6 +159,10 @@ homes/*/ayla-app/
 # session, state database, and the runtime unpacked from the bundled executable.
 homes/*/trickster-contraption/
 
+# Vicissitude-Plume per-session repository bindings and workspace defaults are
+# runtime state owned by each surface home.
+homes/*/vicissitude-plume/
+
 # Remote access state: device keys, server credentials, trusted peers, and the
 # one-shot migration staging copy are secrets belonging to one machine.
 homes/*/ds-harness-remote/
