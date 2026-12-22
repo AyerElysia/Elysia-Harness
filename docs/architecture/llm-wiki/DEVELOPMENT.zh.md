@@ -120,10 +120,11 @@ stateDir/
 
 ### 6.2 凭据模型
 
-`CredentialProfile` 是独立资源：`credentialId`、显示名、类型（HTTPS/SSH）、**可选 `host`（Git 服务器地址，域名或 https URL 归一化为 hostname[:port]；旧数据缺省 null，可编辑补填）**、宿主凭据引用。多个仓库可以引用同一 `credentialId`，也可以各自引用不同条目。
+`CredentialProfile` 是独立资源：`credentialId`、显示名、类型（HTTPS/SSH）、`username`（HTTPS 必填，SSH 可留空）、**可选 `host`（Git 服务器地址，域名或 https URL 归一化为 hostname[:port]；旧数据缺省 null，可编辑补填）**、宿主凭据引用。多个仓库可以引用同一 `credentialId`，也可以各自引用不同条目。
 
 - HTTPS 优先使用系统 Git 凭据助手（Windows Git Credential Manager、macOS Keychain、Linux 上已配置的 GCM/libsecret 等）。设置页为 HTTPS 凭据提供可选 `host` 输入（域名或 URL，如 github.com），显示 host，并允许新增带 host 的凭据后自动请求系统登录、已有 https+host 条目“系统登录”按钮重试。
-- `loginCredential(credentialId)`：校验 credential 为 HTTPS 且 host 非空（否则结构化失败）；在 `stateDir/git-login` 安全 cwd 执行系统配置的 `git credential fill`（用 `GIT_CEILING_DIRECTORIES` 阻断父仓库发现；不加 `-c credential.helper=`，不使用已存 secret 的 askpass；stdin 为 protocol=https、host、可选 username；覆盖 `GIT_TERMINAL_PROMPT=1` 并设 `GCM_INTERACTIVE=always`；120s 超时）。成功后解析输出 username/password（密码只在内存，不记录/不返回/不回显），经 `CredentialService.setSecret` 存入 DSH 凭据服务并必要时补全 username，返回 `{ok, message, code?, snapshot}`；失败/取消/无 helper/超时保留已创建凭据并返回可读失败结果，Client 自动打开通用 Token 教程。
+- HTTPS username：`CredentialService.create/update` 在 `type=https` 时要求非空 `username`（空或纯空白 → `WIKI_INVALID_INPUT`），SSH 可留空；Client 表单标 `required`/`aria-required`、显示“HTTPS 必填；SSH 可留空。”提示并在空用户名时禁用保存。旧 `CredentialMeta` 的 `username=null` 仍可读/显示，但编辑 HTTPS 重新保存时必须补用户名。
+- `loginCredential(credentialId)`：校验 credential 为 HTTPS 且 host 非空（否则结构化失败）；在 `stateDir/git-login` 安全 cwd 执行系统配置的 `git credential fill`（用 `GIT_CEILING_DIRECTORIES` 阻断父仓库发现；不加 `-c credential.helper=`，不使用已存 secret 的 askpass；stdin 为 protocol=https、host、username；覆盖 `GIT_TERMINAL_PROMPT=1` 并设 `GCM_INTERACTIVE=always`；120s 超时）。成功后解析输出 username/password（密码只在内存，不记录/不返回/不回显），经 `CredentialService.setSecret` 存入 DSH 凭据服务并必要时补全 username，返回 `{ok, message, code?, snapshot}`；失败/取消/无 helper/超时保留已创建凭据并返回可读失败结果，Client 自动打开通用 Token 教程。
 - 普通 Git 操作仍设 `GIT_TERMINAL_PROMPT=0` 防止等终端输入；允许凭证助手自己的 GUI。认证失败转为明确状态，由 UI 解释下一步。
 - SSH 使用系统 ssh-agent/已知 key；不能交互时报告需要配置，不把密码写进配置。
 - 设置界面只显示“已配置／未配置”、host 与 secret 状态，不回显访问令牌或密码；日志、错误、仓库配置、remote URL 与快照中都不能出现访问令牌或密码。
