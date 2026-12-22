@@ -101,9 +101,9 @@ Event Adapter 可以是：
 | 产物 | 记忆写入、检索上下文、任务派工 | 未启用 |
 | 服务 | Observation / Batch / Router 存储 | 未启用 |
 | 旧实现 | `subconscious`、`memory` | 归档 / 占位 |
-| 新方案 | `@trisetide/vicissitude-plume`：多个 Git+Markdown 记忆仓库、会话选库、5 个模型工具、只读浏览页 | 规划；仓库已初始化，未实现、未挂载 |
+| 新方案 | `@trisetide/vicissitude-plume`：多个 Git+Markdown 记忆仓库、会话选库、5 个模型工具、只读浏览页 | 已实现（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/崩溃注入未验收）；已加入 Web profile bundles，DSH 重载/重启后生效 |
 
-这部分保留为可选能力域。当前运行时没有挂载任何感知或记忆插件，因此不属于默认工具面。新的 Vicissitude-Plume 方向见[需求文档](architecture/llm-wiki/REQUIREMENTS.zh.md)。
+这部分保留为可选能力域。Vicissitude-Plume 已实现但未自动为任何会话启用：只有会话选中 Wiki 仓库且工具管理放行后，它才提供 5 个 Wiki 工具；未选库的会话看不到它们。见[需求文档](architecture/llm-wiki/REQUIREMENTS.zh.md) 与[插件文档](plugins/vicissitude-plume.zh.md)。
 
 ### E. 可观测
 
@@ -120,9 +120,9 @@ Event Adapter 可以是：
 | 工具面 | 会话级工具启停、静态工具锁定、扩展工具声明、能力面板、模型会话工具查看/修改 | 当前启用 |
 | 上下文 | kind 订阅、持久队列、TTL/dedupe/背压、下一 step 合并注入、事件日志 | 当前启用 |
 | 预设 | 预设组合、工具组、提示词文件、`preset_list` / `preset_create` | 当前启用 |
-| 包 | `@trisetide/relentless-sword`、`@trisetide/daybreak-sentinel`、`@trisetide/flawless-ego`、`@trisetide/hoarding-calico`、`@trisetide/trickster-contraption`、`@trisetide/vicissitude-plume` | 前四个当前启用；Trickster-Contraption 待 Ayla 联调；Vicissitude-Plume 规划，未实现、未挂载 |
+| 包 | `@trisetide/relentless-sword`、`@trisetide/daybreak-sentinel`、`@trisetide/flawless-ego`、`@trisetide/hoarding-calico`、`@trisetide/trickster-contraption`、`@trisetide/vicissitude-plume` | 前四个当前启用；Trickster-Contraption 待 Ayla 联调；Vicissitude-Plume 已实现（自动化测试/构建通过），已加入 Web profile bundles |
 
-已实现的五个包职责分离；另有规划中的 Vicissitude-Plume：
+已实现的六个包职责分离（Vicissitude-Plume 是通用插件，不依赖其它 ElyH 插件）：
 
 ```text
 Relentless-Sword       工具面 / 门禁 / 工具面板 / 会话工具查看与修改
@@ -130,7 +130,7 @@ Daybreak-Sentinel      上下文事件 / 时间 / 自定义事件 / Session 工�
 Flawless-Ego           预设组合 / 预设 UI
 Hoarding-Calico        飞书 / KOOK / QQ(NapCat) 入站与回复
 Trickster-Contraption  Ayla CLI / MCP / 设置页
-Vicissitude-Plume      多仓库 LLM Wiki / 会话选库 / 5 个模型工具（规划）
+Vicissitude-Plume      多仓库 LLM Wiki / 会话选库 / 5 个模型工具 / 只读浏览页
 ```
 
 Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
@@ -144,19 +144,18 @@ Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工�
 @trisetide/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 @trisetide/flawless-ego          预设组合 / preset_list / preset_create / 预设 UI
 @trisetide/hoarding-calico       飞书 / KOOK / QQ(NapCat) 入站与回复
+@trisetide/vicissitude-plume     多仓库 LLM Wiki / 会话选库 / 5 个模型工具 / 只读浏览页
 ```
 
 当前**没有**挂载：
 
 ```text
 Trickster-Contraption（Ayla CLI 联调后挂载）
-Vicissitude-Plume（规划；仓库已初始化，未实现）
 语音 / 直播
-感知 / 记忆
 请求归档 / 请求查看器
 ```
 
-以上能力只在旧归档实现中存在；Vicissitude-Plume 是新设计，尚未实现，不能当作当前运行组件描述。
+Vicissitude-Plume 已实现并加入 Web profile 的 bundle 清单（重载/重启后生效）；它为会话提供可选的多仓库 LLM Wiki 能力，未选库的会话不会获得它的工具。其它未挂载能力只在旧归档实现中存在。
 
 会话群组、Session 工具和会话创建已由 Daybreak Sentinel 实现。
 第三方插件（插件市场、ModSearch、技能中心、远程 UI 等）属于独立扩展，不归 ElyH 核心架构所有。

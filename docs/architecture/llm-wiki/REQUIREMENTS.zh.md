@@ -1,6 +1,6 @@
 # 渡尘之羽（Vicissitude-Plume）插件需求文档
 
-> 状态：2026-12-21，v1.0 需求定稿；**仓库已初始化，功能尚未实现、未挂载**。
+> 状态：2026-12-22，v1.0 需求定稿；**已实现**（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/进程 kill 注入未验收；详见[插件文档](../../plugins/vicissitude-plume.zh.md)）。
 > 关联文档：[LLM Wiki 原始讨论（已被本方案收束）](README.zh.md) · [开发文档](DEVELOPMENT.zh.md) · [插件契约](../../plugins/vicissitude-plume.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
 
 ## 1. 文档目的
@@ -129,7 +129,7 @@
 - **FR-COMMIT-03**：通过临时 Git index／tree／commit 对象与 `update-ref` 的 expected old HEAD 原子切换 HEAD；HEAD 提交成功后才同步工作区和缓存；后二者失败只能标记待修复，不能伪称 commit 失败。
 - **FR-COMMIT-04**：工作区有未提交改动时不覆盖，报脏工作区；提交信息记录作者 Session、幂等键等审计信息；不重写历史、不物理删除旧正文。
 - **FR-INDEX-01**：搜索索引用 SQLite FTS5 存储，可删除后从当前 HEAD 的 Markdown 重建；重建失败或尚未追上 HEAD 时不得声称“没有记忆”。
-- **FR-INDEX-02**：目录、反链、`log.md` 均为派生数据；`log.md` 从 Git 提交历史生成，不是日记。
+- **FR-INDEX-02（v1 实现修正）**：派生数据只物化每仓库 `.cache/llm-wiki/search.sqlite`（`pages` / `page_fts` / `index_meta`）；链接/反链从 HEAD 按需解析，历史由 Git / `wiki_history` 提供。原设计的 `log.md`、`catalog.json` 与 `links` 表在 v1 **未实现**，不得当作已实现能力。
 
 ### 7.7 界面
 

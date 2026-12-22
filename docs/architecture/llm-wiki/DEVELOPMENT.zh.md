@@ -1,6 +1,6 @@
 # 渡尘之羽（Vicissitude-Plume）插件开发文档
 
-> 状态：2026-12-21，v1.0 设计定稿；仓库已初始化，**功能尚未实现**。
+> 状态：2026-12-22，v1.0 设计定稿；**已实现**（Host + Client；自动化测试/构建通过；真实 GUI/远程认证/进程 kill 注入未验收）。
 > 关联：[需求文档](REQUIREMENTS.zh.md) · [插件契约](../../plugins/vicissitude-plume.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
 
 ## 1. 目标与约束
@@ -112,7 +112,7 @@ stateDir/
 初始化／接入流程：
 
 1. **本地路径**：不存在或为空目录 → `git init -b <branch>`；已有仓库 → 检查 HEAD 的 `llm-wiki.json` 和 `wiki/`。
-2. **远程地址**：使用 Git 凭据助手 clone 到本机（或检查已有 clone）。空远程仓库则创建初始结构后首次 push；已有合法 Wiki 则直接登记；有内容但没有合法格式标记的普通仓库 → `WIKI_REPO_NOT_COMPATIBLE`，不写任何文件。
+2. **远程地址（实际实现）**：在 `stateDir/repos/<repoId>` 执行 `git init -b <branch>` + `git remote add origin`，用 `git ls-remote`/`ls-remote --symref` 检查远程并推断默认分支（未指定 branch 时识别 master 等，而非硬编码 main），再 `git fetch origin refs/heads/<branch>:refs/remotes/origin/<branch>` 与 `git checkout -B <branch> refs/remotes/origin/<branch>`（不使用 `git clone`）。空远程仓库则创建初始结构后首次 push；已有合法 Wiki 则直接登记；有内容但没有合法格式标记的普通仓库 → `WIKI_REPO_NOT_COMPATIBLE`，不写任何文件。
 3. 初始化只写 `llm-wiki.json`、`.gitignore`、最小 `wiki/index.md`（合法 frontmatter 与 `kind: index`，正文不是伪造记忆）并生成第一笔 commit。
 4. 登记仓库为“待连接／需要认证／已就绪／同步失败”等明确状态；失败的初始化不留下被当成成功的状态。
 
@@ -182,7 +182,7 @@ sources: [src_...]
 
 ### 8.2 搜索缓存
 
-每个仓库独立一份 `.cache/llm-wiki/search.sqlite`（由 `.gitignore` 忽略）：`page_fts`（FTS5：pageId、path、blob、title、aliases、body）、`links` 与 `index_meta(head, builtAt, status)`。`catalog.json` / `log.md` 同样是派生视图。
+每个仓库独立一份 `.cache/llm-wiki/search.sqlite`（由 `.gitignore` 忽略），实际 schema 只有 `pages`（pageId、path、blob、title、kind、status、aliases、sources、body）、`page_fts`（FTS5 trigram）与 `index_meta(head, built_at, status, pages)`。**v1 未实现** `links` 表、`catalog.json` 与 `log.md`；链接/反链从 HEAD 按需解析，历史由 Git / `wiki_history` 提供，相关需求已如实修正。
 
 - `wiki_commit` 成功并切换 HEAD 后，标 dirty 或更新缓存；下一次 `wiki_search` 必须确认对应 HEAD，必要时重建。
 - 中文用 FTS5 trigram 或等效分词；短词回退到标题/别名匹配。缓存缺失、损坏或 `index_meta.head != HEAD` 时从 HEAD 重建。
@@ -243,7 +243,7 @@ sources: [src_...]
 
 **设置页**（用 `settings.section`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接）；Git 凭据列表（共享条目）；失败状态、待同步与重试。
 
-**会话下拉**：用 `conversation.hero.options` 或等效的新会话区域在新会话页显示；用 `conversation.input.left` / `right` 在已有会话的输入区保留。二者共用同一选择器组件与 Host RPC。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
+**会话下拉（实际实现）**：只注册 `conversation.input.left`；当前 DSH 的 InputBar 在新建会话页和已有会话都渲染该 slot（同时新会话页也会渲染 `conversation.hero.options`，两者都注册会出现重复选择器）。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
 
 **只读记忆浏览页**：搜索、正文、链接/来源、版本链与 diff、lint 结果；只读 RPC。可在侧栏或设置空间的独立入口展示，具体 slot 以当前 DSH 的 slot 能力为准。
 
@@ -274,6 +274,19 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 | M3 | 搜索缓存重建、lint、只读浏览、自动 push 与同步状态 | AC-05 至 AC-11 通过 |
 | M4 | 体验补齐：错误提示、中英 locale、跨平台凭据覆盖 | 可以发首个公开版本 |
 
-## 15. 已知未做（审查基线）
+## 15. 实现状态与已知边界（2026-12-22）
 
-当前只初始化仓库和文档；没有模型工具注册、没有 UI、没有任何仓库存储可运行。`README.md`、`README.en.md` 必须明确标示“规划/尚未实现”，不把设计当成现状。
+已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.0）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与每仓库 `.cache/llm-wiki/search.sqlite` FTS5 缓存重建、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。插件已加入 Web profile 的依赖与 bundle 清单。
+
+实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
+
+- 浏览页/设置页均使用 Settings 的两个 `settings.section`（“Wiki 记忆”“Wiki 浏览”）；会话选择器只注册 `conversation.input.left`（DSH 在新会话页和会话内都渲染它，避免与 hero.options 重复）。
+- 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 由用户通过 Git 添加（`wiki_commit` 只校验/引用）。
+- **FR-INDEX-02 实现修正**：v1 未物化 `log.md`、`catalog.json` 或 `links` 表；链接/反链从 HEAD 按需解析，历史来自 Git / `wiki_history`。
+- 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。
+- 已有合法 Wiki 的 HEAD `.gitignore` 缺少 `.cache/` 且工作区干净时，会自动追加 `.cache/` 并生成只含 `.gitignore` 的提交；脏工作区不改文件，仅用 `.git/info/exclude`。
+- 远程分支自动识别（`ls-remote --symref`，回退 main/master/唯一分支）；push 的 diverged 只匹配真实的 non-fast-forward / fetch-first / remote-ahead 文案。
+- 通过可选 `ctx.inject(['relentlessSword'])` 调用 `registerToolName` 注册 5 个工具中文名（无该插件时不报错）。
+- 测试含真实 DSH ToolsService/AgentLoop starter（testkit）集成与真实 Git 仓库/裸远程 `file://`；**未做**运行中 GUI 的真实浏览器交互验收、真实托管远程认证验收、真实进程 kill 注入与万页级压力测试（recovery 用测试钩子模拟崩溃窗口）。本机 Node 22.20 低于声明引擎并给出 `node:sqlite` ExperimentalWarning（测试仍通过）。
+
+`README.md` / `README.en.md` 已更新为实际可用状态，不再标示“规划/尚未实现”。

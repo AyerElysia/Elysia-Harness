@@ -10,6 +10,7 @@
     "@trisetide/hoarding-calico": "link:../../../../hoarding-calico",
     "@trisetide/relentless-sword": "link:../../../../relentless-sword",
     "@trisetide/trickster-contraption": "link:../../../../trickster-contraption",
+    "@trisetide/vicissitude-plume": "link:../../../../vicissitude-plume",
     "billion-context": "0.1.219",
     "ds-harness-remote": "0.6.11",
     "dshmarket": "1.88.3"
@@ -30,7 +31,8 @@
         "@linxin666/dsh-client-ui-skill-explorer",
         "@trisetide/daybreak-sentinel",
         "@trisetide/trickster-contraption",
-        "ds-harness-remote"
+        "ds-harness-remote",
+        "@trisetide/vicissitude-plume"
       ]
     }
   }

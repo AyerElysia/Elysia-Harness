@@ -12,7 +12,7 @@ flawless-ego/        Agent preset management.
 hoarding-calico/     Feishu / KOOK / QQ(NapCat) inbound messages and replies.
 relentless-sword/     Session tool face and orchestration-mode panel.
 trickster-contraption/ Ayla Cli: DSH plugin, MCP server, and interactive CLI.
-vicissitude-plume/    Multi-repository LLM Wiki memory plugin (planned; repository initialized).
+vicissitude-plume/    Multi-repository LLM Wiki memory plugin (Host + Web client).
 homes/                Two harness homes. web/ and tui/ mount different bundles and
                      keep separate session histories; both read model providers
                      from shared/.
@@ -49,10 +49,10 @@ test and run as one system.
 - **Trickster-Contraption** wraps Ayla Cli as a DSH MCP bridge while also
   shipping the same runtime as an MCP server and an interactive command-line
   tool; it is the suite's Ayla-facing surface.
-- **Vicissitude-Plume** (planned) is a standalone multi-repository LLM Wiki
-  memory plugin: Git + Markdown storage, per-session repository selection, five
-  model tools, and a read-only browser. The repository is initialized but the
-  plugin is not implemented or mounted yet.
+- **Vicissitude-Plume** is a standalone multi-repository LLM Wiki memory
+  plugin: Git + Markdown storage, per-session repository selection, five global
+  model tools, a read-only browser, and a settings page. It is implemented and
+  listed in the Web profile bundles (reload/restart to activate).
 
 A typical suite loop: an inbound IM message is normalized by Hoarding-Calico,
 published and queued by Daybreak-Sentinel, injected into a session assembled
