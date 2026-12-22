@@ -93,7 +93,8 @@ DSH 原生工具位于 Tool Registry 内，但在本架构中只作为**依赖**
 
 ### `@trisetide/vicissitude-plume`（已实现）
 
-- **职责**：泛用 DSH 多仓库 LLM Wiki：仓库与 Git 凭据配置、会话选库/工作区继承、5 个模型工具、只读浏览页。
+- **职责**：泛用 DSH 多仓库 LLM Wiki：仓库与 Git 凭据配置、顶部会话选库/工作区继承、5 个模型工具、侧栏只读浏览页。
+- **界面边界**：会话选择器注册 `conversation.hero.options`（空白新会话，order 35）与 `conversation.session.header.utilities`（已有会话，order 85），不占输入区；Wiki 浏览为 `sidebar.panellist` + `main`（同 id `vicissitude-plume-browser`，sidebar order 32）；Settings 只保留“Wiki 记忆”。不保存固定提交身份（无身份字段/RPC，commit 用仓库自身 Git 配置，push 用所选凭据）。
 - **不是**：记忆 Session、Session 预设、工具管理插件或 Daybreak-Sentinel 的事件源。
 - **边界**：不依赖任何 ElyH 插件；工具为普通全局工具，按会话绑定控制可用资格，逐项开关交给现有工具管理插件。
 - **当前状态**：Host + Web Client 已实现，自动化测试/构建通过（含真实 DSH 工具注册表集成测试）；未做真实 GUI/远程认证/进程 kill 注入验收；已加入 Web profile 的依赖与 bundle 清单（重载后生效）。

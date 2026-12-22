@@ -73,7 +73,7 @@
 | **Elysium/Flawless-Ego** | `@trisetide/flawless-ego` / `flawless-ego` | `flawless-ego/` | 预设管理 |
 | **Elysium/Hoarding-Calico** | `@trisetide/hoarding-calico` / `hoarding-calico` | `hoarding-calico/` | 飞书 / KOOK / QQ(NapCat) 入站与回复 |
 | **Elysium/Trickster-Contraption** | `@trisetide/trickster-contraption` / `trickster-contraption` | `trickster-contraption/` | Ayla CLI 接入 / MCP / 设置页 |
-| **Elysium/Vicissitude-Plume** | `@trisetide/vicissitude-plume` / `vicissitude-plume` | `vicissitude-plume/` | 多仓库 LLM Wiki：会话选库 / 5 个模型工具 / 只读浏览 |
+| **Elysium/Vicissitude-Plume** | `@trisetide/vicissitude-plume` / `vicissitude-plume` | `vicissitude-plume/` | 多仓库 LLM Wiki：顶部会话选库 / 5 个模型工具 / 侧栏只读浏览 |
 
 规则的边界：
 

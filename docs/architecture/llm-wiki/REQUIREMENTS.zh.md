@@ -64,7 +64,7 @@
 
 1. 用户在设置页添加多个 Wiki 仓库。地址可以是本地路径或远程 Git URL；每个仓库可引用同一份或不同的 Git 凭据。
 2. 添加后校验地址：空仓库初始化结构并做第一次 commit（有远程则 push）；已有的合法 Wiki 仓库直接接入；非空且不像 Wiki 的普通 Git 仓库拒绝自动初始化。
-3. 进入新会话页时显示仓库下拉框：初始值为该工作区上次改变过的选择，没有则为“不使用”。也可在此改动；会话创建后同一个下拉框继续保留，可随时改。
+3. 进入空白新会话页时在顶部选项行显示仓库下拉选择器（`conversation.hero.options`）；已有会话在标题栏右侧 utilities 显示同一选择器（`conversation.session.header.utilities`）。初始值为该工作区上次改变过的选择，没有则为“不使用 Wiki”；会话创建后也可在顶部随时改。
 4. 选好仓库后，模型在该会话可使用 5 个 Wiki 工具；未选仓库时这 5 个工具在该会话不可见、不可用。工具管理插件仍可逐项关闭。
 5. 模型用 `wiki_search` 找页，`wiki_read` 读整页和来源，经 `wiki_commit` 一次提交多页变更；`wiki_history` 回看旧版，`wiki_lint` 报告问题。
 6. 提交成功后该仓库有远程且开启自动 push 时推送；推送失败保留已生成的本地 commit，界面显示待同步。
@@ -78,7 +78,7 @@
 - **FR-CRED-01**：Git 凭据是独立条目，可被多个仓库引用，也可为每个仓库配不同凭据。凭据不得写入仓库目录、插件配置或日志。
 - **FR-CRED-02**：实际访问令牌或密码保存到 DSH 凭据服务或系统凭据存储（凭据助手／keychain）；设置界面不回显访问令牌或密码，只显示已配置或未配置。
 - **FR-CRED-03**：远程认证优先使用系统 Git 凭据助手。需要有跨平台的界面兜底：系统不能弹窗或无凭据助手时，设置页能收集/保存凭据并测试连接；Git 子进程不能卡在 stdin/终端等待。
-- **FR-CRED-04**：提交身份（`user.name`、`user.email`）可配置；与远程登录凭据分开。
+- **FR-CRED-04**：不保存插件级 Git 提交身份（无身份字段、设置 UI 或 RPC）；提交作者/提交者使用仓库自身 Git 配置（`user.name`、`user.email`），push 仍使用所选 Git 凭据；遗留 `git-identity.json` 忽略且不改写。
 - **FR-REPO-03**：删除一个仓库配置时，已绑定该仓库的 Session 显示“仓库不可用”，不得自动切到别的仓库；现有本地 Git 仓库文件不删除。
 - **FR-REPO-04**：查看仓库时显示关键状态：是否初始化成功、当前分支、是否有未提交改动、待 push 提交数、最近错误。
 
@@ -133,10 +133,10 @@
 
 ### 7.7 界面
 
-- **FR-UI-01**：设置页有“Wiki 仓库”和“Git 凭据”两个管理区域，支持添加、编辑、删除、测试连接和查看同步状态。
-- **FR-UI-02**：新建会话页有仓库下拉选择器，会话内也保留同一个选择器；选项包含“不使用”和各仓库名称。选择须即时反映到会话绑定与工作区最近选择。
-- **FR-UI-03**：v1 提供只读的记忆浏览页：搜索、读页、链接/来源、版本历史和 diff、lint 结果。不提供直接编辑 MD 的 UI。
-- **FR-UI-04**：Client 只通过 Connection RPC 访问 Host，不直接访问仓库文件或缓存，不轮询；所有界面文案有中英文 locale，采用 DSH 现有 UI 规则。
+- **FR-UI-01**：仅一个 Settings section（“Wiki 记忆”）含“Wiki 仓库”和“Git 凭据”两个管理区域，支持添加、编辑、删除、测试连接和查看同步状态；保存仓库按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与 aria 状态。
+- **FR-UI-02**：空白新会话页顶部选项行（`conversation.hero.options`，order 35）与已有会话标题栏右侧 utilities（`conversation.session.header.utilities`，order 85）互补显示同一个 compact 图标+文字+下拉 `Menu` 选择器；不注册 `conversation.input.left`。默认“不使用 Wiki”，选项包含 noRepo 和各仓库名称、状态/不可用项；选择须即时反映到会话绑定与工作区最近选择。
+- **FR-UI-03**：v1 提供只读的记忆浏览页，注册为左侧栏 main panel（`sidebar.panellist` + `main`，同 id `vicissitude-plume-browser`，sidebar order 32），不是 Settings section。桌面两栏（左侧可滚动/粘性页面与搜索结果列表、右侧阅读详情），窄屏单列；正文安全 Markdown 渲染（共享 `MarkdownText`），元数据/差异/lint 折叠；首次进入/切换仓库自动加载，选中页面有 loading 且旧响应不覆盖新选择；搜索 Enter/按钮、无 query 回页面、含归档刷新；保留旧 revision、续读、历史分页、link/backlink/source 跳转与 lint。不提供直接编辑 MD 的 UI。
+- **FR-UI-04**：Client 只通过 Connection RPC 访问 Host，不直接访问仓库文件或缓存，不轮询；所有界面文案有中英文 locale，采用 DSH 现有 UI 规则；加载/错误/空状态可读可操作，使用 role=status/aria-live/aria-busy 与可访问名称。
 
 ### 7.8 生命周期与依赖
 
@@ -163,7 +163,7 @@
 - **AC-06 版本与冲突**：同一页修订出新版后旧版仍可读；旧版全文可通过 Git 找回；并发提交基于旧 `baseRevision` 时第二个整批失败，无新 commit。
 - **AC-07 幂等与崩溃**：同幂等键重试只生成一个 commit；在提交前、中、后终止进程，HEAD 只可能是完整旧态或完整新态。
 - **AC-08 自动 push**：有远程的仓库提交成功后自动 push；人为制造 push 失败时本地 commit 保留，界面显示待同步，重试可恢复。
-- **AC-09 只读浏览**：浏览页可看搜索、正文、来源、历史 diff 和 lint；不直接读 Git/缓存，不轮询。
+- **AC-09 只读浏览**：从左侧栏打开 main 浏览页可自动加载页面并看搜索、Markdown 正文、来源、历史 diff 和 lint；不直接读 Git/缓存，不轮询。
 - **AC-10 可卸载与独立运行**：卸载后无残留工具/限制/监听器/UI；没有 ElyH 其它插件时，上述能力仍成立。
 - **AC-11 缓存重建**：删掉 `.cache/llm-wiki/` 后搜索仍能从 Markdown 重建；Git 历史与正文不受影响。
 

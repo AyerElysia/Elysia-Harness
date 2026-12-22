@@ -101,7 +101,7 @@ Event Adapter 可以是：
 | 产物 | 记忆写入、检索上下文、任务派工 | 未启用 |
 | 服务 | Observation / Batch / Router 存储 | 未启用 |
 | 旧实现 | `subconscious`、`memory` | 归档 / 占位 |
-| 新方案 | `@trisetide/vicissitude-plume`：多个 Git+Markdown 记忆仓库、会话选库、5 个模型工具、只读浏览页 | 已实现（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/崩溃注入未验收）；已加入 Web profile bundles，DSH 重载/重启后生效 |
+| 新方案 | `@trisetide/vicissitude-plume`：多个 Git+Markdown 记忆仓库、顶部会话选库、5 个模型工具、侧栏只读浏览页 | 已实现（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/崩溃注入未验收）；已加入 Web profile bundles，DSH 重载/重启后生效 |
 
 这部分保留为可选能力域。Vicissitude-Plume 已实现但未自动为任何会话启用：只有会话选中 Wiki 仓库且工具管理放行后，它才提供 5 个 Wiki 工具；未选库的会话看不到它们。见[需求文档](architecture/llm-wiki/REQUIREMENTS.zh.md) 与[插件文档](plugins/vicissitude-plume.zh.md)。
 
@@ -130,7 +130,7 @@ Daybreak-Sentinel      上下文事件 / 时间 / 自定义事件 / Session 工�
 Flawless-Ego           预设组合 / 预设 UI
 Hoarding-Calico        飞书 / KOOK / QQ(NapCat) 入站与回复
 Trickster-Contraption  Ayla CLI / MCP / 设置页
-Vicissitude-Plume      多仓库 LLM Wiki / 会话选库 / 5 个模型工具 / 只读浏览页
+Vicissitude-Plume      多仓库 LLM Wiki / 顶部会话选库 / 5 个模型工具 / 侧栏只读浏览页
 ```
 
 Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工具编辑模式，也不拥有健康统计。渠道源在它挂载时可以选择 managed，否则独立运行；manage 开关不会在没有管理插件时出现。Event-Scripts 和 Session-Communication 已合并进 Daybreak Sentinel，不再是独立插件；Daybreak Sentinel 还拥有会话群组和会话创建。没有“主意识插件”。
@@ -144,7 +144,7 @@ Daybreak Sentinel 是上下文事件平台，独立于 Relentless-Sword 的工�
 @trisetide/daybreak-sentinel     上下文事件 / 时间 / 自定义事件 / Session 工具 / 会话群组
 @trisetide/flawless-ego          预设组合 / preset_list / preset_create / 预设 UI
 @trisetide/hoarding-calico       飞书 / KOOK / QQ(NapCat) 入站与回复
-@trisetide/vicissitude-plume     多仓库 LLM Wiki / 会话选库 / 5 个模型工具 / 只读浏览页
+@trisetide/vicissitude-plume     多仓库 LLM Wiki / 顶部会话选库 / 5 个模型工具 / 侧栏只读浏览页
 ```
 
 当前**没有**挂载：

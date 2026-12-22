@@ -47,31 +47,18 @@ vicissitude-plume/
   cordis.patch.yml
   README.md / README.en.md
   tsconfig*.json / tsdown.config.ts / vitest.config.ts
-  build/harness/...          # 有 dsh.client 时的客户端打包预设
+  build/                     # 随包的 DSH Client closure-factory 打包预设
   src/
     index.ts                 # name / inject / Config / apply
-    config.ts / errors.ts
-    repo/
-      registry.ts            # repos.json 读写与仓库校验
-      git.ts                 # Git 子进程适配、超时、取消、状态
-      init.ts                # 空仓库/远程初始化与格式校验
-      sync.ts                # auto push、状态、重试
-      credentials.ts         # 凭据引用与认证适配
-    session/
-      bindings.ts            # sessionId → repoId|null
-      workspace-defaults.ts  # workspace → 最近选择
-      tool-gate.ts           # 对五个全局工具的按会话可用性过滤
-    wiki/
-      service.ts
-      pages.ts               # frontmatter、旧版、pageId、别名
-      commit.ts              # 临时 index/tree/commit-tree/update-ref
-      history.ts / sources.ts / links.ts / lint.ts
-      search.ts              # 每仓库 .cache/llm-wiki/search.sqlite
+    errors.ts  types.ts  state.ts  service.ts  tools.ts
+    repo/                    # manager, init, git, gitRepo, exec, credentials, reconcile
+    session/                 # locator, bindings, tool-gate
+    wiki/                     # pages, snapshot, search, service, commit
     client/
-      index.ts / api.ts / SettingsPage.tsx / WikiBrowserPage.tsx / RepoPicker.tsx
-      locales.ts / *.module.css
+      index.ts / api.ts / locales.ts / RepoPicker.tsx / WikiIcon.tsx
+      SettingsPage.tsx / WikiBrowserPage.tsx
   tests/
-    host/ · repo/ · session/ · client/ · acceptance/
+    host · repo · wiki · session · recovery · integration · protocol · client · client-ui
 ```
 
 所有工具、作用域过滤、监听器、Slot、RPC 都在 `ctx.effect` 内注册并释放。`apply()` 不阻塞在首次网络或 Git 操作上；耗时操作由服务状态和 UI 异步刷新。
@@ -91,6 +78,8 @@ stateDir/
 仓库配置至少包含 `repoId`、`name`、`location`、`branch`、`credentialRef?`、`autoPush`、格式版本。远程地址中的账号信息在日志/界面显示前必须脱敏。访问令牌或密码通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
 
 `cordis.patch.yml` 只负责挂一个 bundle row 并传入 `stateDir: !!js dshHomePath('vicissitude-plume')`；不把动态仓库列表写成加载期配置。启动时读取状态文件，按版本校验并容忍旧格式迁移。
+
+插件不再保存固定 Git 提交身份：状态文件不读写 `git-identity.json`（遗留文件忽略、不改写），也没有身份字段或 RPC；`git-identity.json` 如由旧版本遗留不视为配置。
 
 ## 5. 仓库格式与初始化
 
@@ -127,7 +116,7 @@ stateDir/
 - 读取从 HEAD 的 Git 对象；写入经临时 index，`hash-object -w` → 新 tree → commit 对象 → `update-ref` 的 expected-old CAS。只切换引用后才同步工作区。
 - 提交后同步：若配置了远程且 `autoPush`（有远程时默认 true），按顺序 push。push 失败/远程不可达/认证失败不回滚 commit，不清掉提交；只把 `sync` 状态标为 pending 并显示 `commitsAhead` 与可重试错误。
 - 远程非快进或分支分叉时停止，不自动 pull/merge/rebase，不 force push。保留本地提交和状态；由用户处理。
-- Git 的作者身份来自可配置的提交身份；真实调用 Session 写入 commit trailer `Actor-Session:`；幂等键也写 trailer，用于重试找回同一 commit。
+- Git 提交的作者/提交者来自仓库自身的 Git 配置（`user.name` / `user.email`，不再由插件注入固定身份或环境覆盖）；真实调用 Session 写入 commit trailer `Actor-Session:`；幂等键也写 trailer，用于重试找回同一 commit。
 
 ### 6.2 凭据模型
 
@@ -243,11 +232,11 @@ sources: [src_...]
 
 ## 11. UI 与 RPC
 
-**设置页**（用 `settings.section`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接）；Git 凭据列表（共享条目）；失败状态、待同步与重试。
+**设置页**（`settings.section`，id `vicissitude-plume`，order 70，label `navMemory`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接），保存按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与状态提示；Git 凭据列表（共享条目）与通用托管平台获取 Token 教程弹窗；失败状态、待同步与重试。Settings 不再有“Wiki 浏览”section，也不再有 Git 提交身份区块。
 
-**会话下拉（实际实现）**：只注册 `conversation.input.left`；当前 DSH 的 InputBar 在新建会话页和已有会话都渲染该 slot（同时新会话页也会渲染 `conversation.hero.options`，两者都注册会出现重复选择器）。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
+**顶部会话选择器（实际实现）**：空白新会话页注册 `conversation.hero.options`（id `vicissitude-plume-repo-picker-hero`，order 35），已有会话标题栏右侧注册 `conversation.session.header.utilities`（id `vicissitude-plume-repo-picker-header`，order 85，位于 Daybreak-Sentinel 群组选择器 order 90 左侧）。DSH 的 `ConversationHeader` 在 blank/`hideChrome` 时不渲染 header utilities，而 `ConversationContent` 只在 blank hero 且有 `sessionId` 时渲染 `conversation.hero.options`，因此两处互补且一个会话只显示一个选择器；不再注册 `conversation.input.left`。两处渲染同一 compact 的图标+文字+下拉 `Menu`（共享 `@deepseek-ai/dsh-client-ui-primitives`：anchor/items/selectedId/onSelect/onClose/portal/compact/minWidthFromAnchor），按钮带 title/aria-label/aria-haspopup/aria-expanded、busy 禁用；默认文案 `noRepo`（不使用 Wiki），菜单含 noRepo、仓库名称与状态/不可用项，失败显示重试。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
 
-**只读记忆浏览页**：搜索、正文、链接/来源、版本链与 diff、lint 结果；只读 RPC。可在侧栏或设置空间的独立入口展示，具体 slot 以当前 DSH 的 slot 能力为准。
+**只读记忆浏览页（左侧栏 main panel）**：`sidebar.panellist`（id `vicissitude-plume-browser`，order 32，label `navBrowser`，`WikiIcon` 接收 size）与 `main`（同 key）注册，不再作为 `settings.section`。全宽/全高 main 页面，桌面两栏（左侧可滚动/粘性页面与搜索结果列表，右侧阅读区），窄屏单列；首次进入/切换仓库自动加载页面并带 Abort/request id 竞态处理，选中页面显示加载态且旧响应不覆盖新选择；正文用共享 `MarkdownText` 安全渲染，技术元数据/差异折叠，lint 放次要折叠区；搜索 Enter/按钮、空 query 回页面列表、含归档 toggle 刷新当前列表/结果；保留旧 revision、续读与历史分页、link/backlink/source 跳转和 lint 结果；只读 RPC。
 
 Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更新。UI 文案中英文齐全；所有 slot、监听器与 RPC 注册在 effect 中。
 
@@ -263,7 +252,7 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 - 单元：仓库配置校验、凭据引用；空/已有/非法仓库初始化；页面 frontmatter、链接、别名、幂等/冲突、Git 临时 index/commit/update-ref；绑定解析、工作区继承（含 `null`）、工具过滤算法；FTS 重建。
 - 集成：临时 DSH profile 装载/卸载；没有 ElyH 其它插件时工作；有工具管理插件时其默认关闭/逐项开关不被破坏；两个 Session 绑不同仓库互不干扰；一个 Session 切换仓库从下一 step 生效。
 - Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、远端分叉不 force。
-- UI 验收：设置、凭据不回显、新会话与会话内选择器、只读浏览、事件刷新无轮询。
+- UI 验收：设置、凭据不回显、新会话与会话顶部选择器、侧栏只读浏览（两栏/自动加载/搜索/竞态/无障碍）、事件刷新无轮询。
 - 完整验收按[需求文档第 9 节](REQUIREMENTS.zh.md#9-验收)的 AC-01 至 AC-11；真实记忆库首次接入另需用户授权。
 
 ## 14. 实施顺序（不代表另一个架构）
@@ -282,7 +271,8 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
 
-- 浏览页/设置页均使用 Settings 的两个 `settings.section`（“Wiki 记忆”“Wiki 浏览”）；会话选择器只注册 `conversation.input.left`（DSH 在新会话页和会话内都渲染它，避免与 hero.options 重复）。
+- UI 槽位：设置页仅保留 `settings.section` id `vicissitude-plume`（order 70，“Wiki 记忆”）；顶部会话选择器注册 `conversation.hero.options`（order 35）与 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读浏览页注册 `sidebar.panellist` 与 `main`（同 id `vicissitude-plume-browser`，sidebar order 32），不再放在 Settings。
+- 提交身份：不保存插件级 Git 提交身份（无身份字段/RPC/设置 UI）；commit 使用仓库自身 Git 配置，push 仍使用所选凭据；遗留 `git-identity.json` 忽略且不改写。
 - 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 由用户通过 Git 添加（`wiki_commit` 只校验/引用）。
 - **FR-INDEX-02 实现修正**：v1 未物化 `log.md`、`catalog.json` 或 `links` 表；链接/反链从 HEAD 按需解析，历史来自 Git / `wiki_history`。
 - 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。

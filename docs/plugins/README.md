@@ -16,11 +16,13 @@
 | [Flawless-Ego](flawless-ego.zh.md) | `@trisetide/flawless-ego` | 当前启用 | 预设管理 | 无 | 否 |
 | [Hoarding-Calico](hoarding-calico.zh.md) | `@trisetide/hoarding-calico` | 已实现（本地验收通过；真实连接不要求） | QQ / KOOK / 飞书入站 + 统一回复工具 | Daybreak-Sentinel | 是 |
 | [Trickster-Contraption](trickster-contraption.zh.md) | `@trisetide/trickster-contraption` | 已实现（待真实 Ayla 联调） | Ayla CLI 接入：两个 MCP 工具 + 入站事件 + 设置页 + 独立二进制 | Daybreak-Sentinel | 是 |
-| [Vicissitude-Plume](vicissitude-plume.zh.md) | `@trisetide/vicissitude-plume` | 已实现（自动化测试/构建通过；真实 GUI 未验收；已加入 Web profile bundles） | 通用多仓库 LLM Wiki：会话选库、Git+Markdown 原文、5 个模型工具、只读浏览页 | 无 | 不适用 |
+| [Vicissitude-Plume](vicissitude-plume.zh.md) | `@trisetide/vicissitude-plume` | 已实现（自动化测试/构建通过；真实 GUI 未验收；已加入 Web profile bundles） | 通用多仓库 LLM Wiki：顶部会话选库、Git+Markdown 原文、5 个模型工具、侧栏只读浏览页 | 无 | 不适用 |
 | [Session-Communication](session-communication.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | session 工具 + turn 订阅 + 会话创建 | 不适用 | 否 |
 | [Event-Scripts](event-scripts.zh.md) | 已合并 | 已合并进 Daybreak-Sentinel | Agent 自定义事件脚本 / 触发条件 | 不适用 | 否 |
 
 这些插件各自是独立仓库，并以 git submodule 挂在父仓库根目录；包名统一使用 `@trisetide/<name>`，版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内维护。`vicissitude-plume` 已实现 Host + Client，并加入 Web profile 的依赖与 `dsh.profile.bundles`（DSH 重载/重启后生效）。
+
+Vicissitude-Plume 的会话选库在顶部：空白新会话的 `conversation.hero.options`（order 35）与已有会话的 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读 Wiki 浏览是左侧栏 main panel（`sidebar.panellist` + `main`，同 id `vicissitude-plume-browser`，sidebar order 32），Settings 只保留“Wiki 记忆”。插件不保存固定 Git 提交身份，提交使用仓库自身 Git 配置，push 使用所选凭据。
 
 状态“已实现”表示代码、测试与构建位于插件子模块内；“当前启用”还需该 profile 已挂载并在运行的 DSH 中加载。Vicissitude-Plume 是通用 DSH 插件，不接入三层事件模型，不依赖 Daybreak-Sentinel。
 Event-Scripts 不再安装为独立包。

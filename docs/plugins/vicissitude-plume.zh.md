@@ -12,7 +12,7 @@
 | 插件 id | `vicissitude-plume` |
 | 目录 | `vicissitude-plume/`（ElyH 根目录下的独立 git 子模块） |
 | 仓库 | `https://github.com/TriSeTide/dsh-vicissitude-plume` |
-| 角色 | 泛用 DSH 多仓库 LLM Wiki：仓库配置、会话选库、5 个模型工具、只读浏览页、设置页 |
+| 角色 | 泛用 DSH 多仓库 LLM Wiki：仓库配置、顶部会话选库、5 个模型工具、侧栏只读浏览页、设置页 |
 | DSH 兼容 | `^0.3.0-rc.4` / Node `^24.22.3 || >=26.13.1` |
 | 当前状态 | 已实现（v0.2.0；Host 服务 + Web Client；已加入 Web profile bundles） |
 
@@ -25,7 +25,7 @@
 - 管理多个 Wiki 仓库配置；为每个仓库引用共享或独立的 Git 凭据（HTTPS 访问令牌或密码保存在 DSH credentials；SSH 委托 ssh-agent）。
 - 校验并初始化空仓库；已存在的合法 Wiki 仓库直接接入；非空普通目录或普通 Git 仓库拒绝自动初始化。
 - 记录 `sessionId → repoId | null`，并保存每个工作区最近一次改变过的选择供新会话继承。
-- 提供会话级选择下拉（只注册 `conversation.input.left`：当前 DSH 在新建会话页和已有会话的输入区都渲染它；不再注册 `conversation.hero.options`，避免新会话页出现两份选择器），以及 Settings 中的“Wiki 记忆”和“Wiki 浏览”两个 section。
+- 在会话顶部提供 compact 的仓库下拉选择器：空白新会话页注册 `conversation.hero.options`（order 35），已有会话标题栏右侧注册 `conversation.session.header.utilities`（order 85，位于群组选择器 order 90 左侧）；不注册 `conversation.input.left`。界面用 Wiki 书本图标 + 当前仓库文字 + chevron 的 `Menu` 下拉，默认“不使用 Wiki”，菜单列出不使用项、仓库名称/状态和不可用项，失败可重试。Settings 仅保留“Wiki 记忆”一个 section；只读浏览页移到左侧栏 main panel（`sidebar.panellist` + `main`，id `vicissitude-plume-browser`，sidebar order 32）。
 - 注册 `wiki_search`、`wiki_read`、`wiki_commit`、`wiki_history`、`wiki_lint` 五个普通全局工具；按会话是否选库控制本插件这一层可用性。
 - 以 Git + Markdown 为权威原文/版本，每个仓库独立的 `.cache/llm-wiki/search.sqlite` 为派生搜索缓存（SQLite FTS5 trigram，使用内置 `node:sqlite`）。
 - 提交成功后按仓库设置自动非强制 push；push 失败保留本地 commit 并显示待同步；远程分叉时停止并标记 diverged。
@@ -52,8 +52,8 @@ vicissitude-plume/
     repo/                   # manager, init, git, gitRepo, exec, credentials
     session/                # locator, bindings, tool-gate
     wiki/                   # pages, snapshot, search, service, commit
-    client/                 # index, api, locales, RepoPicker, SettingsPage, WikiBrowserPage
-  tests/                    # host, repo, wiki, session, client spec（真实 Git/状态/Cordis）
+    client/                 # index, api, locales, RepoPicker, WikiIcon, SettingsPage, WikiBrowserPage
+  tests/                    # host, repo, wiki, recovery, session, integration, client/client-ui/protocol spec（真实 Git/状态/Cordis + jsdom）
 ```
 
 Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DSH Client 预设打包到 `lib/client.js`（browser closure factory，由 DSH roster 自动加载）。
@@ -65,7 +65,7 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - `session/created`：为新会话创建初始绑定（继承工作区默认）；
 - `agent/created` / `agent/disposed`：维护每个 live Agent 的会话级 `tools.restrict({ deny: [五个 wiki 工具] })`，绑定为 null 时安装，选库后释放，卸载/销毁时释放；
 - `agent/pre-step`：在步骤开始捕获当前绑定到该步骤的 pin；模型工具调用与页面切换只读此处 pin（无 toolStep 的直接调用回退到当前绑定），因此选库变更从下一步生效；
-- UI RPC（选择仓库、添加/编辑仓库等）由 Connection RPC 触发；界面用 `settings.section` 与 `conversation.input.left` slot 呈现；
+- UI RPC（选择仓库、添加/编辑仓库等）由 Connection RPC 触发；界面用 `settings.section`（仅 “Wiki 记忆”）、`main` + `sidebar.panellist`（Wiki 浏览）、`conversation.hero.options` 与 `conversation.session.header.utilities`（顶部选库）呈现；
 - Client 侧同源刷新事件（window event + BroadcastChannel）用于本插件写入后互相唤醒；不使用定时器、不轮询。
 
 ## 5. 工具与 RPC
@@ -84,7 +84,6 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 - `state`、`addRepo`、`updateRepo`、`deleteRepo`、`retrySync`、`repairRepo`（安全重试待修复状态）、`testConnection`、`testRepo`；
 - `addCredential`、`updateCredential`、`setCredentialSecret`、`clearCredentialSecret`、`deleteCredential`；
-- `setIdentity`；
 - `getSessionRepo`、`setSessionRepo`；
 - `browse`、`browserSearch`、`browserRead`、`browserHistory`、`browserLint`（只读浏览页使用）。
 
@@ -94,11 +93,12 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 ## 7. 状态与持久化
 
-- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username，无访问令牌或密码）、`session-bindings.json`、`workspace-defaults.json`、`git-identity.json`。写文件使用临时文件+rename，串行队列互斥。
+- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username，无访问令牌或密码）、`session-bindings.json`、`workspace-defaults.json`。写文件使用临时文件+rename，串行队列互斥。插件不再保存固定提交身份；遗留 `git-identity.json` 不读取、不改写。
 - 每个 Wiki 仓库：`llm-wiki.json`、`.gitignore`、`wiki/**.md`、`sources/`、`raw/`、`.git/`；搜索缓存位于被忽略的 `.cache/llm-wiki/search.sqlite`。
 - 访问令牌与密码：只通过 `ctx.credentials.modifyRecord()` 写入 scope `vicissitude-plume` 的 grant record；HTTPS 通过仅在子进程环境里的随机 helper 读取，不写任何文件。SSH 不存密码（使用系统 ssh-agent）。
 - 远程仓库在本机 `stateDir/repos/<repoId>` 用 `git init` + `git remote add origin` + `ls-remote`/`fetch`/`checkout -B` 接入（不是 `git clone`）；本地仓库直接指向原路径。删除仓库配置不删除仓库文件或 clone。
 - 额外审计 trailer：`Actor-Session:`、`Idempotency-Key:`、`Request-Fingerprint:`（sha256，用于同键异请求检测）。
+ - 提交身份：没有插件级身份字段、设置 UI 或 RPC；commit 的作者/提交者使用各仓库自身的 Git 配置（`user.name` / `user.email`），不注入固定身份覆盖；push 仍使用所选 Git 凭据。
 
 ## 8. 权限、隐私、安全
 
@@ -118,15 +118,17 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 `pnpm test`（vitest，真实 Git 临时仓库/裸远程仓库/真实状态文件/Cordis Context；`@deepseek-ai/dsh-agent-loop-testkit` 挂载真实 DSH ToolsService/AgentLoop）：
 
-- `tests/repo.spec.ts`：本地空目录初始化、已有合法 Wiki 接入、非空普通目录与非空普通 Git 仓库拒绝且不改动、空远程初始化+首次 push、合法远程接入、非 Wiki 远程拒绝、共享/独立凭据不落盘、自动 push 成功、push 失败保留本地 commit 并重试、远程分叉不 force。
+- `tests/repo.spec.ts`：本地空目录初始化、已有合法 Wiki 接入、非空普通目录与非空普通 Git 仓库拒绝且不改动、空远程初始化+首次 push、合法远程接入、非 Wiki 远程拒绝、共享/独立凭据不落盘、自动 push 成功、push 失败保留本地 commit 并重试、远程分叉不 force、`stateDir` 位于父 Git 工作树时的远程/本地初始化、首次 push 被拒保留仓库并标记待同步、提交使用仓库 Git 配置且忽略 legacy `git-identity.json`。
 - `tests/wiki.spec.ts`：批量提交与临时链接/trailer、幂等重放与同键异指纹拒绝、旧 `baseRevision` 整批拒绝、旧版可读、历史、归档/恢复、空操作/非法链接/别名冲突/缺来源/路径逃逸/同页重复等失败零提交、脏工作区拒绝、FTS 缓存删除/损坏重建、短查询回退、来源与原文快照读取与缺来源 lint、lint 不改正文。
 - `tests/session.spec.ts`：工作区继承（含 null）、路径回退（workspaceRegistry 缺失）、重启恢复、工具门控 restrict/release、步骤 pin、RPC 服务层选择/调用/删除后不可用。
-- `tests/host.spec.ts`：在真实 DSH `ToolsService`（testkit 依赖）中挂载/卸载两轮，恰好注册 5 个工具且释放干净。
+- `tests/host.spec.ts`：在真实 DSH `ToolsService`（testkit 依赖）中挂载/卸载两轮，恰好注册 5 个工具且释放干净；快照、服务和 manager 不暴露固定提交身份。
 - `tests/integration.spec.ts`：真实 DSH ToolsService/AgentLoop：预存在会话在选择 A 后不受影响、新会话继承 workspace 默认、外部 `tools.restrict` 与我们的门控交集、通过 `ctx.tools.execute` 真正执行全部 5 个工具；可选 `relentlessSword.registerToolName` 中文名注册与释放。
 - `tests/recovery.spec.ts`：update-ref 前/后崩溃（pending 对）恢复、dirty-check→checkout 竞态下用户编辑不被覆盖、recovery 标记 + 用户编辑时拒绝提交并保留文件、手动还原后安全恢复、update-ref CAS 冲突（外部 HEAD 移动）。
-- `tests/client.spec.ts`：RPC endpoint/args 映射、错误码透传、snapshot 归一化、中英 locale 键一致、RepoPicker/SettingsPage/WikiBrowserPage 服务端渲染冒烟。
+- `tests/client.spec.ts`：RPC endpoint/args 映射、错误码透传、snapshot 归一化、中英 locale 键一致、服务端渲染冒烟、槽位注册断言（`conversation.hero.options` + `conversation.session.header.utilities`、无 `conversation.input.left`、仅一个 `settings.section`、`main` 与 `sidebar.panellist` 同 id `vicissitude-plume-browser`）。
+- `tests/protocol.spec.ts`：用真实 `createWebConnectionRpc` 解析 Gateway 形响应，验证 `RemoteError.details` 为对象、错误码与 message 到达 client API，缺 details 时仍复现旧协议错误。
+- `tests/client-ui.spec.ts`：jsdom 交互测试：无条件凭据 Token 教程弹窗/自动打开/焦点陷阱/Esc/重开；仓库保存 pending 的 aria-busy、加载文案、spinner 与状态提示、成功关闭、失败恢复并保留输入；顶部 RepoPicker 菜单按钮默认“不使用 Wiki”、菜单项/状态、切换与失败重试；Wiki 浏览页 main 两栏布局、Markdown 渲染、自动加载、旧响应不覆盖新选择、搜索提交与含归档刷新/清空回页面。
 
-**已知验证边界**：未在运行中的 DSH Web GUI 内做真实浏览器交互验收（只做了 Cordis/真实 DSH 工具注册表挂载、Client bundle 构建与服务端渲染 smoke）；真实远程（网络托管）认证只验证了本地裸仓库 `file://` 路径；未对 1 万页规模做压力测试；崩溃测试是在进程内用测试钩子模拟（不是真实 kill 进程），但覆盖了 update-ref 前/后状态。打开中的“Wiki 浏览”页在模型提交后不会收到 Host 主动推送（无轮询），需焦点刷新/手动刷新/切换页面重新读取。
+**已知验证边界**：未在运行中的 DSH Web GUI 内做真实浏览器交互验收（只做了 Cordis/真实 DSH 工具注册表挂载、Client bundle 构建、服务端渲染 smoke 与 jsdom 交互测试）；真实远程（网络托管）认证只验证了本地裸仓库 `file://` 路径；未对 1 万页规模做压力测试；崩溃测试是在进程内用测试钩子模拟（不是真实 kill 进程），但覆盖了 update-ref 前/后状态。打开中的“Wiki 浏览”页在模型提交后不会收到 Host 主动推送（无轮询），需焦点刷新/手动刷新/切换页面重新读取。
 
 ## 11. 边界与迁移
 
@@ -134,7 +136,10 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 **实现偏差 / 限制（明确列出）**：
 
-- 浏览页与设置页都放在 Settings 的两个独立 `settings.section`（“Wiki 记忆”与“Wiki 浏览”），未另加侧栏入口。
+- 设置页只保留 `settings.section` id `vicissitude-plume`（order 70，label `navMemory`，“Wiki 记忆”）；只读 Wiki 浏览页改为左侧栏 main panel：`sidebar.panellist` 与 `main` 共用 id/key `vicissitude-plume-browser`，sidebar order 32，label `navBrowser`，`WikiIcon` 接收 size 属性。
+- 顶部选库槽位：`conversation.hero.options`（id `vicissitude-plume-repo-picker-hero`，order 35）用于空白新会话 hero，`conversation.session.header.utilities`（id `vicissitude-plume-repo-picker-header`，order 85）用于已有会话标题栏右侧；不注册 `conversation.input.left`。DSH 在 blank/hideChrome 时不渲染 header utilities，hero.options 只在 blank hero 且有 sessionId 时渲染，二者互补且不重复。
+- 不保存固定 Git 提交身份：Host 不再读写 `git-identity.json`（遗留文件忽略），无 `identity` 快照字段/`setIdentity` RPC；提交作者/提交者使用仓库自身 Git 配置，push 仍使用所选凭据。Client 设置页不再有提交身份区块，RPC 类型/locale/测试已移除。
+- 浏览页布局与交互：全宽/全高 main 页面，桌面两栏（左侧可滚动/粘性页面与搜索结果列表，右侧阅读区），窄屏单列；首次进入/切换仓库自动加载页面并处理竞态，选中页面 loading 且旧响应不覆盖新选择；正文用共享 `MarkdownText`，技术元数据/差异/lint 折叠；搜索 Enter/按钮、空 query 回页、含归档 toggle 刷新当前列表或结果；保留旧版、续读/历史分页、link/backlink/source 跳转与 lint。
 - **FR-INDEX-02**：v1 只物化 `.cache/llm-wiki/search.sqlite` 的 `pages` / `page_fts` / `index_meta`；未实现 `log.md`、`catalog.json` 与 `links` 表。链接/反链从 HEAD 按需解析，历史由 Git / `wiki_history` 提供（文档已同步修正）。
 - 已有合法 Wiki 接入时若 HEAD 的 `.gitignore` 缺少 `.cache/` 且工作区干净，会追加一行 `.cache/` 并生成一个只含 `.gitignore` 的提交；工作区脏时退回 `.git/info/exclude` 且不改文件。
 - 远程默认分支不再硬编码 main：`ls-remote --symref` 推断 remote HEAD，再回退 main/master/唯一分支；没有可判定分支时报 `WIKI_BRANCH_MISMATCH`。
