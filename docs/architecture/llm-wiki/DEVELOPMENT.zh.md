@@ -36,7 +36,7 @@ VicissitudePlume Host 服务 ←──────────────┘
 可用的边界：
 
 - **DSH 工具管理插件**（若用户安装）：仍按自己的规则对全局工具做默认关闭和逐项开关；本插件不实现自己的工具开关。
-- **DSH 凭据 / 系统凭据**：本插件只保存 credential 引用与显示名，秘密不进入仓库或插件状态。
+- **DSH 凭据 / 系统凭据**：本插件只保存 credential 引用与显示名，访问令牌或密码不进入仓库或插件状态。
 - **Git CLI**：执行真正的 clone/commit/push；不修改全局 Git 配置。
 
 ## 3. 包布局
@@ -78,7 +78,7 @@ vicissitude-plume/
 
 ## 4. 插件状态与配置
 
-插件自己只保存**不含秘密的元数据**，放在 `dshHomePath('vicissitude-plume')` 指向的 `stateDir`：
+插件自己只保存**不含访问令牌或密码的元数据**，放在 `dshHomePath('vicissitude-plume')` 指向的 `stateDir`：
 
 ```text
 stateDir/
@@ -88,7 +88,7 @@ stateDir/
   workspace-defaults.json  # workspaceKey → repoId | null
 ```
 
-仓库配置至少包含 `repoId`、`name`、`location`、`branch`、`credentialRef?`、`autoPush`、格式版本。远程地址中的账号信息在日志/界面显示前必须脱敏。秘密通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
+仓库配置至少包含 `repoId`、`name`、`location`、`branch`、`credentialRef?`、`autoPush`、格式版本。远程地址中的账号信息在日志/界面显示前必须脱敏。访问令牌或密码通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
 
 `cordis.patch.yml` 只负责挂一个 bundle row 并传入 `stateDir: !!js dshHomePath('vicissitude-plume')`；不把动态仓库列表写成加载期配置。启动时读取状态文件，按版本校验并容忍旧格式迁移。
 
@@ -113,6 +113,7 @@ stateDir/
 
 1. **本地路径**：不存在或为空目录 → `git init -b <branch>`；已有仓库 → 检查 HEAD 的 `llm-wiki.json` 和 `wiki/`。
 2. **远程地址（实际实现）**：在 `stateDir/repos/<repoId>` 执行 `git init -b <branch>` + `git remote add origin`，用 `git ls-remote`/`ls-remote --symref` 检查远程并推断默认分支（未指定 branch 时识别 master 等，而非硬编码 main），再 `git fetch origin refs/heads/<branch>:refs/remotes/origin/<branch>` 与 `git checkout -B <branch> refs/remotes/origin/<branch>`（不使用 `git clone`）。空远程仓库则创建初始结构后首次 push；已有合法 Wiki 则直接登记；有内容但没有合法格式标记的普通仓库 → `WIKI_REPO_NOT_COMPATIBLE`，不写任何文件。
+   判断一个目录是否为独立仓库必须使用 `git rev-parse --show-toplevel` 并确认其等于该目录（按真实路径比较），不能只看 `rev-parse --git-dir` 成功：后一种写法在 `stateDir/repos/<repoId>` 位于另一个 Git 工作树（例如 ElyH 主仓）时会把父仓库当成目标仓库。本地目录初始化同样使用这个判断。
 3. 初始化只写 `llm-wiki.json`、`.gitignore`、最小 `wiki/index.md`（合法 frontmatter 与 `kind: index`，正文不是伪造记忆）并生成第一笔 commit。
 4. 登记仓库为“待连接／需要认证／已就绪／同步失败”等明确状态；失败的初始化不留下被当成成功的状态。
 
@@ -135,7 +136,8 @@ stateDir/
 - HTTPS 优先使用系统 Git 凭据助手（Windows Git Credential Manager、macOS Keychain、Linux 上已配置的 GCM/libsecret 等）。系统助手能弹认证窗就让它弹；不能弹时由设置页提供凭据输入、测试连接和保存，并保存在 DSH 凭据服务/系统 keychain。
 - 运行 Git 时设 `GIT_TERMINAL_PROMPT=0` 防止等终端输入；允许凭证助手自己的 GUI。认证失败转为明确状态，由 UI 解释下一步。
 - SSH 使用系统 ssh-agent/已知 key；不能交互时报告需要配置，不把密码写进配置。
-- 设置界面只显示“已配置／未配置”，不回显 secret；日志、错误、仓库配置和 remote URL 中都不能出现 secret。
+- 设置界面只显示“已配置／未配置”，不回显访问令牌或密码；日志、错误、仓库配置和 remote URL 中都不能出现访问令牌或密码。
+  Git 凭据区域提供获取 Token 教程入口：新增凭据条目成功后自动弹窗打开，也可点击提示链接重开。教程使用通用 Git 托管平台流程（有自动登录窗口就完成授权；无弹窗时到账号设置的开发者/访问令牌区域创建有仓库读写权限的 Token，复制只显示一次的 Token，回到本页 HTTPS 凭据填用户名、点“设置访问令牌”、粘贴并测试连接）。
 
 ## 7. 会话绑定、继承与工具可用性
 

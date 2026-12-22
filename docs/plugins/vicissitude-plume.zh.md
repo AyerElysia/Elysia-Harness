@@ -22,7 +22,7 @@
 
 **职责：**
 
-- 管理多个 Wiki 仓库配置；为每个仓库引用共享或独立的 Git 凭据（HTTPS 秘密保存在 DSH credentials；SSH 委托 ssh-agent）。
+- 管理多个 Wiki 仓库配置；为每个仓库引用共享或独立的 Git 凭据（HTTPS 访问令牌或密码保存在 DSH credentials；SSH 委托 ssh-agent）。
 - 校验并初始化空仓库；已存在的合法 Wiki 仓库直接接入；非空普通目录或普通 Git 仓库拒绝自动初始化。
 - 记录 `sessionId → repoId | null`，并保存每个工作区最近一次改变过的选择供新会话继承。
 - 提供会话级选择下拉（只注册 `conversation.input.left`：当前 DSH 在新建会话页和已有会话的输入区都渲染它；不再注册 `conversation.hero.options`，避免新会话页出现两份选择器），以及 Settings 中的“Wiki 记忆”和“Wiki 浏览”两个 section。
@@ -94,9 +94,9 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 ## 7. 状态与持久化
 
-- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username，无秘密）、`session-bindings.json`、`workspace-defaults.json`、`git-identity.json`。写文件使用临时文件+rename，串行队列互斥。
+- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username，无访问令牌或密码）、`session-bindings.json`、`workspace-defaults.json`、`git-identity.json`。写文件使用临时文件+rename，串行队列互斥。
 - 每个 Wiki 仓库：`llm-wiki.json`、`.gitignore`、`wiki/**.md`、`sources/`、`raw/`、`.git/`；搜索缓存位于被忽略的 `.cache/llm-wiki/search.sqlite`。
-- 凭据秘密：只通过 `ctx.credentials.modifyRecord()` 写入 scope `vicissitude-plume` 的 grant record；HTTPS 通过仅在子进程环境里的随机 helper 读取，不写任何文件。SSH 不存密码（使用系统 ssh-agent）。
+- 访问令牌与密码：只通过 `ctx.credentials.modifyRecord()` 写入 scope `vicissitude-plume` 的 grant record；HTTPS 通过仅在子进程环境里的随机 helper 读取，不写任何文件。SSH 不存密码（使用系统 ssh-agent）。
 - 远程仓库在本机 `stateDir/repos/<repoId>` 用 `git init` + `git remote add origin` + `ls-remote`/`fetch`/`checkout -B` 接入（不是 `git clone`）；本地仓库直接指向原路径。删除仓库配置不删除仓库文件或 clone。
 - 额外审计 trailer：`Actor-Session:`、`Idempotency-Key:`、`Request-Fingerprint:`（sha256，用于同键异请求检测）。
 
@@ -141,7 +141,7 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - 5 个工具的中文名通过可选 `ctx.inject(['relentlessSword'])` → `registerToolName` 注册（无该插件时不报错、不硬依赖）。
 - `push` 的 diverged 只匹配 genuine non-fast-forward / fetch-first / remote-ahead 文案，不再把任意 rejected 当分叉。
 - 仓库 `location` 不支持就地修改（需删除配置后重新添加）；名称、分支、凭据引用、autoPush 可编辑。
-- SSH 凭据不保存密码，只使用系统 ssh-agent / 已知 key；HTTPS 才保存 DSH credential secret。
+- SSH 凭据不保存密码，只使用系统 ssh-agent / 已知 key；HTTPS 才在 DSH credential 中保存访问令牌或密码。
 - 没有创建/编辑来源的 UI 或工具；`sources/<id>.json` 与 `raw/` 由用户通过 Git 写入，`wiki_commit` 只校验并引用它们（按需求）。
 - 工作区身份优先 `workspaceRegistry` 的 workspace id（按成员或规范化路径匹配），否则以规范化真实路径作键。
 - Host→Client 没有通用事件流订阅：同浏览器内本插件写入通过 window/BroadcastChannel 事件刷新，模型侧写入需要聚焦/手动刷新。
