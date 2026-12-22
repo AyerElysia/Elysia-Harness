@@ -77,7 +77,9 @@
 - **FR-REPO-02**：每个仓库配置至少包括：名称、地址（本地路径或远程 Git 地址）、分支、凭据引用（可空）、是否自动 push。每个仓库独立保存 Git 历史，不在仓库之间共享页面、缓存或链接。
 - **FR-CRED-01**：Git 凭据是独立条目，可被多个仓库引用，也可为每个仓库配不同凭据。凭据不得写入仓库目录、插件配置或日志。
 - **FR-CRED-02**：实际访问令牌或密码保存到 DSH 凭据服务或系统凭据存储（凭据助手／keychain）；设置界面不回显访问令牌或密码，只显示已配置或未配置。
-- **FR-CRED-03**：远程认证优先使用系统 Git 凭据助手。需要有跨平台的界面兜底：系统不能弹窗或无凭据助手时，设置页能收集/保存凭据并测试连接；Git 子进程不能卡在 stdin/终端等待。
+- **FR-CRED-03**：远程认证优先使用系统 Git 凭据助手。需要有跨平台的界面兜底：系统不能弹窗或无凭据助手时，设置页能收集/保存凭据并测试连接；HTTPS 凭据可通过 `loginCredential` 触发系统 Git 登录；Git 子进程不能卡在 stdin/终端等待。
+- **FR-CRED-05**：HTTPS 凭据可以有可选的 `host`（Git 服务器地址，接受域名或 URL，归一化为 hostname[:port] 保存）；旧 `credentials.json` 缺失 host 时为 null 并可经编辑补填。凭据快照展示 host，但不含密码/token。
+- **FR-CRED-06**：提供 `loginCredential(credentialId)` Host RPC：该 credential 必须是 HTTPS 且有 host（否则返回结构化失败而不崩溃）。使用系统配置的 Git 凭据助手执行 `git credential fill`（stdin: protocol=https、host、可选 username；不加 `-c credential.helper=`，不注入已存 secret 的 askpass，允许交互并把 GIT_TERMINAL_PROMPT 从 0 覆盖为 1、GCM_INTERACTIVE=always，安全 cwd，合理超时）。成功后解析 username/password（密码只在内存，不返回/不记录/不回显），经 DSH 凭据服务 `setSecret` 保存并必要时补 username，返回结构化结果 + 刷新后的 HostSnapshot。失败/取消/无 helper/超时保留已创建凭据、返回可读失败结果；Client 自动打开通用 Token 教程兜底。
 - **FR-CRED-04**：不保存插件级 Git 提交身份（无身份字段、设置 UI 或 RPC）；提交作者/提交者使用仓库自身 Git 配置（`user.name`、`user.email`），push 仍使用所选 Git 凭据；遗留 `git-identity.json` 忽略且不改写。
 - **FR-REPO-03**：删除一个仓库配置时，已绑定该仓库的 Session 显示“仓库不可用”，不得自动切到别的仓库；现有本地 Git 仓库文件不删除。
 - **FR-REPO-04**：查看仓库时显示关键状态：是否初始化成功、当前分支、是否有未提交改动、待 push 提交数、最近错误。
@@ -133,7 +135,7 @@
 
 ### 7.7 界面
 
-- **FR-UI-01**：仅一个 Settings section（“Wiki 记忆”）含“Wiki 仓库”和“Git 凭据”两个管理区域，支持添加、编辑、删除、测试连接和查看同步状态；保存仓库按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与 aria 状态。
+- **FR-UI-01**：仅一个 Settings section（“Wiki 记忆”）含“Wiki 仓库”和“Git 凭据”两个管理区域，支持添加、编辑、删除、测试连接和查看同步状态；保存仓库按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与 aria 状态。HTTPS 凭据表单显示可选 Git 服务器地址输入（含 hint）；新增带 host 的 HTTPS 凭据成功后自动请求 `loginCredential` 并显示“正在请求系统登录…”：成功显示成功状态并刷新 snapshot，失败显示可读错误并自动打开现有 Token 教程；无 host 不调用登录并明确走教程；已有 https+host 条目有“系统登录”按钮可重试；凭据列表显示 host。
 - **FR-UI-02**：空白新会话页顶部选项行（`conversation.hero.options`，order 35）与已有会话标题栏右侧 utilities（`conversation.session.header.utilities`，order 85）互补显示同一个 compact 图标+文字+下拉 `Menu` 选择器；不注册 `conversation.input.left`。默认“不使用 Wiki”，选项包含 noRepo 和各仓库名称、状态/不可用项；选择须即时反映到会话绑定与工作区最近选择。
 - **FR-UI-03**：v1 提供只读的记忆浏览页，注册为左侧栏 main panel（`sidebar.panellist` + `main`，同 id `vicissitude-plume-browser`，sidebar order 32），不是 Settings section。桌面两栏（左侧可滚动/粘性页面与搜索结果列表、右侧阅读详情），窄屏单列；正文安全 Markdown 渲染（共享 `MarkdownText`），元数据/差异/lint 折叠；首次进入/切换仓库自动加载，选中页面有 loading 且旧响应不覆盖新选择；搜索 Enter/按钮、无 query 回页面、含归档刷新；保留旧 revision、续读、历史分页、link/backlink/source 跳转与 lint。不提供直接编辑 MD 的 UI。
 - **FR-UI-04**：Client 只通过 Connection RPC 访问 Host，不直接访问仓库文件或缓存，不轮询；所有界面文案有中英文 locale，采用 DSH 现有 UI 规则；加载/错误/空状态可读可操作，使用 role=status/aria-live/aria-busy 与可访问名称。
@@ -155,7 +157,7 @@
 
 ## 9. 验收
 
-- **AC-01 多仓库配置**：添加两个仓库并分别成功初始化；一个共享凭据、一个独立凭据都能使用；访问令牌或密码不会进入仓库或配置文件。
+- **AC-01 多仓库配置**：添加两个仓库并分别成功初始化；一个共享凭据、一个独立凭据都能使用；带 host 的 HTTPS 凭据可通过 `loginCredential` 使用系统 Git 凭据助手登录并保存访问令牌，失败保留凭据；访问令牌或密码不会进入仓库、配置文件或快照。
 - **AC-02 初始化规则**：空本地仓库、空远程仓库、已有合法 Wiki 仓库都能接入；非空普通 Git 仓库被拒绝且未被改动。
 - **AC-03 会话选择**：新会话默认无仓库；同一工作区上次选择后，新会话继承；会话内可改选择；已有会话不被别的会话选择影响；重启后仍保留。
 - **AC-04 工具可见性**：未选库的会话看不到、不能调用 5 个工具；选库后可用；若工具管理插件关闭其中某个工具，即使选库也不可用；工具管理插件默认行为未改。

@@ -70,7 +70,7 @@ vicissitude-plume/
 ```text
 stateDir/
   repositories.json        # 仓库配置与最近状态
-  credentials.json         # credentialId、显示名、类型；不含密码/token
+  credentials.json         # credentialId、显示名、类型、username、host；不含密码/token
   session-bindings.json    # sessionId → repoId | null
   workspace-defaults.json  # workspaceKey → repoId | null
 ```
@@ -120,13 +120,14 @@ stateDir/
 
 ### 6.2 凭据模型
 
-`CredentialProfile` 是独立资源：`credentialId`、显示名、类型（HTTPS/SSH）、宿主凭据引用。多个仓库可以引用同一 `credentialId`，也可以各自引用不同条目。
+`CredentialProfile` 是独立资源：`credentialId`、显示名、类型（HTTPS/SSH）、**可选 `host`（Git 服务器地址，域名或 https URL 归一化为 hostname[:port]；旧数据缺省 null，可编辑补填）**、宿主凭据引用。多个仓库可以引用同一 `credentialId`，也可以各自引用不同条目。
 
-- HTTPS 优先使用系统 Git 凭据助手（Windows Git Credential Manager、macOS Keychain、Linux 上已配置的 GCM/libsecret 等）。系统助手能弹认证窗就让它弹；不能弹时由设置页提供凭据输入、测试连接和保存，并保存在 DSH 凭据服务/系统 keychain。
-- 运行 Git 时设 `GIT_TERMINAL_PROMPT=0` 防止等终端输入；允许凭证助手自己的 GUI。认证失败转为明确状态，由 UI 解释下一步。
+- HTTPS 优先使用系统 Git 凭据助手（Windows Git Credential Manager、macOS Keychain、Linux 上已配置的 GCM/libsecret 等）。设置页为 HTTPS 凭据提供可选 `host` 输入（域名或 URL，如 github.com），显示 host，并允许新增带 host 的凭据后自动请求系统登录、已有 https+host 条目“系统登录”按钮重试。
+- `loginCredential(credentialId)`：校验 credential 为 HTTPS 且 host 非空（否则结构化失败）；在 `stateDir/git-login` 安全 cwd 执行系统配置的 `git credential fill`（用 `GIT_CEILING_DIRECTORIES` 阻断父仓库发现；不加 `-c credential.helper=`，不使用已存 secret 的 askpass；stdin 为 protocol=https、host、可选 username；覆盖 `GIT_TERMINAL_PROMPT=1` 并设 `GCM_INTERACTIVE=always`；120s 超时）。成功后解析输出 username/password（密码只在内存，不记录/不返回/不回显），经 `CredentialService.setSecret` 存入 DSH 凭据服务并必要时补全 username，返回 `{ok, message, code?, snapshot}`；失败/取消/无 helper/超时保留已创建凭据并返回可读失败结果，Client 自动打开通用 Token 教程。
+- 普通 Git 操作仍设 `GIT_TERMINAL_PROMPT=0` 防止等终端输入；允许凭证助手自己的 GUI。认证失败转为明确状态，由 UI 解释下一步。
 - SSH 使用系统 ssh-agent/已知 key；不能交互时报告需要配置，不把密码写进配置。
-- 设置界面只显示“已配置／未配置”，不回显访问令牌或密码；日志、错误、仓库配置和 remote URL 中都不能出现访问令牌或密码。
-  Git 凭据区域提供获取 Token 教程入口：新增凭据条目成功后自动弹窗打开，也可点击提示链接重开。教程使用通用 Git 托管平台流程（有自动登录窗口就完成授权；无弹窗时到账号设置的开发者/访问令牌区域创建有仓库读写权限的 Token，复制只显示一次的 Token，回到本页 HTTPS 凭据填用户名、点“设置访问令牌”、粘贴并测试连接）。
+- 设置界面只显示“已配置／未配置”、host 与 secret 状态，不回显访问令牌或密码；日志、错误、仓库配置、remote URL 与快照中都不能出现访问令牌或密码。
+- 凭据区提供通用 Token 教程链接（不承诺必然弹窗）：系统登录失败/无 host 时自动打开，也可点击提示链接重开。教程使用通用 Git 托管平台流程：有系统登录或授权窗口时完成授权（可选）；无弹窗时进入账号设置的开发者/访问令牌区域创建有仓库读写权限的 Token，复制只显示一次的 Token，回到本页 HTTPS 凭据填 Git 服务器地址与用户名、点“设置访问令牌”、粘贴并测试连接。
 
 ## 7. 会话绑定、继承与工具可用性
 
@@ -232,7 +233,7 @@ sources: [src_...]
 
 ## 11. UI 与 RPC
 
-**设置页**（`settings.section`，id `vicissitude-plume`，order 70，label `navMemory`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接），保存按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与状态提示；Git 凭据列表（共享条目）与通用托管平台获取 Token 教程弹窗；失败状态、待同步与重试。Settings 不再有“Wiki 浏览”section，也不再有 Git 提交身份区块。
+**设置页**（`settings.section`，id `vicissitude-plume`，order 70，label `navMemory`）：仓库列表与状态；添加仓库向导（本地路径或远程 URL、分支、凭据引用、autoPush、测试连接），保存按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与状态提示；Git 凭据列表（共享条目，显示 host 与 secret 状态，“系统登录”按钮）与带 host 输入/提示的凭据表单；新增带 host 的 HTTPS 凭据后自动 `loginCredential`（显示正在请求系统登录…，成功刷新快照与成功状态，失败显示可读错误并自动打开通用托管平台 Token 教程）；失败状态、待同步与重试。Settings 不再有“Wiki 浏览”section，也不再有 Git 提交身份区块。
 
 **顶部会话选择器（实际实现）**：空白新会话页注册 `conversation.hero.options`（id `vicissitude-plume-repo-picker-hero`，order 35），已有会话标题栏右侧注册 `conversation.session.header.utilities`（id `vicissitude-plume-repo-picker-header`，order 85，位于 Daybreak-Sentinel 群组选择器 order 90 左侧）。DSH 的 `ConversationHeader` 在 blank/`hideChrome` 时不渲染 header utilities，而 `ConversationContent` 只在 blank hero 且有 `sessionId` 时渲染 `conversation.hero.options`，因此两处互补且一个会话只显示一个选择器；不再注册 `conversation.input.left`。两处渲染同一 compact 的图标+文字+下拉 `Menu`（共享 `@deepseek-ai/dsh-client-ui-primitives`：anchor/items/selectedId/onSelect/onClose/portal/compact/minWidthFromAnchor），按钮带 title/aria-label/aria-haspopup/aria-expanded、busy 禁用；默认文案 `noRepo`（不使用 Wiki），菜单含 noRepo、仓库名称与状态/不可用项，失败显示重试。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
 
@@ -249,7 +250,8 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 ## 13. 测试与验收
 
-- 单元：仓库配置校验、凭据引用；空/已有/非法仓库初始化；页面 frontmatter、链接、别名、幂等/冲突、Git 临时 index/commit/update-ref；绑定解析、工作区继承（含 `null`）、工具过滤算法；FTS 重建。
+- 单元：仓库配置校验、凭据引用；空/已有/非法仓库初始化；页面 frontmatter、链接、别名、幂等/冲突、Git 临时 index/commit/update-ref；绑定解析、工作区继承（含 `null`）、工具过滤算法；FTS 重建；host 归一化与旧数据无 host 兼容。
+- 凭据登录：`tests/credential-login.spec.ts` 用临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper`（不触发真实 GCM）验证 `loginCredential` 成功保存 secret、username 补全、快照/状态不泄密、交互 env、失败保留凭据、缺 host/SSH/未知 id 的结构化错误。
 - 集成：临时 DSH profile 装载/卸载；没有 ElyH 其它插件时工作；有工具管理插件时其默认关闭/逐项开关不被破坏；两个 Session 绑不同仓库互不干扰；一个 Session 切换仓库从下一 step 生效。
 - Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、远端分叉不 force。
 - UI 验收：设置、凭据不回显、新会话与会话顶部选择器、侧栏只读浏览（两栏/自动加载/搜索/竞态/无障碍）、事件刷新无轮询。
@@ -273,12 +275,13 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 - UI 槽位：设置页仅保留 `settings.section` id `vicissitude-plume`（order 70，“Wiki 记忆”）；顶部会话选择器注册 `conversation.hero.options`（order 35）与 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读浏览页注册 `sidebar.panellist` 与 `main`（同 id `vicissitude-plume-browser`，sidebar order 32），不再放在 Settings。
 - 提交身份：不保存插件级 Git 提交身份（无身份字段/RPC/设置 UI）；commit 使用仓库自身 Git 配置，push 仍使用所选凭据；遗留 `git-identity.json` 忽略且不改写。
+- 系统 Git 登录：`host` 是可选 Git 服务器地址；`loginCredential` 通过系统 `git credential fill` 尝试登录（不覆盖 credential.helper、不借已存 secret askpass，允许系统交互），成功保存 secret 与 username；失败/取消/无 helper/超时保留凭据并走教程。真实 GCM/Keychain/libsecret 弹窗尚未人工验收，自动化测试用临时 git config + fake helper 覆盖。
 - 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 由用户通过 Git 添加（`wiki_commit` 只校验/引用）。
 - **FR-INDEX-02 实现修正**：v1 未物化 `log.md`、`catalog.json` 或 `links` 表；链接/反链从 HEAD 按需解析，历史来自 Git / `wiki_history`。
 - 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。
 - 已有合法 Wiki 的 HEAD `.gitignore` 缺少 `.cache/` 且工作区干净时，会自动追加 `.cache/` 并生成只含 `.gitignore` 的提交；脏工作区不改文件，仅用 `.git/info/exclude`。
 - 远程分支自动识别（`ls-remote --symref`，回退 main/master/唯一分支）；push 的 diverged 只匹配真实的 non-fast-forward / fetch-first / remote-ahead 文案。
 - 通过可选 `ctx.inject(['relentlessSword'])` 调用 `registerToolName` 注册 5 个工具中文名（无该插件时不报错）。
-- 测试含真实 DSH ToolsService/AgentLoop starter（testkit）集成与真实 Git 仓库/裸远程 `file://`；**未做**运行中 GUI 的真实浏览器交互验收、真实托管远程认证验收、真实进程 kill 注入与万页级压力测试（recovery 用测试钩子模拟崩溃窗口）。本机 Node 22.20 低于声明引擎并给出 `node:sqlite` ExperimentalWarning（测试仍通过）。
+- 测试含真实 DSH ToolsService/AgentLoop starter（testkit）集成与真实 Git 仓库/裸远程 `file://`；系统 Git 登录只用临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper` 验证，未对真实 GCM/Keychain/libsecret 弹窗与真实托管远程认证做人工验收；**未做**运行中 GUI 的真实浏览器交互验收、真实进程 kill 注入与万页级压力测试（recovery 用测试钩子模拟崩溃窗口）。本机 Node 22.20 低于声明引擎并给出 `node:sqlite` ExperimentalWarning（测试仍通过）。
 
 `README.md` / `README.en.md` 已更新为实际可用状态，不再标示“规划/尚未实现”。

@@ -22,7 +22,7 @@
 
 **职责：**
 
-- 管理多个 Wiki 仓库配置；为每个仓库引用共享或独立的 Git 凭据（HTTPS 访问令牌或密码保存在 DSH credentials；SSH 委托 ssh-agent）。
+- 管理多个 Wiki 仓库配置；为每个仓库引用共享或独立的 Git 凭据（HTTPS 访问令牌或密码保存在 DSH credentials，并可选保存归一化的 Git 服务器地址 `host`；SSH 委托 ssh-agent）。支持 `loginCredential` 通过系统 Git 凭据助手登录并保存令牌，失败保留凭据并由通用 Token 教程兜底。
 - 校验并初始化空仓库；已存在的合法 Wiki 仓库直接接入；非空普通目录或普通 Git 仓库拒绝自动初始化。
 - 记录 `sessionId → repoId | null`，并保存每个工作区最近一次改变过的选择供新会话继承。
 - 在会话顶部提供 compact 的仓库下拉选择器：空白新会话页注册 `conversation.hero.options`（order 35），已有会话标题栏右侧注册 `conversation.session.header.utilities`（order 85，位于群组选择器 order 90 左侧）；不注册 `conversation.input.left`。界面用 Wiki 书本图标 + 当前仓库文字 + chevron 的 `Menu` 下拉，默认“不使用 Wiki”，菜单列出不使用项、仓库名称/状态和不可用项，失败可重试。Settings 仅保留“Wiki 记忆”一个 section；只读浏览页移到左侧栏 main panel（`sidebar.panellist` + `main`，id `vicissitude-plume-browser`，sidebar order 32）。
@@ -49,11 +49,11 @@ vicissitude-plume/
   src/
     index.ts                # Host 入口：name / inject / Config / apply
     errors.ts  types.ts  state.ts  service.ts  tools.ts
-    repo/                   # manager, init, git, gitRepo, exec, credentials
+    repo/                   # manager, init, git, gitRepo, exec, credentials, host, reconcile
     session/                # locator, bindings, tool-gate
     wiki/                   # pages, snapshot, search, service, commit
     client/                 # index, api, locales, RepoPicker, WikiIcon, SettingsPage, WikiBrowserPage
-  tests/                    # host, repo, wiki, recovery, session, integration, client/client-ui/protocol spec（真实 Git/状态/Cordis + jsdom）
+  tests/                    # host, repo, wiki, recovery, session, integration, credential-login, client/client-ui/protocol spec（真实 Git/状态/Cordis + jsdom）
 ```
 
 Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DSH Client 预设打包到 `lib/client.js`（browser closure factory，由 DSH roster 自动加载）。
@@ -83,7 +83,7 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 **界面 RPC（`vicissitudePlume/*`，Client 只用 `connection.rpc.call('/api', endpoint, { args }, signal)`）：**
 
 - `state`、`addRepo`、`updateRepo`、`deleteRepo`、`retrySync`、`repairRepo`（安全重试待修复状态）、`testConnection`、`testRepo`；
-- `addCredential`、`updateCredential`、`setCredentialSecret`、`clearCredentialSecret`、`deleteCredential`；
+- `addCredential`、`updateCredential`、`setCredentialSecret`、`clearCredentialSecret`、`deleteCredential`、`loginCredential`（系统 Git 凭据助手登录；返回 `{ok, message, code?, snapshot}`，不返回密码）；
 - `getSessionRepo`、`setSessionRepo`；
 - `browse`、`browserSearch`、`browserRead`、`browserHistory`、`browserLint`（只读浏览页使用）。
 
@@ -93,12 +93,13 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 
 ## 7. 状态与持久化
 
-- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username，无访问令牌或密码）、`session-bindings.json`、`workspace-defaults.json`。写文件使用临时文件+rename，串行队列互斥。插件不再保存固定提交身份；遗留 `git-identity.json` 不读取、不改写。
+- 插件状态：`dshHomePath('vicissitude-plume')` 下 `repositories.json`（配置 + sync/recovery + `pendingReconcile` old/new HEAD 对）、`credentials.json`（credentialId/名称/类型/username/host，无访问令牌或密码；旧数据缺 host 归一化为 null）、`session-bindings.json`、`workspace-defaults.json`。写文件使用临时文件+rename，串行队列互斥。插件不再保存固定提交身份；遗留 `git-identity.json` 不读取、不改写。
 - 每个 Wiki 仓库：`llm-wiki.json`、`.gitignore`、`wiki/**.md`、`sources/`、`raw/`、`.git/`；搜索缓存位于被忽略的 `.cache/llm-wiki/search.sqlite`。
-- 访问令牌与密码：只通过 `ctx.credentials.modifyRecord()` 写入 scope `vicissitude-plume` 的 grant record；HTTPS 通过仅在子进程环境里的随机 helper 读取，不写任何文件。SSH 不存密码（使用系统 ssh-agent）。
+- `host`：HTTPS 凭据的 Git 服务器地址（可选，域名或 URL，归一化为小写 hostname[:port]，拒绝非 https URL 与 URL 中 userinfo）；凭据编辑可补填旧条目的 host，凭据快照只含 host 与 `secretSet`。
+- 访问令牌与密码：只通过 `ctx.credentials.modifyRecord()` 写入 scope `vicissitude-plume` 的 grant record；HTTPS 通过仅在子进程环境里的随机 helper 读取，不写任何文件。`loginCredential(credentialId)` 校验 credential 为 HTTPS 且 host 非空；在 `stateDir/git-login` 的安全 cwd 用 `GIT_CEILING_DIRECTORIES` 阻断父仓库发现，运行系统配置的 `git credential fill`（不加 `-c credential.helper=`，不使用已存 secret 的 askpass；stdin 含 protocol=https、host、可选 username；env 覆盖 `GIT_TERMINAL_PROMPT=1`、`GCM_INTERACTIVE=always`；timeout 120s）。成功后解析 username/password（密码只在内存，不返回/不记录/不回显），经 `CredentialService.setSecret` 存入 DSH 凭据服务并必要时补全 username；失败/取消/无 helper/超时保留已创建凭据，返回结构化 `{ok:false, code, message, snapshot}`。SSH 不存密码（使用系统 ssh-agent）。
 - 远程仓库在本机 `stateDir/repos/<repoId>` 用 `git init` + `git remote add origin` + `ls-remote`/`fetch`/`checkout -B` 接入（不是 `git clone`）；本地仓库直接指向原路径。删除仓库配置不删除仓库文件或 clone。
 - 额外审计 trailer：`Actor-Session:`、`Idempotency-Key:`、`Request-Fingerprint:`（sha256，用于同键异请求检测）。
- - 提交身份：没有插件级身份字段、设置 UI 或 RPC；commit 的作者/提交者使用各仓库自身的 Git 配置（`user.name` / `user.email`），不注入固定身份覆盖；push 仍使用所选 Git 凭据。
+- 提交身份：没有插件级身份字段、设置 UI 或 RPC；commit 的作者/提交者使用各仓库自身的 Git 配置（`user.name` / `user.email`），不注入固定身份覆盖；push 仍使用所选 Git 凭据。
 
 ## 8. 权限、隐私、安全
 
@@ -126,9 +127,10 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - `tests/recovery.spec.ts`：update-ref 前/后崩溃（pending 对）恢复、dirty-check→checkout 竞态下用户编辑不被覆盖、recovery 标记 + 用户编辑时拒绝提交并保留文件、手动还原后安全恢复、update-ref CAS 冲突（外部 HEAD 移动）。
 - `tests/client.spec.ts`：RPC endpoint/args 映射、错误码透传、snapshot 归一化、中英 locale 键一致、服务端渲染冒烟、槽位注册断言（`conversation.hero.options` + `conversation.session.header.utilities`、无 `conversation.input.left`、仅一个 `settings.section`、`main` 与 `sidebar.panellist` 同 id `vicissitude-plume-browser`）。
 - `tests/protocol.spec.ts`：用真实 `createWebConnectionRpc` 解析 Gateway 形响应，验证 `RemoteError.details` 为对象、错误码与 message 到达 client API，缺 details 时仍复现旧协议错误。
-- `tests/client-ui.spec.ts`：jsdom 交互测试：无条件凭据 Token 教程弹窗/自动打开/焦点陷阱/Esc/重开；仓库保存 pending 的 aria-busy、加载文案、spinner 与状态提示、成功关闭、失败恢复并保留输入；顶部 RepoPicker 菜单按钮默认“不使用 Wiki”、菜单项/状态、切换与失败重试；Wiki 浏览页 main 两栏布局、Markdown 渲染、自动加载、旧响应不覆盖新选择、搜索提交与含归档刷新/清空回页面。
+- `tests/credential-login.spec.ts`：临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper`（不触发真实 GCM）：成功解析并保存 secret 到 DSH 凭据、更新 username、快照/状态文件不泄露密码、helper 收到 protocol/host/username 且 env 允许交互；helper 失败保留凭据并返回可读失败；缺 host/SSH/未知 id/非法 host 的结构化错误；旧 `credentials.json` 无 host 兼容且可编辑补填；host 归一化。
+- `tests/client-ui.spec.ts`：jsdom 交互测试：凭据 Token 教程弹窗/自动打开/焦点陷阱/Esc/重开与系统登录失败自动打开教程；带 host 添加后自动调用 `loginCredential`、pending 状态、成功提示、失败重试；已有 https+host 的“系统登录”按钮重试；无 host 不调用登录并打开教程；仓库保存 pending 的 aria-busy、加载文案、spinner 与状态提示、成功关闭、失败恢复并保留输入；顶部 RepoPicker 菜单按钮默认“不使用 Wiki”、菜单项/状态、切换与失败重试；Wiki 浏览页 main 两栏布局、Markdown 渲染、自动加载、旧响应不覆盖新选择、搜索提交与含归档刷新/清空回页面。
 
-**已知验证边界**：未在运行中的 DSH Web GUI 内做真实浏览器交互验收（只做了 Cordis/真实 DSH 工具注册表挂载、Client bundle 构建、服务端渲染 smoke 与 jsdom 交互测试）；真实远程（网络托管）认证只验证了本地裸仓库 `file://` 路径；未对 1 万页规模做压力测试；崩溃测试是在进程内用测试钩子模拟（不是真实 kill 进程），但覆盖了 update-ref 前/后状态。打开中的“Wiki 浏览”页在模型提交后不会收到 Host 主动推送（无轮询），需焦点刷新/手动刷新/切换页面重新读取。
+**已知验证边界**：未在运行中的 DSH Web GUI 内做真实浏览器交互验收（只做了 Cordis/真实 DSH 工具注册表挂载、Client bundle 构建、服务端渲染 smoke 与 jsdom 交互测试）；真实系统 Git 凭据助手（GCM/Keychain/libsecret 的系统弹窗或终端交互）仅用临时 `GIT_CONFIG_GLOBAL` + fake helper 验证，尚未在真实 GCM GUI 上验收；真实远程（网络托管）认证只验证了本地裸仓库 `file://` 路径；未对 1 万页规模做压力测试；崩溃测试是在进程内用测试钩子模拟（不是真实 kill 进程），但覆盖了 update-ref 前/后状态。打开中的“Wiki 浏览”页在模型提交后不会收到 Host 主动推送（无轮询），需焦点刷新/手动刷新/切换页面重新读取。
 
 ## 11. 边界与迁移
 
@@ -146,7 +148,7 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - 5 个工具的中文名通过可选 `ctx.inject(['relentlessSword'])` → `registerToolName` 注册（无该插件时不报错、不硬依赖）。
 - `push` 的 diverged 只匹配 genuine non-fast-forward / fetch-first / remote-ahead 文案，不再把任意 rejected 当分叉。
 - 仓库 `location` 不支持就地修改（需删除配置后重新添加）；名称、分支、凭据引用、autoPush 可编辑。
-- SSH 凭据不保存密码，只使用系统 ssh-agent / 已知 key；HTTPS 才在 DSH credential 中保存访问令牌或密码。
+- SSH 凭据不保存密码，只使用系统 ssh-agent / 已知 key；HTTPS 才在 DSH credential 中保存访问令牌或密码。系统 Git 登录是可选辅助流程：没有可用 helper、无弹窗、取消或超时时保留凭据并由通用 Token 教程兜底，不宣称必然弹窗。
 - 没有创建/编辑来源的 UI 或工具；`sources/<id>.json` 与 `raw/` 由用户通过 Git 写入，`wiki_commit` 只校验并引用它们（按需求）。
 - 工作区身份优先 `workspaceRegistry` 的 workspace id（按成员或规范化路径匹配），否则以规范化真实路径作键。
 - Host→Client 没有通用事件流订阅：同浏览器内本插件写入通过 window/BroadcastChannel 事件刷新，模型侧写入需要聚焦/手动刷新。
