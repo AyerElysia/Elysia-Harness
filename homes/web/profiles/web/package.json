@@ -3,7 +3,6 @@
   "private": true,
   "dependencies": {
     "@linxin666/dsh-client-ui-skill-explorer": "0.4.27",
-    "@linxin666/dsh-remote-web-ui": "0.4.22",
     "@liustack/modsearch": "5.10.17",
     "@trisetide/daybreak-sentinel": "link:../../../../daybreak-sentinel",
     "@trisetide/flawless-ego": "link:../../../../flawless-ego",
@@ -20,7 +19,6 @@
       "bundles": [
         "@deepseek-ai/dsh-base",
         "@deepseek-ai/dsh-web-app",
-        "@linxin666/dsh-remote-web-ui",
         "@deepseek-ai/dsh-experimental-plugin-market-bundle",
         "dshmarket",
         "@liustack/modsearch",

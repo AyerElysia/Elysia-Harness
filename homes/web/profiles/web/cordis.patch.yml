@@ -3,9 +3,8 @@
 # unmounted. The current ElyH plugins are mounted by their own bundles:
 # Elysium/Relentless-Sword owns the session tool face, Elysium/Daybreak-Sentinel owns
 # context events, and Elysium/Flawless-Ego owns preset management. They have
-# no shared capability core. The external
-# plugins remain: modsearch, remote-web-ui, market, billion-context. Core
-# DSH/Web rows stay.
+# no shared capability core. The external plugins remain: modsearch, market,
+# billion-context. Core DSH/Web rows stay.
 #
 # Provider ids, endpoints, and default-model choices are deployment values, not
 # tracked ones: they live in the untracked per-surface home layer
@@ -37,12 +36,6 @@
   config:
     welcomeNoticeVersion: 2026-09-28.1
 
-- insert:
-    - id: remote-web-ui
-      name: "@linxin666/dsh-remote-web-ui"
-      config:
-        autoTunnel: false
-        publicBaseUrl: "https://climb-writing-bidder-here.trycloudflare.com"
 - id: ui-chat
   name: "@deepseek-ai/dsh-client-ui-chat"
   config:
