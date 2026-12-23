@@ -2,7 +2,7 @@
   "name": "dsh-profile-web",
   "private": true,
   "dependencies": {
-    "@linxin666/dsh-client-ui-skill-explorer": "0.4.27",
+    "@linxin666/dsh-client-ui-skill-explorer": "0.4.34",
     "@liustack/modsearch": "5.10.17",
     "@trisetide/daybreak-sentinel": "link:../../../../daybreak-sentinel",
     "@trisetide/flawless-ego": "link:../../../../flawless-ego",
@@ -10,9 +10,8 @@
     "@trisetide/relentless-sword": "link:../../../../relentless-sword",
     "@trisetide/trickster-contraption": "link:../../../../trickster-contraption",
     "@trisetide/vicissitude-plume": "link:../../../../vicissitude-plume",
-    "billion-context": "0.1.219",
-    "ds-harness-remote": "0.6.11",
-    "dshmarket": "1.88.3"
+    "ds-harness-remote": "0.6.12",
+    "dshmarket": "1.88.8"
   },
   "dsh": {
     "profile": {
@@ -22,7 +21,6 @@
         "@deepseek-ai/dsh-experimental-plugin-market-bundle",
         "dshmarket",
         "@liustack/modsearch",
-        "billion-context",
         "@trisetide/relentless-sword",
         "@trisetide/hoarding-calico",
         "@trisetide/flawless-ego",

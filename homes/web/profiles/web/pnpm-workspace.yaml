@@ -14,6 +14,4 @@ allowBuilds:
   protobufjs: false
 
 minimumReleaseAgeExclude:
-  - billion-context@0.1.217
-  - '@linxin666/dsh-client-ui-skill-explorer@0.4.27'
-  - dshmarket@1.88.3
+  - '@linxin666/dsh-client-ui-skill-explorer@0.4.34'
