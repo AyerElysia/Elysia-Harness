@@ -14,7 +14,7 @@
 | 仓库 | `https://github.com/TriSeTide/dsh-vicissitude-plume` |
 | 角色 | 泛用 DSH 多仓库 LLM Wiki：仓库配置、顶部会话选库、5 个模型工具（逐调用可选 branch）、只读浏览页（查看分支）、设置页 |
 | DSH 兼容 | `^0.3.0-rc.4` / Node `^24.22.3 || >=26.13.1` |
-| 当前状态 | 已实现（v0.2.0；Host 服务 + Web Client；已加入 Web profile bundles） |
+| 当前状态 | 已实现（v0.2.1；Host 服务 + Web Client；已加入 Web profile bundles） |
 
 这是通用插件，不是 ElyH 专用组件。它不依赖 Daybreak-Sentinel、Relentless-Sword、Flawless-Ego 或会话群组，也不要求安装任何其它 ElyH 插件。
 

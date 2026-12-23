@@ -290,7 +290,7 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 ## 15. 实现状态与已知边界（2026-12-23）
 
-已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.0 + v1.1 多分支扩展）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。插件已加入 Web profile 的依赖与 bundle 清单。
+已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.1 + v1.1 多分支扩展）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。插件已加入 Web profile 的依赖与 bundle 清单。
 
 实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
 
