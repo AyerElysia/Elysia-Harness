@@ -24,6 +24,7 @@ VicissitudePlume Host 服务 ←──────────────┘
   ├─ CredentialRefs：凭据引用（不存明文）
   ├─ SessionBindings / WorkspaceDefaults：会话选库、工作区最近选择
   ├─ ToolGate：全局工具登记 + 按会话绑定限制可用
+  ├─ WikiPromptInjector：每 Agent 作用域 systemPrompt section，按选库/开关/文本注入或撤回记忆提示词
   ├─ GitManager：init / fetch / per-branch commit & push / 状态机
   ├─ WikiService：页、来源、提交、历史、lint
   ├─ BranchResolver：可选 branch → 本地 refs/heads/<branch> + HEAD 快照
@@ -53,15 +54,15 @@ vicissitude-plume/
   build/                     # 随包的 DSH Client closure-factory 打包预设
   src/
     index.ts                 # name / inject / Config / apply
-    errors.ts  types.ts  state.ts  service.ts  tools.ts
+    errors.ts  types.ts  prompt.ts  state.ts  service.ts  tools.ts
     repo/                    # manager, branches, init, git, gitRepo, exec, credentials, reconcile
-    session/                 # locator, bindings, tool-gate
+    session/                 # locator, bindings, tool-gate, prompt-injection
     wiki/                     # pages, snapshot, search, service, commit
     client/
       index.ts / api.ts / locales.ts / RepoPicker.tsx / WikiIcon.tsx
       SettingsPage.tsx / WikiBrowserPage.tsx
   tests/
-    host · repo · wiki · session · recovery · integration · protocol · client · client-ui
+    host · prompt · injection · repo · wiki · session · recovery · integration · protocol · client · client-ui
 ```
 
 所有工具、作用域过滤、监听器、Slot、RPC 都在 `ctx.effect` 内注册并释放。`apply()` 不阻塞在首次网络或 Git 操作上；耗时操作由服务状态和 UI 异步刷新。
@@ -78,7 +79,7 @@ stateDir/
   workspace-defaults.json  # workspaceKey → repoId | null
 ```
 
-仓库配置至少包含 `repoId`、`name`、`location`、`branch`（语义为**默认分支**，不是唯一可访问分支）、`legacyFingerprintBranch`、`credentialRef?`、`autoPush`、格式版本。`legacyFingerprintBranch` 在旧 state 迁移时固定为当时的 `branch`，之后修改默认分支也不变；它只用于接受旧版无 branch 指纹。`sync` 保持为默认分支的同步状态（旧状态兼容）；非默认分支的同步状态按分支名保存在 `branchSync: Record<branch, SyncState>`；旧版 `repositories.json` 缺 `branchSync` 时归一化为 `{}`；修改默认分支时旧默认分支状态迁入 `branchSync`，新默认分支从映射接回 `sync`。远程地址中的账号信息在日志/界面显示前必须脱敏。访问令牌或密码通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
+仓库配置至少包含 `repoId`、`name`、`location`、`branch`（语义为**默认分支**，不是唯一可访问分支）、`legacyFingerprintBranch`、`credentialRef?`、`autoPush`、格式版本，以及每仓库独立的 `prompt: { enabled: boolean, text: string }` 记忆提示词配置（新建默认启用+逐字默认文本；旧 state 缺该字段时同样迁移；`repositories.json` 持久化，不写入 Wiki 仓库）。`legacyFingerprintBranch` 在旧 state 迁移时固定为当时的 `branch`，之后修改默认分支也不变；它只用于接受旧版无 branch 指纹。`sync` 保持为默认分支的同步状态（旧状态兼容）；非默认分支的同步状态按分支名保存在 `branchSync: Record<branch, SyncState>`；旧版 `repositories.json` 缺 `branchSync` 时归一化为 `{}`；修改默认分支时旧默认分支状态迁入 `branchSync`，新默认分支从映射接回 `sync`。远程地址中的账号信息在日志/界面显示前必须脱敏。访问令牌或密码通过 DSH 凭据服务写入，或由系统 keychain／Git 凭据助手管理。
 
 `cordis.patch.yml` 只负责挂一个 bundle row 并传入 `stateDir: !!js dshHomePath('vicissitude-plume')`；不把动态仓库列表写成加载期配置。启动时读取状态文件，按版本校验并容忍旧格式迁移。
 
@@ -156,6 +157,13 @@ stateDir/
 4. 工具管理插件如果已按自己的规则限制/允许这些全局工具，那些限制照旧存在；本插件只决定“是否具备选库资格”，不提供逐项开关，也不改写工具管理插件的数据。
 5. 没有工具管理插件时：会话未选库 → 被本插件过滤掉；选库 → 5 个工具恢复为普通可用全局工具。
 6. `dispose` 时释放每个 Agent 的过滤、全局工具注册、监听器和 UI。卸载后再挂载能从 `stateDir` 恢复选择。
+
+### 7.3 记忆提示词注入（DSH systemPrompt）
+
+- `src/prompt.ts` 定义逐字确认的 `DEFAULT_WIKI_MEMORY_PROMPT`（默认启用）、`MAX_WIKI_MEMORY_PROMPT_LENGTH = 20000`、旧状态归一化 `normalizeStoredPrompt` 与 RPC 校验 `validateRepositoryPrompt`/`mergeRepositoryPrompt`。旧记录缺失/不可用 `prompt` → 默认启用+默认文本；已有 `prompt` 启用但空白或超长 → 回退默认文本；关闭状态允许自定义或空文本。`validateRepositoryPrompt` 校验完整 `{enabled: boolean, text: string}`，启用时 `trim()` 非空且长度 ≤ 上限；`mergeRepositoryPrompt` 校验 `updateRepo` 的部分 patch。
+- Host `WikiPromptInjector`（`src/session/prompt-injection.ts`）随服务 `init()` 启动：监听 `agent/created` / `agent/disposed` 并扫描已存在 live Agents；对每个 Agent 调用 `agent.ctx.systemPrompt.section({ name: 'vicissitude-plume:wiki-memory', order: 400, text: () => cache.get(sessionId)?.text ?? '', interpolate: false, replacement, retirement })`。section 注册在 Agent 作用域内（DSH `SystemPrompt.section` 的作用域覆盖/退役规则由 DSH 管理），`name`/`order` 稳定；空文本即撤回，DSH 不渲染空 section。
+- 同步 `text` 回调只读取按 sessionId 缓存的生效文本；缓存仅在生命周期/配置 RPC 中重算（无轮询）：`attach` 用 `bindings.ensure(sessionId, cwd)` → 仓库记录 → 若 `prompt.enabled` 则取 `prompt.text`；`setSessionRepo` 后 `refreshSession`；`setRepoPrompt`/`updateRepo`/`addRepo`/`deleteRepo` 后 `refreshAll`。同一 sessionId 的串行 job 与 Agent 所有权校验避免 dispose/切换竞态。`dispose` 释放所有已注册 section 并清空缓存；Agent 作用域释放也会清理自身注册。
+- 时机：DSH AgentLoop 在每步 `agent/pre-step` **之前**调用 `systemPrompt.assemble(context)` 求值 section 回调并固定该步文本，随后 `agent/pre-step` 监听器 `pinStep` 捕获绑定；`setSessionRepo` 已先写入新绑定并同步刷新缓存，因此下一次步骤组装与同一步骤的 pre-step pin/工具门控使用同一新绑定。已开始步骤保留旧 pin。提示词更新经 DSH 的 `system-message` 增量/替换通知/退役机制进入模型历史（`replacement`/`retirement` 为英文模型可见通知），不是新的用户消息。DSH 在记录 `compaction/summary` 后，下一次已接纳模型尝试的 `systemUpdates()` 会以同一份活跃 section 捕获生成 `source.reset` 重建头（并清空被压缩遮蔽的系统增量）；本插件使用普通非 complete section 而非一次性注入，因此压缩后系统头仍包含当前仓库提示词，后续编辑仍按普通替换更新。`tests/injection.spec.ts` 用真实 DSH `SystemPrompt`/`Session` 的 admission 与 `compaction/summary`/`replace`/`reset` 流程验证压缩前后文本仍在且无重复更新。
 
 ## 8. 页面与数据
 
@@ -254,13 +262,13 @@ sources: [src_...]
 
 ## 11. UI 与 RPC
 
-**设置页**（`settings.section`，id `vicissitude-plume`，order 70，label `navMemory`）：仓库列表与状态（默认分支使用 `defaultBranch` 文案/提示；显示 `availableBranches` 列表；另展示每个非默认分支的 `branchSync` 状态/待推送数/最近错误，`pending`/`diverged` 分支提供按其 branch 调用的 `retrySync` 按钮（aria-label `重试同步: branch`），默认分支原有状态与重试 UI 保持不变）；添加仓库向导（本地路径或远程 URL、默认分支、凭据引用、autoPush、测试连接），保存按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与状态提示；Git 凭据列表（共享条目，显示 host 与 secret 状态，“系统登录”按钮）与带 host 输入/提示的凭据表单；新增带 host 的 HTTPS 凭据后自动 `loginCredential`（显示正在请求系统登录…，成功刷新快照与成功状态，失败显示可读错误并自动打开通用托管平台 Token 教程）；失败状态、待同步与重试。Settings 不再有“Wiki 浏览”section，也不再有 Git 提交身份区块。 添加/编辑仓库与添加/编辑凭据的字段统一在共用 `ModalDialog` 弹窗中（`role=dialog`/`aria-modal`/`aria-labelledby`、首字段聚焦、Tab 焦点陷阱、Escape 或遮罩关闭并还原触发按钮焦点、busy 时禁止关闭）；关闭后清空表单状态与测试结果，保存/测试连接 success/error 在弹窗内显示，保存成功关闭弹窗并显示 notice，失败保持弹窗与输入。
+**设置页**（`settings.section`，id `vicissitude-plume`，order 70，label `navMemory`）：仓库列表与状态（默认分支使用 `defaultBranch` 文案/提示；显示 `availableBranches` 列表；另展示每个非默认分支的 `branchSync` 状态/待推送数/最近错误，`pending`/`diverged` 分支提供按其 branch 调用的 `retrySync` 按钮（aria-label `重试同步: branch`），默认分支原有状态与重试 UI 保持不变）；添加仓库向导（本地路径或远程 URL、默认分支、凭据引用、autoPush、测试连接），保存按钮在初始化/提交期间显示保存中/正在初始化并保存、spinner 与状态提示；Git 凭据列表（共享条目，显示 host 与 secret 状态，“系统登录”按钮）与带 host 输入/提示的凭据表单；新增带 host 的 HTTPS 凭据后自动 `loginCredential`（显示正在请求系统登录…，成功刷新快照与成功状态，失败显示可读错误并自动打开通用托管平台 Token 教程）；失败状态、待同步与重试。Settings 不再有“Wiki 浏览”section，也不再有 Git 提交身份区块。 仓库卡片“删除”之后增加“记忆提示词”按钮（英文 `Memory prompt`），通过同一 `ModalDialog` 打开每仓库提示词弹窗（启用开关、多行文本框、恢复默认、保存/取消；`aria-labelledby` 标题 id `vicissitude-plume-prompt-title`；启用时空白/超长禁用保存并显示本地化提示；保存成功后关闭并显示 `memoryPromptSaved`，失败保留输入并在弹窗内显示错误；恢复默认写回默认文本并重新启用）。 添加/编辑仓库与添加/编辑凭据的字段统一在共用 `ModalDialog` 弹窗中（`role=dialog`/`aria-modal`/`aria-labelledby`、首字段聚焦、Tab 焦点陷阱、Escape 或遮罩关闭并还原触发按钮焦点、busy 时禁止关闭）；关闭后清空表单状态与测试结果，保存/测试连接 success/error 在弹窗内显示，保存成功关闭弹窗并显示 notice，失败保持弹窗与输入。
 
 **顶部会话选择器（实际实现）**：空白新会话页注册 `conversation.hero.options`（id `vicissitude-plume-repo-picker-hero`，order 35），已有会话标题栏右侧注册 `conversation.session.header.utilities`（id `vicissitude-plume-repo-picker-header`，order 85，位于 Daybreak-Sentinel 群组选择器 order 90 左侧）。DSH 的 `ConversationHeader` 在 blank/`hideChrome` 时不渲染 header utilities，而 `ConversationContent` 只在 blank hero 且有 `sessionId` 时渲染 `conversation.hero.options`，因此两处互补且一个会话只显示一个选择器；不再注册 `conversation.input.left`。两处渲染同一 compact 的图标+文字+下拉 `Menu`（共享 `@deepseek-ai/dsh-client-ui-primitives`：anchor/items/selectedId/onSelect/onClose/portal/compact/minWidthFromAnchor），按钮带 title/aria-label/aria-haspopup/aria-expanded、busy 禁用；默认文案 `noRepo`（不使用 Wiki），菜单含 noRepo、仓库名称与状态/不可用项，失败显示重试。选择调用 `setSessionRepo(sessionId, repoId|null)`，Host 更新绑定和工作区默认并重新协调工具门。
 
 **只读记忆浏览页（左侧栏 main panel）**：`sidebar.panellist`（id `vicissitude-plume-browser`，order 32，label `navBrowser`，`WikiIcon` 接收 size）与 `main`（同 key）注册，不再作为 `settings.section`。全宽/全高 main 页面，桌面两栏（左侧可滚动/粘性页面与搜索结果列表，右侧阅读区），窄屏单列；首次进入/切换仓库自动加载页面并带 Abort/request id 竞态处理，选中页面显示加载态且旧响应不覆盖新选择；头部仓库选择器旁增加只读“查看分支”下拉（`browserBranch`，列出 RepoView.availableBranches，默认仓库默认分支，不加入会话顶部选库/RepoPicker）；未手动选过分支时跟随配置默认分支变化，显式选过后在其仍可用时保留；切换分支清理旧页面、搜索结果与阅读状态并让所有请求重新带 branch，旧分支响应被 abort/seq 丢弃；目标 branch HEAD 未返回前只显示加载占位、不回退显示 worktree 的旧 HEAD。正文用共享 `MarkdownText` 安全渲染，技术元数据/差异折叠，lint 放次要折叠区；搜索 Enter/按钮、空 query 回页面列表、含归档 toggle 刷新当前列表/结果；保留旧 revision、续读与历史分页、link/backlink/source 跳转和 lint 结果；只读 RPC。
 
-**界面 RPC / 快照契约（多分支）**：`RepoView` 增加 `availableBranches: string[]` 与 `branchSync: Record<branch, SyncState>`（`branch` 仍为默认分支，`sync` 为默认分支同步状态）；`browse` 输入 `{ repoId, includeArchived?, branch? }` 返回 `{ repoId, branch, head, availableBranches, pages }`；`browserSearch` 输入 `{ repoId, branch?, query, ... }` 返回带 `branch`；`browserRead`/`browserHistory` 输入带 `branch?`，返回带 `branch`；`browserLint` 输入 `{ repoId, branch? }` 返回带 `branch/availableBranches`；`retrySync(repoId, branch?)`（Client `retrySync(repoId, signal, branch?)`）按分支重试，缺省默认分支。`wiki_search`/`wiki_read`/`wiki_history`/`wiki_lint` 返回体都带 `branch`。Client 的 `VicissitudePlumeRemoteError` 保留 `details`（含 `availableBranches`）。
+**界面 RPC / 快照契约（多分支）**：`RepoView` 增加 `availableBranches: string[]` 与 `branchSync: Record<branch, SyncState>`（`branch` 仍为默认分支，`sync` 为默认分支同步状态）；`browse` 输入 `{ repoId, includeArchived?, branch? }` 返回 `{ repoId, branch, head, availableBranches, pages }`；`browserSearch` 输入 `{ repoId, branch?, query, ... }` 返回带 `branch`；`browserRead`/`browserHistory` 输入带 `branch?`，返回带 `branch`；`browserLint` 输入 `{ repoId, branch? }` 返回带 `branch/availableBranches`；`retrySync(repoId, branch?)`（Client `retrySync(repoId, signal, branch?)`）按分支重试，缺省默认分支。`wiki_search`/`wiki_read`/`wiki_history`/`wiki_lint` 返回体都带 `branch`。Client 的 `VicissitudePlumeRemoteError` 保留 `details`（含 `availableBranches`）。**记忆提示词 RPC**：`RepoView` 增 `prompt: { enabled, text }`；Host `setRepoPrompt({ repoId, prompt })`（校验失败 `WIKI_INVALID_INPUT`，成功 emit `repo-prompt-updated` 并刷新注入缓存）对应 Client `api.setRepoPrompt(repoId, prompt, signal)`/`ENDPOINTS.setRepoPrompt`；`updateRepo` patch 可选 `prompt`（部分字段）；`normalizeSnapshot`/`normalizePicker` 对缺失或非法 `prompt` 用 `normalizeStoredPrompt` 补齐，缺省默认启用。
 
 Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更新。UI 文案中英文齐全；所有 slot、监听器与 RPC 注册在 effect 中。
 
@@ -269,7 +277,7 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 - 仓库状态机：`uninitialized → needs-auth → ready`、`sync-pending`、`sync-failed`、`unavailable`；每种错误给可操作说明，禁止自动换库。
 - 认证失败或凭据缺失：保留本地仓库并提示需要凭据；不把密码/Token 写日志；远程 URL 显示时遮掉账号段。
 - Git 仓库损坏：拒绝写并报告；不自动 `reset --hard` 或清理用户文件。缓存损坏：删除 `.cache/llm-wiki` 并从 HEAD 重建。
-- 卸载：移除 5 个全局工具、每个 Agent 的 restrict、UI slot、RPC 和监听；不删仓库和状态文件。
+- 卸载：移除 5 个全局工具、每个 Agent 的 restrict、每个 Agent 作用域的 `systemPrompt` section、UI slot、RPC 和监听；不删仓库和状态文件（含提示词配置）。
 
 ## 13. 测试与验收
 
@@ -278,6 +286,7 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 - 集成：临时 DSH profile 装载/卸载；没有 ElyH 其它插件时工作；有工具管理插件时其默认关闭/逐项开关不被破坏；两个 Session 绑不同仓库互不干扰；一个 Session 切换仓库从下一 step 生效。
 - Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、远端分叉不 force。
 - UI 验收：设置、凭据不回显、新会话与会话顶部选择器、侧栏只读浏览（两栏/自动加载/搜索/竞态/无障碍）、事件刷新无轮询。
+- 记忆提示词验收：`tests/prompt.spec.ts` 覆盖默认逐字/默认启用、旧状态迁移、归一化、`setRepoPrompt` 持久化重启、`updateRepo` 保留/部分 patch、空白/超长/非法类型拒绝且不覆盖已存配置；`tests/injection.spec.ts` 用真实 DSH `SystemPrompt`+AgentLoop 覆盖未选库不注入且无工具、选库注入（`interpolate:false` 保留 `{{provider}}`）、禁用/改文本/换仓库/置 null 同步更新提示词与工具可见性、跨 Agent 同名仓库刷新、pre-step pin 与下一步一致、插件 dispose 清理且之后新建 Agent 无残留、继承工作区选库的新 Agent 首次组装注入、压缩后重建系统头仍含提示词且后续编辑生效；Client/UI 覆盖 `setRepoPrompt` endpoint/参数与 snapshot 归一化、仓库卡片按钮位置、可访问弹窗/焦点陷阱/Escape/焦点还原、开关/多行文本/恢复默认/保存取消、busy 与失败保留输入、编辑仓库弹窗不改提示词、中英 locale。
 - 多分支验收：`tests/branches.spec.ts` 覆盖默认 branch 回退；非 checked-out 分支上 search/read/history/lint/commit 不触碰 worktree 且不丢 dirty；两 branch 缓存/索引不混；branch 不存在列出 availableBranches；createBranch 成功/重放/重复/缺 branch/默认缺失/非法名字；non-checked-out 分支 CAS 与并发创建；per-branch push pending/diverged/重试；默认分支切换后的跨 branch 幂等拒绝与原 branch 显式重放、legacy 无 branch 指纹冻结分支、note 归一化/Target-Branch trailer、toolCommit change 事件。Client/UI 测试覆盖 5 工具 schema branch/createBranch、浏览页“查看分支”下拉与全请求 branch、切分支清理和旧响应保护、默认分支变化跟随/显式选择保留/HEAD 加载占位、Settings 逐分支 branchSync 状态和按 branch retrySync、中文/英文 locale。
 - 完整验收按[需求文档第 9 节](REQUIREMENTS.zh.md#9-验收)的 AC-01 至 AC-11；真实记忆库首次接入另需用户授权。
 
@@ -293,10 +302,11 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 ## 15. 实现状态与已知边界（2026-12-24）
 
-已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.2 + v1.1 多分支扩展）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。v0.2.2 另补齐 `wiki_commit` 的 `createSource` 原子来源/raw 写入、200 条上限说明、`wiki_history` note 与模型侧 `[WIKI_CODE]` 错误前缀；插件已加入 Web profile 的依赖与 bundle 清单。
+已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.2 + v1.1 多分支扩展 + 每仓库记忆提示词）：每仓库可编辑/启停/恢复默认的 `prompt` 配置经 DSH `systemPrompt` Agent 作用域 section 注入系统提示词（旧状态迁移默认启用+默认文本，RPC 校验非空/上限，dispose 清理）；多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。v0.2.2 另补齐 `wiki_commit` 的 `createSource` 原子来源/raw 写入、200 条上限说明、`wiki_history` note 与模型侧 `[WIKI_CODE]` 错误前缀；插件已加入 Web profile 的依赖与 bundle 清单。
 
 实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
 
+- 记忆提示词：每仓库 `prompt: { enabled, text }` 默认启用+逐字默认文本（旧 state 缺字段/非法值按归一化规则迁移，默认上限 20000 字符，启用时空白被 RPC 拒绝）；仅通过每 Agent 的 `ctx.systemPrompt.section`（`vicissitude-plume:wiki-memory`，order 400，`interpolate:false`）注入，未选库/禁用返回空文本；缓存刷新在 RPC 完成时同步，与下一步 `assemble()`/`agent/pre-step` pin 对齐，无轮询；插件/Agent 释放时清理注册。
 - UI 槽位：设置页仅保留 `settings.section` id `vicissitude-plume`（order 70，“Wiki 记忆”）；顶部会话选择器注册 `conversation.hero.options`（order 35）与 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读浏览页注册 `sidebar.panellist` 与 `main`（同 id `vicissitude-plume-browser`，sidebar order 32），不再放在 Settings。
 - 提交身份：不保存插件级 Git 提交身份（无身份字段/RPC/设置 UI）；commit 使用仓库自身 Git 配置，push 仍使用所选凭据；遗留 `git-identity.json` 忽略且不改写。
 - 系统 Git 登录：`host` 是可选 Git 服务器地址；`loginCredential` 通过系统 `git credential fill` 尝试登录（不覆盖 credential.helper、不借已存 secret askpass，允许系统交互），成功保存 secret 与 username；失败/取消/无 helper/超时保留凭据并走教程。真实 GCM/Keychain/libsecret 弹窗尚未人工验收，自动化测试用临时 git config + fake helper 覆盖。

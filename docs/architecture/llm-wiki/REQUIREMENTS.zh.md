@@ -33,7 +33,7 @@
 
 ### 3.2 非目标
 
-不是 RAG 接入器、向量库或知识图谱；不是记忆 Session、学习 Session、记忆角色或派工系统；不是 Session 预设或工具管理插件；不创建会话；不调用模型；不自动总结对话；不向提示词注入记忆；不维护自己的权限体系；不做跨仓库搜索与跨仓库链接。
+不是 RAG 接入器、向量库或知识图谱；不是记忆 Session、学习 Session、记忆角色或派工系统；不是 Session 预设或工具管理插件；不创建会话；不调用模型；不自动总结对话；不自动注入记忆正文（仅注入每个仓库可开关、可编辑的记忆提示词）；不维护自己的权限体系；不做跨仓库搜索与跨仓库链接。
 
 ## 4. 术语
 
@@ -162,8 +162,17 @@
 ### 7.9 生命周期与依赖
 
 - **FR-LIFE-01**：一个包 `@trisetide/vicissitude-plume`，包含 Host 与强相关 Web Client；不依赖 ElyH 的其它插件或按名称检查它们是否存在。
-- **FR-LIFE-02**：工具注册、作用域过滤、监听器、UI slot 和 RPC 都在 `ctx.effect` 中释放；卸载后无残留，数据保留。重新加载后仓库配置和会话绑定恢复。
-- **FR-LIFE-03**：安装后未选择任何仓库的会话不显示 5 个 Wiki 工具；插件不得设全局“启用记忆”开关或修改别人的工具开关。
+- **FR-LIFE-02**：工具注册、作用域过滤、每个 Agent 的记忆提示词 `systemPrompt` section、监听器、UI slot 和 RPC 都在 `ctx.effect`/Agent 作用域中释放；卸载后无残留，数据（含每个仓库的提示词配置）保留。重新加载后仓库配置和会话绑定恢复。
+- **FR-LIFE-03**：安装后未选择任何仓库的会话不显示 5 个 Wiki 工具，也不注入记忆提示词；插件不得设全局“启用记忆”开关或修改别人的工具开关。
+
+### 7.10 每仓库记忆提示词
+
+- **FR-PROMPT-01**：每个 Wiki 仓库独立保存 `prompt: { enabled, text }` 配置。所有已有与新建仓库默认启用并预置用户确认的默认记忆提示词（`DEFAULT_WIKI_MEMORY_PROMPT`，逐字保存，不得改写）；旧 `repositories.json` 缺少 `prompt` 字段时迁移为默认启用+默认文本；已有非法存值按固定规则归一化（启用但空白或任意状态超长回退默认文本，关闭状态的自定义/空文本（不超过上限）保留）。
+- **FR-PROMPT-02**：仅当会话当前选中该仓库且该仓库 `enabled=true` 时，通过 DSH 官方 `systemPrompt` 扩展点按 Agent 作用域注入系统提示词（`interpolate:false`，保留 `{{...}}` 字面量）。选库会话（含继承工作区默认的新会话）在会话开始时首次组装即应看到提示词；上下文压缩后的下一次模型尝试由 DSH 按当前活跃 section 重建系统头，提示词必须仍在（不得使用仅首轮生效的通道）。未选库、提示词关闭或插件卸载后不得注入；不得写入 Wiki 仓库、不得通过 `agent.inject` 或用户消息发送；不得轮询状态。
+- **FR-PROMPT-03**：设置页每个仓库卡片在现有“编辑/测试连接/删除”之后（“删除”右侧）提供“记忆提示词”按钮（英文 `Memory prompt`），点击打开共用 `ModalDialog` 弹窗：启用/关闭开关、预填当前文本的可编辑多行文本框、恢复默认（恢复默认文本并重新启用）、保存、取消；沿用 `role=dialog`/`aria-modal`/`aria-labelledby`/焦点陷阱/Escape/焦点还原/busy 禁止关闭；启用时空文本或超长禁用保存并显示提示；中英文 locale 完整；不得改变原“编辑仓库”弹窗既有行为。
+- **FR-PROMPT-04**：提示词配置持久化在插件 `stateDir/repositories.json`，重启保留。新增 Host RPC `setRepoPrompt({repoId, prompt})`（Client `api.setRepoPrompt(repoId, prompt, signal)`），校验 `enabled` 为布尔、`text` 为字符串、启用时 `text.trim()` 非空且长度不超过 20000 字符；`enabled=false` 允许空文本；`updateRepo` 的 patch 可带部分 `prompt` 字段，未带时保留原提示词。校验失败返回 `WIKI_INVALID_INPUT` 且不覆盖已存配置或其他字段。
+- **FR-PROMPT-05**：修改提示词文本/开关、切换选库（含切换到另一仓库或 `null`）后，后续模型步骤应看到新的系统提示词，并与五工具门控、session binding、`agent/pre-step` pin 在相同的步骤边界生效；已开始步骤保持旧 pin，不中途切换。
+- **FR-PROMPT-06**：插件 dispose/卸载必须释放全部 Agent 作用域的 system prompt section 与监听器，之后新建 Agent 也不得再注册；提示词配置与仓库数据保留。
 
 ## 8. 非功能要求、权限与隐私
 
@@ -188,6 +197,7 @@
 - **AC-10 可卸载与独立运行**：卸载后无残留工具/限制/监听器/UI；没有 ElyH 其它插件时，上述能力仍成立。
 - **AC-11 缓存重建**：删掉 `.cache/llm-wiki/` 后搜索仍能从 Markdown 重建；Git 历史与正文不受影响。
 - **AC-12 多分支**：五个工具都能用 `branch` 读取/搜索/历史/lint/提交非 checked-out 分支且不改变当前 worktree（dirty 也保留）；`wiki_commit` 无 branch 仍用默认分支旧流程；`createBranch` 从默认分支 HEAD 原子创建并拒绝重复/缺 branch/非法名；分支不存在时列出可用 branches；两个 branch 的搜索缓存互不混；branch A push 失败 pending 不被 branch B 成功覆盖，可按 branch 重试；浏览页“查看分支”下拉切换会让所有请求带 branch 并防旧响应覆盖。
+- **AC-13 记忆提示词**：每个仓库默认启用带逐字默认文本；设置页仓库卡片“删除”右侧“记忆提示词”按钮打开可访问弹窗，可切换开关、编辑多行文本、恢复默认并保存/取消；中英 locale 完整；旧 state 缺 `prompt` 按默认启用加载，非法输入被 RPC 拒绝且不覆盖；真实 DSH `systemPrompt` 仅对已选且启用该仓库的会话/Agent 注入，未选库/禁用不注入，选库会话首次组装即注入，压缩后重建系统头仍保留提示词，修改文本或切换仓库/置空后下一步骤生效并与工具门控、pin 一致，卸载/dispose 清理所有 section 与监听；仓库文件与既有用户数据不变。
 
 ## 10. 首版不做
 
