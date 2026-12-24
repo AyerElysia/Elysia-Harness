@@ -1,6 +1,9 @@
 # 爱莉记忆 Wiki 五工具迁移测试
 
 > 日期：2026-12-24（Asia/Shanghai）。状态：**测试完成；5 个工具的五轮成功提交已自动推送；发现的问题按约定只记录、未改代码。**
+>
+> **后续（2026-12-24）**：上述 ISSUE-01 ~ ISSUE-04 已处理，修复验收见 [修复验收报告](2026-12-24-vicissitude-plume-migration-fixes.zh.md)。下文保留原始迁移测试记录。
+>
 > 仓库：`Elysia-Wiki`（`repo_d6634b4f20034629`），分支 `main`，迁移前 HEAD `5e42109a76c589cf16c96e0bdbcaf977bc759f6a`，最终 HEAD `d5b4b6933bf3106f840ed76644b596481c4782c2`。
 > 需求与边界见 [LLM Wiki 需求](../architecture/llm-wiki/REQUIREMENTS.zh.md) 与 [Vicissitude-Plume 插件说明](../plugins/vicissitude-plume.zh.md)。
 

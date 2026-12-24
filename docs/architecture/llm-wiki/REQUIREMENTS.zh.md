@@ -121,8 +121,8 @@
 
 - **FR-TOOL-SEARCH**：`wiki_search` 必需 `query`，可选 `branch`（省略=默认分支）；在**目标 branch 的 HEAD 快照**对应搜索索引中找候选，返回 `branch`、`head`、`pageId`、标题、当前修订、短摘要；不得输出整页或自动拼答案。默认只搜活动页，可显式包含归档页。
 - **FR-TOOL-READ**：`wiki_read` 输入页面 ID 或来源引用，可选 `branch`（省略=默认分支）；从目标 branch HEAD 快照解析页面/来源。页面可另给 `revision` 读旧提交/blob（保持旧 revision 读取语义）。返回 `branch`、Markdown 正文、当前修订、链接/反链和来源引用；结果有大小上限与续读方式。只读。
-- **FR-TOOL-COMMIT**：`wiki_commit` 一次接收非空操作列表（新建、修订、归档、恢复），支持同批临时键；可选 `branch`（省略=默认分支）与 `createBranch`（必须显式给 branch、目标必须不存在，从默认分支 HEAD 创建并提交）。每次提交是一个 Git commit。详见第 7.6、7.7 节。
-- **FR-TOOL-HISTORY**：`wiki_history` 按 `pageId` 与可选 `branch`（省略=默认分支）在目标分支上返回提交链、版本、时间、作者 Session、diff/旧版句柄，并返回 `branch`。只读。
+- **FR-TOOL-COMMIT**：`wiki_commit` 一次接收非空操作列表（新建、修订、归档、恢复、创建来源），最多 200 条 operations（含 `createSource`），支持同批临时键；可选 `branch`（省略=默认分支）与 `createBranch`（必须显式给 branch、目标必须不存在，从默认分支 HEAD 创建并提交）。每次提交是一个 Git commit。详见第 7.6、7.7 节。
+- **FR-TOOL-HISTORY**：`wiki_history` 按 `pageId` 与可选 `branch`（省略=默认分支）在目标分支上返回提交链、版本、时间、作者 Session、subject、提交 note、diff/旧版句柄，并返回 `branch`；没有 note 时为 `null`。只读。
 - **FR-TOOL-LINT**：`wiki_lint` 可选 `branch`（省略=默认分支），报告目标分支的断链、悬空来源、重复别名、索引遗漏、缓存过期等；结果带 `branch`、`head` 与 `availableBranches`，只把语义级可疑项列给会话阅读；不得自动改正文。只读。
 
 ### 7.6 页面、链接与提交
@@ -131,7 +131,7 @@
 - **FR-PAGE-01**：每个页面用最小 YAML frontmatter 保存 `pageId`、`title`、可选 `kind`、`aliases`、`status`、`sources`；`pageId` 永久稳定，路径/标题不是身份；改名、移动不断旧链接。
 - **FR-PAGE-02**：页面正文是自由 Markdown；目录、主题、文体和取舍由作者决定，插件不设固定分类或模板校验。`index.md` 是普通页面。
 - **FR-PAGE-03**：内部链接使用 `[[pageId|显示文字]]` 并只按 `pageId` 解析；同一仓库内有效，跨仓库链接无效。
-- **FR-SOURCE-01**：来源记录和可选原文快照保存在 `sources/`、`raw/`，记录定位、哈希、时间；来源不可变；来源缺失或不可读时必须明确报错。
+- **FR-SOURCE-01**：来源记录和可选原文快照保存在 `sources/`、`raw/`，记录定位、哈希、时间；来源不可变；来源缺失或不可读时必须明确报错。来源通过 `wiki_commit` 的 `op:"createSource"` 创建：`sourceId` 全局唯一（字母/数字开头，可含 `._-`，1-128 字符），`record` JSON 对象写入 `sources/<sourceId>.json`；若 `record.rawPath` 是新的 `raw/` 路径，可在同批用 `rawContent` 写原文快照；已有 sourceId 或 raw 路径拒绝覆盖。同批页面的 `sourceRefs` 可引用同批 `createSource` 的 sourceId。
 - **FR-COMMIT-01**：所有写操作经 `wiki_commit` 形成一个 Git commit；正文、frontmatter、短索引、来源引用与链接在同一提交快照中一起生效。
 - **FR-COMMIT-02**：修改已有页面必须带 `baseRevision`（当前页面的 Git blob OID）；任一页版本已变就整批拒绝并列冲突，不自动合并、不覆盖。幂等键重试只生效一次并返回同一 commit/结果。新提交的请求指纹固定包含目标 branch（并写 `Target-Branch:` trailer），默认分支切换后跨 branch 同 key 不得重放；旧版无 branch 指纹仅在显式冻结的 `legacyFingerprintBranch` 上以旧公式（note 先归一化）兼容。
 - **FR-COMMIT-03**：以目标 branch 当前 commit 为父（新分支以默认分支 HEAD 为父），在临时 Git index 上构造 tree 并 `commit-tree`，再以读取到的 old head 对 `refs/heads/<branch>` 做 expected-old `update-ref` CAS；新分支用 expected-absent（空 old）原子创建，不能原地覆盖。目标 branch 不是当前 checked-out 分支时不做 checkout/reset、不触碰工作区/索引，可在当前 worktree dirty 时独立完成；目标正是 checked-out 分支时沿用 worktree clean 检查、`pendingReconcile` 与安全 `read-tree -m -u` reconcile 流程。提交成功后才同步受影响的缓存/工作区；失败只能标记待修复，不能伪称 commit 失败。外部移动目标 ref 时 CAS 失败报 `WIKI_REF_CONFLICT`。

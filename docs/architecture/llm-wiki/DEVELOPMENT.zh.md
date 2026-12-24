@@ -198,7 +198,8 @@ sources: [src_...]
     { "op": "create", "tempKey": "new-topic", "title": "...", "kind": "topic", "path": "topics/...md", "body": "Markdown...", "sourceRefs": [] },
     { "op": "revise", "pageId": "pg_...", "baseRevision": "<git blob oid>", "body": "...", "sourceRefs": ["src_..."] },
     { "op": "archive", "pageId": "pg_...", "baseRevision": "<git blob oid>" },
-    { "op": "restore", "pageId": "pg_...", "baseRevision": "<git blob oid>" }
+    { "op": "restore", "pageId": "pg_...", "baseRevision": "<git blob oid>" },
+    { "op": "createSource", "sourceId": "src_...", "record": { "locator": "...", "sha256": "...", "rawPath": "raw/..." }, "rawContent": "原文快照" }
   ],
   "note": "可选"
   ,"branch": "可选目标本地分支；省略=仓库默认分支"
@@ -208,7 +209,9 @@ sources: [src_...]
 
 `branch` 可省略（默认分支），也可给任意已存在本地分支。`createBranch: true` 时必须显式给 `branch` 且该 branch 不存在，父提交为默认分支 HEAD；`createBranch` 为 false/省略时绝不自动创建分支。
 
-`operations` 非空；每页每批最多一个操作；修改/归档/恢复要带 `baseRevision`。`create` 的 `tempKey` 只在本次请求内有效，正文可用 `[[~tempKey|label]]` 引用同批新页，宿主生成 pageId 后解析。`kind` 是可选开放标签；`path` 是展示位置、不可逃出仓库。
+`operations` 非空且一次最多 200 条（页面操作和 `createSource` 合计）；每页每批最多一个页面操作；修改/归档/恢复要带 `baseRevision`。`create` 的 `tempKey` 只在本次请求内有效，正文可用 `[[~tempKey|label]]` 引用同批新页，宿主生成 pageId 后解析。`kind` 是可选开放标签；`path` 是展示位置、不可逃出仓库。
+
+`createSource` 要求唯一的 `sourceId`（字母/数字开头，可含 `._-`，1-128 字符）和 JSON 对象 `record`，写入 `sources/<sourceId>.json`；如果 `record.rawPath` 是尚不存在的 `raw/` 路径，可在同批传 `rawContent` 写入 UTF-8 原文快照。已有 sourceId 或 raw 路径一律拒绝覆盖；同批页面 `sourceRefs` 可引用同批来源。提交结果增加 `sources: { sourceId, path, revision, rawPath }[]`，幂等重放返回同一列表。
 
 ### 9.1 提交算法
 
@@ -288,16 +291,16 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 | M3 | 搜索缓存重建、lint、只读浏览、自动 push 与同步状态 | AC-05 至 AC-11 通过 |
 | M4 | 体验补齐：错误提示、中英 locale、跨平台凭据覆盖 | 可以发首个公开版本 |
 
-## 15. 实现状态与已知边界（2026-12-23）
+## 15. 实现状态与已知边界（2026-12-24）
 
-已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.1 + v1.1 多分支扩展）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。插件已加入 Web profile 的依赖与 bundle 清单。
+已按本设计与需求实现 @trisetide/vicissitude-plume（v0.2.2 + v1.1 多分支扩展）：多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。v0.2.2 另补齐 `wiki_commit` 的 `createSource` 原子来源/raw 写入、200 条上限说明、`wiki_history` note 与模型侧 `[WIKI_CODE]` 错误前缀；插件已加入 Web profile 的依赖与 bundle 清单。
 
 实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
 
 - UI 槽位：设置页仅保留 `settings.section` id `vicissitude-plume`（order 70，“Wiki 记忆”）；顶部会话选择器注册 `conversation.hero.options`（order 35）与 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读浏览页注册 `sidebar.panellist` 与 `main`（同 id `vicissitude-plume-browser`，sidebar order 32），不再放在 Settings。
 - 提交身份：不保存插件级 Git 提交身份（无身份字段/RPC/设置 UI）；commit 使用仓库自身 Git 配置，push 仍使用所选凭据；遗留 `git-identity.json` 忽略且不改写。
 - 系统 Git 登录：`host` 是可选 Git 服务器地址；`loginCredential` 通过系统 `git credential fill` 尝试登录（不覆盖 credential.helper、不借已存 secret askpass，允许系统交互），成功保存 secret 与 username；失败/取消/无 helper/超时保留凭据并走教程。真实 GCM/Keychain/libsecret 弹窗尚未人工验收，自动化测试用临时 git config + fake helper 覆盖。
-- 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 由用户通过 Git 添加（`wiki_commit` 只校验/引用）。
+- 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 既可由用户通过 Git 添加，也可在 v0.2.2 起用 `wiki_commit` 的 `createSource` / `rawContent` 原子创建（写入后不可变，`wiki_commit` 也继续校验/引用已有来源）。
 - **FR-INDEX-02 实现修正**：v1 未物化 `log.md`、`catalog.json` 或 `links` 表；链接/反链从 HEAD 按需解析，历史来自 Git / `wiki_history`。
 - 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。
 - 多分支实现（v1.1）：`src/repo/branches.ts` 统一校验/解析；5 工具 schema 各有可选 `branch`，`wiki_commit` 另有 `createBranch`。读操作按目标 branch HEAD 对象；写操作对 `refs/heads/<target>` CAS；新分支以默认分支 HEAD 为父并用空 old 值原子创建；非 checked-out 目标不写 pendingReconcile、不碰工作区（dirty 也可），只在提交后重建该分支缓存；checked-out 目标沿用原 clean 检查 + pending reconcile。缓存默认分支保留旧路径，其它分支用 `branches/<slug>-<hash>/search.sqlite`；`repo.branchSync` 保存非默认分支同步状态、`repo.sync` 兼容默认分支；`retrySync(repoId, branch?)` 可按分支重试。设置页卡片显示 availableBranches 与逐分支 branchSync 状态/错误并提供按 branch 重试按钮。`service.toolCommit` 成功（含重放）后 emitChange(`tool-commit`, {repoId, branch, ...})。
