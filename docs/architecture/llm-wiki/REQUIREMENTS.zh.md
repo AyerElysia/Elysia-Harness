@@ -1,6 +1,6 @@
 # 渡尘之羽（Vicissitude-Plume）插件需求文档
 
-> 状态：2026-12-23，v1.1 多分支扩展（逐工具调用目标分支、显式 createBranch、按分支缓存与同步、浏览页查看分支）；**已实现**（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/进程 kill 注入未验收；详见[插件文档](../../plugins/vicissitude-plume.zh.md)）。
+> 状态：2026-12-23，v1.1 多分支扩展（逐工具调用目标分支、显式 createBranch、按分支缓存与同步、浏览页查看分支）；2026-12-25 增补事件触发远端 fast-forward 与 `wiki_commit` 提交前预检契约（FR-SYNC-02/05/06/07、FR-BRANCH-06/07）；**已实现**（Host + Client；自动化测试/构建通过，真实 GUI/远程认证/进程 kill 注入未验收；详见[插件文档](../../plugins/vicissitude-plume.zh.md)）。
 > 关联文档：[LLM Wiki 原始讨论（已被本方案收束）](README.zh.md) · [开发文档](DEVELOPMENT.zh.md) · [插件契约](../../plugins/vicissitude-plume.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
 
 ## 1. 文档目的
@@ -94,10 +94,13 @@
 - **FR-INIT-01**：添加本地空目录或空仓库时，创建最小 Wiki 结构、`.gitignore` 和格式标识，进行一次初始 commit。
 - **FR-INIT-02**：添加远程仓库时，先获取并检查；若远程是空仓库，初始化结构并提交；若已经是合法 Wiki，直接接入；若是有内容但不具 Wiki 格式的普通仓库，**拒绝自动初始化**并说明原因。
 - **FR-INIT-03**：初始结构使用仓库根目录 `llm-wiki.json` 作为格式/版本标识（例如 `format: "llm-wiki"`, `version: 1`），并包含 `wiki/index.md` 的最小页面。
-- **FR-SYNC-01**：每次 `wiki_commit` 成功后：若配置了远程且 `autoPush` 为真，对**本次目标 branch** 自动 push（`refs/heads/<branch>:refs/heads/<branch>`）。推送失败不回滚本地 commit；该 branch 的状态置为待同步并显示错误，后续可按 branch 重试。禁止强制 push。
-- **FR-SYNC-02**：远程目标分支已分叉/非快进时，必须停下并报告；只把该 branch 标记为 diverged，不自动 pull、merge、rebase 或 force push。
-- **FR-SYNC-04**：同步状态按 branch 保持：`branch A` 的 pending/diverged 不能被 `branch B` 的成功推送覆盖或丢失；默认分支的旧 `sync` 字段保持兼容；`retrySync(repoId, branch?)` 可只重试指定 branch（省略=默认分支）。
-- **FR-SYNC-03**：初始化或提交后的工作区不是由 Git 正常检出的状态（脏工作区、冲突）时，不得静默覆盖；应给出可行动的错误状态。
+- **FR-SYNC-01**：`wiki_commit` 成功后：若配置了远程且 `autoPush` 为真，对**本次目标 branch** 自动 push（`refs/heads/<branch>:refs/heads/<branch>`）。推送失败不回滚本地 commit；该 branch 的状态置为待同步并显示错误，后续可按 branch 重试。禁止强制 push。
+- **FR-SYNC-02**：远端同步只走通用 Git CLI（现有 `RepoManager` 凭据/askpass runner 的 `git fetch origin` + 本地分支与对应 remote tracking ref 比较），对所有 Git 远端/托管平台一视同仁，不得写供应商专用 API 或按 URL host 分支。仅当本地 HEAD 是远端 HEAD 的祖先时自动 fast-forward（或等价的安全快进），且本地 ref 用 expected-old CAS 更新；本地领先保留；两者历史分叉必须停下并在严格调用（提交前预检/retrySync）报 `WIKI_REMOTE_DIVERGED`，事件同步记 `diverged` 状态。绝不自动 merge、rebase 或 force push；fetch 认证/网络失败不得声称已同步，且不得吞掉本地领先的 pending/`commitsAhead`。
+- **FR-SYNC-04**：同步状态按 branch 保持：`branch A` 的 pending/diverged 不能被 `branch B` 的成功推送或成功同步覆盖或丢失；默认分支的旧 `sync` 字段保持兼容；`retrySync(repoId, branch?)` 先验证指定 branch，再 fetch/安全 fast-forward，最后非强制 push（省略=默认分支）；失败仍按 branch 记录（认证/失败/分叉）并保留本地 commit。
+- **FR-SYNC-03**：初始化、同步或提交后的工作区不是由 Git 正常检出的状态（脏工作区、未跟踪文件、冲突）时，不得静默覆盖；应给出可行动的错误状态。fast-forward 前必须检查 checked-out 工作区干净（含 staged/unstaged/untracked）；非 checked-out 分支不得 checkout 或触碰 worktree/index，只原子更新本地 ref。
+- **FR-SYNC-05（事件触发的自动同步）**：在真实 DSH 事件 `agent/pre-step` 的每个新回合首步（`step === 1`）为当前会话选中的仓库同步默认分支：fetch 后本地落后则 fast-forward；同回合后续子步骤不得重复联网；不得用 `setInterval`/`setTimeout` 轮询。fast-forward 后必须重建该分支 SQLite 搜索缓存（`SearchService.ensureFresh`）并刷新 `WikiPromptInjector` 的提示词/总览缓存；未选库或本地仓库无 origin 时 no-op。网络/认证/分叉/脏工作区等失败只记录分支同步状态（不得让 `pre-step` 抛错阻塞对话）。DSH 在 `agent/pre-step` 之前完成本轮 `systemPrompt.assemble()`：若自动同步使总览落后一步，工具读取必须仍走最新 HEAD/重建缓存，不得返回 stale 数据；刷新后的提示词/总览从后续步骤生效。
+- **FR-SYNC-06（wiki_commit 提交前预检）**：每次 `wiki_commit` 必须在 repo 写锁内、读取提交基线 HEAD 之前先做远端检查/安全 fast-forward：已有目标分支同步目标分支；省略 `branch` 同步默认分支；`createBranch:true` 同步默认分支 HEAD 并确认远端不存在同名目标分支（否则拒绝），随后才按新 HEAD 走原有 snapshot/baseRevision/请求指纹/幂等/commit/push 流程。本地领先继续提交；历史分叉返回 `WIKI_REMOTE_DIVERGED` 且不提交、不覆盖；fetch 认证/网络失败优先安全拒绝提交并给清晰错误、记录状态（不可盲目本地提交造成分叉）；无 origin 的本地仓库照常。严格预检失败时 HEAD、worktree、index 与远端保持不变（已记录的状态除外）。
+- **FR-SYNC-07（快进后的工作区与缓存原子性）**：checked-out 分支 fast-forward 复用 `pendingReconcile`：先持久化 `{oldHead,newHead}`，`update-ref` CAS 成功后用 `git read-tree -m -u <oldHead> <newHead>` 安全推进 index/worktree（禁止 `checkout-index -f`/强制覆盖），失败保留 `pendingReconcile`/`recovery` 并记 `WIKI_RECOVERY_CONFLICT`，后续 reconcile 与 `repairRepo` 继续可用。成功或失败都必须重建/标记该分支搜索缓存与提示词缓存；非 checked-out 分支 fast-forward 不写 pending/recovery、不切分支，仅 CAS 本地 ref 并重建该分支缓存。
 
 ### 7.3 会话选库与继承
 
@@ -135,7 +138,7 @@
 - **FR-SOURCE-01**：来源记录和可选原文快照保存在 `sources/`、`raw/`，记录定位、哈希、时间；来源不可变；来源缺失或不可读时必须明确报错。来源通过 `wiki_commit` 的 `op:"createSource"` 创建：`sourceId` 全局唯一（字母/数字开头，可含 `._-`，1-128 字符），`record` JSON 对象写入 `sources/<sourceId>.json`；若 `record.rawPath` 是新的 `raw/` 路径，可在同批用 `rawContent` 写原文快照；已有 sourceId 或 raw 路径拒绝覆盖。同批页面的 `sourceRefs` 可引用同批 `createSource` 的 sourceId。
 - **FR-COMMIT-01**：所有写操作经 `wiki_commit` 形成一个 Git commit；正文、frontmatter、短索引、来源引用与链接在同一提交快照中一起生效。
 - **FR-COMMIT-02**：修改已有页面必须带 `baseRevision`（当前页面的 Git blob OID）；任一页版本已变就整批拒绝并列冲突，不自动合并、不覆盖。幂等键重试只生效一次并返回同一 commit/结果。新提交的请求指纹固定包含目标 branch（并写 `Target-Branch:` trailer），默认分支切换后跨 branch 同 key 不得重放；旧版无 branch 指纹仅在显式冻结的 `legacyFingerprintBranch` 上以旧公式（note 先归一化）兼容。
-- **FR-COMMIT-03**：以目标 branch 当前 commit 为父（新分支以默认分支 HEAD 为父），在临时 Git index 上构造 tree 并 `commit-tree`，再以读取到的 old head 对 `refs/heads/<branch>` 做 expected-old `update-ref` CAS；新分支用 expected-absent（空 old）原子创建，不能原地覆盖。目标 branch 不是当前 checked-out 分支时不做 checkout/reset、不触碰工作区/索引，可在当前 worktree dirty 时独立完成；目标正是 checked-out 分支时沿用 worktree clean 检查、`pendingReconcile` 与安全 `read-tree -m -u` reconcile 流程。提交成功后才同步受影响的缓存/工作区；失败只能标记待修复，不能伪称 commit 失败。外部移动目标 ref 时 CAS 失败报 `WIKI_REF_CONFLICT`。
+- **FR-COMMIT-03**：每次提交先按 FR-SYNC-06 完成远端预检/安全快进，再以目标 branch 当前（预检后）commit 为父（新分支以预检后默认分支 HEAD 为父），在临时 Git index 上构造 tree 并 `commit-tree`，再以读取到的 old head 对 `refs/heads/<branch>` 做 expected-old `update-ref` CAS；新分支用 expected-absent（空 old）原子创建，不能原地覆盖。目标 branch 不是当前 checked-out 分支时不做 checkout/reset、不触碰工作区/索引，可在当前 worktree dirty 时独立完成；目标正是 checked-out 分支时沿用 worktree clean 检查、`pendingReconcile` 与安全 `read-tree -m -u` reconcile 流程。提交成功后才同步受影响的缓存/工作区；失败只能标记待修复，不能伪称 commit 失败。外部移动目标 ref 时 CAS 失败报 `WIKI_REF_CONFLICT`。
 - **FR-COMMIT-04**：checked-out 目标分支工作区有未提交改动时不覆盖，报脏工作区；非 checked-out 目标分支不受当前工作区脏状态阻塞且绝不覆盖本地改动。提交信息记录作者 Session、幂等键等审计信息；不重写历史、不物理删除旧正文。
 - **FR-INDEX-01**：每个分支的搜索索引用 SQLite FTS5 存储，可按 (branch, head) 维度从该分支 HEAD 的 Markdown 重建；重建失败或尚未追上目标 branch HEAD 时不得声称“没有记忆”。分支缓存互不混用。
 - **FR-INDEX-02（v1 实现修正）**：派生数据只物化每个 (branch, head) 的 `pages` / `page_fts` / `index_meta`；链接/反链从目标 branch HEAD 按需解析，历史由 Git / `wiki_history` 提供。原设计的 `log.md`、`catalog.json` 与 `links` 表在 v1 **未实现**，不得当作已实现能力。
@@ -147,8 +150,8 @@
 - **FR-BRANCH-03**：目标 branch 不存在且未显式创建时返回 `WIKI_BRANCH_NOT_FOUND`，消息列出可用本地分支，details 带 `{ branch, defaultBranch, availableBranches }`；`wiki_lint` 结果/浏览列表与 RepoView 提供 `availableBranches`。
 - **FR-BRANCH-04**：所有读操作按目标 branch 的 HEAD 快照：`wiki_search` 搜该分支缓存；`wiki_read` 读该分支页面/来源（同时给 `revision` 时保持旧 commit/blob 读取语义）；`wiki_history` 在该分支上跑历史；`wiki_lint` 检查该分支。结果都显式带 `branch`（读结果保留 head/revision/currentRevision）。
 - **FR-BRANCH-05**：`wiki_commit` 可写任意已存在本地分支，父提交是该目标 branch 当前 commit；只有目标正是当前 checked-out 分支时才要求 worktree clean 并走旧 pendingReconcile/reconcile 流程；其它目标 branch 完全通过 Git 对象与 `refs/heads/<branch>` 更新完成，不切分支、不 checkout/reset，不触碰当前 worktree 或 index。
-- **FR-BRANCH-06**：`wiki_commit` 可选 `createBranch: boolean`：为 true 时必须同时显式给 `branch`（否则 `WIKI_BRANCH_REQUIRED`），该 branch 必须不存在（否则 `WIKI_BRANCH_EXISTS`），从仓库默认分支 HEAD 创建新分支并提交；以 expected-absent update-ref 原子创建，并发创建竞争报 `WIKI_REF_CONFLICT`。目标等于默认分支且不存在照常报错；默认分支不存在也报 `WIKI_BRANCH_NOT_FOUND`。`: false`/省略绝不自动创建。成功 `createBranch` 的同幂等键重试仍按 trailer 重放。
-- **FR-BRANCH-07**：push 只针对目标 branch；同步状态按 branch 持久化（默认分支兼容沿用 `record.sync`，其它分支在 `record.branchSync[branch]`）。A 分支 pending/diverged 不被 B 分支成功覆盖；`retrySync(repoId, branch?)` 可按分支重试；远程分叉只标记该 branch 且不 force push。
+- **FR-BRANCH-06**：`wiki_commit` 可选 `createBranch: boolean`：为 true 时必须同时显式给 `branch`（否则 `WIKI_BRANCH_REQUIRED`），该 branch 必须不存在本地（否则 `WIKI_BRANCH_EXISTS`；远端跟踪分支已存在且本地不存在时以 `WIKI_REMOTE_DIVERGED` 拒绝自动创建），先按 FR-SYNC-06 同步默认分支 HEAD，再从该默认分支 HEAD 创建新分支并提交；以 expected-absent update-ref 原子创建，并发创建竞争报 `WIKI_REF_CONFLICT`。目标等于默认分支且不存在照常报错；默认分支不存在也报 `WIKI_BRANCH_NOT_FOUND`。`: false`/省略绝不自动创建。成功 `createBranch` 的同幂等键重试仍按 trailer 重放。
+- **FR-BRANCH-07**：push 只针对目标 branch；同步状态按 branch 持久化（默认分支兼容沿用 `record.sync`，其它分支在 `record.branchSync[branch]`）。A 分支 pending/diverged 不被 B 分支成功覆盖；`retrySync(repoId, branch?)` 先 fetch/安全 fast-forward 再按分支重试 push；远程分叉只标记该 branch 且不 force push。带 `branch` 的 `wiki_commit` 同样在提交前同步该目标分支（FR-SYNC-06），非 checked-out 分支快进只更新 ref 与缓存、不换 worktree。
 - **FR-BRANCH-08**：搜索缓存按 branch 区分（至少 (branch, head) 维度）；默认分支兼容旧路径 `.cache/llm-wiki/search.sqlite`，其它分支独立路径；`ensureFresh`、`search`、`inspectCache` 均 branch-aware；`.cache/` 仍被 ignore 且只放派生数据。
 - **FR-BRANCH-09**：Wiki 浏览页（侧栏 main panel）提供只读的“查看分支”下拉：列出可用 branches，默认选中仓库默认 branch；browse/search/read/history/lint 请求都带 `branch`；切换 branch 清理旧页面/旧搜索结果/旧阅读状态，并防旧响应覆盖。会话顶部仓库选择器不增加 branch（会话仍只绑定仓库）。
 - **FR-BRANCH-10**：RepoView 扩展 `availableBranches` 与 `branchSync`；browse/search/read/history/lint 的 Host/客户端返回类型均带 `branch`；旧 state 记录（无 branchSync）与旧版无 branch 调用兼容。
@@ -170,10 +173,10 @@
 - **FR-PROMPT-01**：每个 Wiki 仓库独立保存 `prompt: { text: string }` 记忆提示词文本（取消每仓库 `enabled` 字段/开关，不再设置固定字符上限）。所有已有与新建仓库默认预置用户逐字确认的默认记忆提示词（`DEFAULT_WIKI_MEMORY_PROMPT`，不得改写）；旧 `repositories.json` 缺少 `prompt` 或 `text` 非字符串时加载默认文本；旧 round1 `{ enabled, text }` 记录迁移为只保留 `text`，保存的空文本保留；`updateRepo` 未带 `prompt` 时保留原文本。
 - **FR-PROMPT-02**：会话级两个独立开关 `injectMemoryPrompt`、`injectOverview` 默认均为 `true`，保存在会话绑定（`session-bindings.json`）并在重启后保留；`workspace-defaults.json` 只保存 `repoId`/时间，不存开关；新会话继承仓库选择但开关始终默认 `true`。切换仓库保留该会话开关值；`repoId=null` 时两开关界面隐藏，且无论取值如何均不注入任何文本、五个工具保持隐藏。
 - **FR-PROMPT-03**：仅当会话当前选中仓库且 `injectMemoryPrompt=true` 时，通过 DSH 官方 `systemPrompt` 扩展点按 Agent 作用域注入记忆提示词 section（`vicissitude-plume:wiki-memory`，order 400，`interpolate:false`，保留 `{{...}}` 字面量），来源为仓库设置中的 `prompt.text`（空白文本不注入）。不得使用 `agent.inject` 或用户消息，不得轮询。选库会话（含继承工作区选库的新会话）在会话开始时首次组装即注入；上下文压缩后的下一次模型尝试由 DSH 按当前活跃 section 重建系统头，提示词必须仍在。
-- **FR-PROMPT-04**：仅当会话当前选中仓库且 `injectOverview=true` 时，通过同一 Agent 的第二个独立 `systemPrompt.section`（`vicissitude-plume:wiki-overview`，order 410，排在记忆提示词之后，`interpolate:false`）注入短索引总览。来源必须是所选仓库**默认分支 HEAD** 上 active Markdown 页面 `wiki/overview.md` 的正文，直接读取 Git blob；不是 SQLite 或插件 state 副本，不自动创建，不设字符数上限、不截断。页面缺失、正文为空/纯空白或已归档时该 section 为空。`wiki_commit` 成功后以及选库、开关、仓库默认分支/配置变更、卸载时刷新或移除；会话开始、继承选库的新会话、压缩后都要仍在。两 section 互相独立，任一开关关闭只撤回对应 section。
+- **FR-PROMPT-04**：仅当会话当前选中仓库且 `injectOverview=true` 时，通过同一 Agent 的第二个独立 `systemPrompt.section`（`vicissitude-plume:wiki-overview`，order 410，排在记忆提示词之后，`interpolate:false`）注入短索引总览。来源必须是所选仓库**默认分支 HEAD** 上 active Markdown 页面 `wiki/overview.md` 的正文，直接读取 Git blob；不是 SQLite 或插件 state 副本，不自动创建，不设字符数上限、不截断。页面缺失、正文为空/纯空白或已归档时该 section 为空。`wiki_commit` 成功后以及选库、开关、仓库默认分支/配置变更、自动同步 fast-forward 改变默认分支 HEAD 后、卸载时刷新或移除；会话开始、继承选库的新会话、压缩后都要仍在。两 section 互相独立，任一开关关闭只撤回对应 section。
 - **FR-PROMPT-05**：设置页每个仓库卡片在现有“编辑/测试连接/删除”之后（“删除”右侧）提供“记忆提示词”按钮（英文 `Memory prompt`），点击打开共用 `ModalDialog` 弹窗：预填当前文本的可编辑多行文本框、恢复默认（恢复默认文本）、保存、取消；无每仓库启用/关闭开关，不因空文本或长度禁用保存。沿用 `role=dialog`/`aria-modal`/`aria-labelledby`/焦点陷阱/Escape/焦点还原/busy 禁止关闭；中英文 locale 完整；不得改变原“编辑仓库”弹窗既有行为。
 - **FR-PROMPT-06**：新增 Host RPC `setSessionInjection({ sessionId, injectMemoryPrompt?, injectOverview? })`（Client `api.setSessionInjection(sessionId, patch, signal)`），校验提供的字段为布尔并同步刷新注入缓存；`getSessionRepo`/`setSessionRepo`/`setSessionInjection` 返回的 `PickerSnapshot` 含 `injectMemoryPrompt`、`injectOverview`；顶部共享 `RepoPicker`（hero 与 header 两处）在已选具体仓库时于菜单最底部渲染两个可独立切换、可访问的开关，默认均选中；无库时不显示；切换仓库保留值；保存失败保留显示值并显示可重试错误。
-- **FR-PROMPT-07**：提示词配置持久化在插件 `stateDir/repositories.json`，重启保留。Host RPC `setRepoPrompt({repoId, prompt})`（Client `api.setRepoPrompt(repoId, prompt, signal)`）校验 `prompt` 为对象且 `text` 为字符串，允许空文本与任意长度；`updateRepo` 的 patch 可带部分 `prompt: { text? }`，未带时保留原提示词。校验失败返回 `WIKI_INVALID_INPUT` 且不覆盖已存配置或其他字段。修改提示词文本、会话开关、切换选库（含另一仓库或 `null`）或 `wiki_commit` 成功修改总览后，后续模型步骤应看到相应新文本/空文本，并与五工具门控、session binding、`agent/pre-step` pin 在相同步骤边界生效；已开始步骤保持旧 pin。插件 dispose/卸载必须释放全部 Agent 作用域的两个 system prompt section 与监听器，之后新建 Agent 不得再注册；提示词配置、会话开关与仓库数据保留。
+- **FR-PROMPT-07**：提示词配置持久化在插件 `stateDir/repositories.json`，重启保留。Host RPC `setRepoPrompt({repoId, prompt})`（Client `api.setRepoPrompt(repoId, prompt, signal)`）校验 `prompt` 为对象且 `text` 为字符串，允许空文本与任意长度；`updateRepo` 的 patch 可带部分 `prompt: { text? }`，未带时保留原提示词。校验失败返回 `WIKI_INVALID_INPUT` 且不覆盖已存配置或其他字段。修改提示词文本、会话开关、切换选库（含另一仓库或 `null`）、`wiki_commit` 成功修改总览或自动同步 fast-forward 改变默认分支 HEAD 后，后续模型步骤应看到相应新文本/空文本，并与五工具门控、session binding、`agent/pre-step` pin 在相同步骤边界生效；首步 pre-step 同步晚于该步组装时，该步工具仍读最新 HEAD，新总览从下一步生效；已开始步骤保持旧 pin。插件 dispose/卸载必须释放全部 Agent 作用域的两个 system prompt section 与监听器，之后新建 Agent 不得再注册；提示词配置、会话开关与仓库数据保留。
 - **FR-PROMPT-06**：插件 dispose/卸载必须释放全部 Agent 作用域的 system prompt section 与监听器，之后新建 Agent 也不得再注册；提示词配置与仓库数据保留。
 
 ## 8. 非功能要求、权限与隐私
@@ -194,7 +197,7 @@
 - **AC-05 跨会话找回**：在另一个会话、重启后，对新库运行 `wiki_search` / `wiki_read` 能读回同一条记忆和来源。
 - **AC-06 版本与冲突**：同一页修订出新版后旧版仍可读；旧版全文可通过 Git 找回；并发提交基于旧 `baseRevision` 时第二个整批失败，无新 commit。
 - **AC-07 幂等与崩溃**：同幂等键重试只生成一个 commit；在提交前、中、后终止进程，HEAD 只可能是完整旧态或完整新态。
-- **AC-08 自动 push**：有远程的仓库提交成功后自动 push；人为制造 push 失败时本地 commit 保留，界面显示待同步，重试可恢复。
+- **AC-08 自动 push 与远端同步**：有远程的仓库提交成功后自动 push；人为制造 push 失败时本地 commit 保留，界面显示待同步，重试可恢复。两个独立 clone/state 共用一个裸远程时：A push 后 B 的回合首步 `agent/pre-step` 自动 fetch+fast-forward 并重建 SQLite 搜索与提示词/总览缓存（同回合后续 step 不重复 fetch）；B 未走事件直接 `wiki_commit` 时先在工具内 fetch/FF 再提交，parent 为远端新 HEAD 且 push 成功；B 本地领先保留 pending/提交；两边分叉时 `wiki_commit` 报 `WIKI_REMOTE_DIVERGED` 且 HEAD/worktree/远端不变；checked-out dirty/untracked 不覆盖；非 checked-out 分支只更新 ref 不换 worktree；无 origin 不受影响；fetch 网络/认证失败拒绝提交并记录，不宣称同步成功；所有远端用同一通用 Git CLI（含非 GitHub URL 经 `insteadOf` 映射验证），无供应商 API/轮询。
 - **AC-09 只读浏览**：从左侧栏打开 main 浏览页可自动加载页面并看搜索、Markdown 正文、来源、历史 diff 和 lint；不直接读 Git/缓存，不轮询。
 - **AC-10 可卸载与独立运行**：卸载后无残留工具/限制/监听器/UI；没有 ElyH 其它插件时，上述能力仍成立。
 - **AC-11 缓存重建**：删掉 `.cache/llm-wiki/` 后搜索仍能从 Markdown 重建；Git 历史与正文不受影响。
@@ -203,4 +206,4 @@
 
 ## 10. 首版不做
 
-不迁移旧 `Data/workspace`（导入器另做需求）；不做自动摘要、自动生成主题或关系；不做向量/graph；不做跨仓库搜索/链接；不做多人共享或云同步；不做自动 pull/rebase/force push；不做 Session 预设和逐项工具开关；不创建会话、记忆 Session 或 `wiki_request_review`；不写任何 `SOUL` / `USER` / `MEMORY`。
+不迁移旧 `Data/workspace`（导入器另做需求）；不做自动摘要、自动生成主题或关系；不做向量/graph；不做跨仓库搜索/链接；不做多人共享或云同步；不做自动 merge/rebase/force push；自动 fetch 与安全 fast-forward 仅按 FR-SYNC-05/06 的事件与提交前预检触发且仅限本地 HEAD 是远端 HEAD 祖先；不做 Session 预设和逐项工具开关；不创建会话、记忆 Session 或 `wiki_request_review`；不写任何 `SOUL` / `USER` / `MEMORY`。

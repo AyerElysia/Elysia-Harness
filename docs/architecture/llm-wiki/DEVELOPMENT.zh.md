@@ -1,6 +1,6 @@
 # 渡尘之羽（Vicissitude-Plume）插件开发文档
 
-> 状态：2026-12-23，v1.1 多分支扩展设计（逐工具调用 `branch`、显式 `createBranch`、按分支缓存/同步、浏览页查看分支）；**已实现**（Host + Client；自动化测试/构建通过；真实 GUI/远程认证/进程 kill 注入未验收）。
+> 状态：2026-12-23，v1.1 多分支扩展设计（逐工具调用 `branch`、显式 `createBranch`、按分支缓存/同步、浏览页查看分支）；2026-12-25 增补通用 Git 事件触发远端 fast-forward 与 `wiki_commit` 提交前预检；**已实现**（Host + Client；自动化测试/构建通过；真实 GUI/远程认证/进程 kill 注入未验收）。
 > 关联：[需求文档](REQUIREMENTS.zh.md) · [插件契约](../../plugins/vicissitude-plume.zh.md) · [插件架构图](diagrams/plugin-architecture.png) · [提交流程图](diagrams/plugin-commit-flow.png)。
 
 ## 1. 目标与约束
@@ -27,6 +27,7 @@ VicissitudePlume Host 服务 ←──────────────┘
   ├─ WikiPromptInjector：每 Agent 作用域两个 systemPrompt section，按选库/会话双开关/文本注入或撤回记忆提示词与 Git 短索引总览
   ├─ WikiOverviewReader：直接读取所选仓库默认分支 HEAD 的 active wiki/overview.md 正文（无缓存/状态副本）
   ├─ GitManager：init / fetch / per-branch commit & push / 状态机
+  ├─ RemoteSync：通用 git fetch origin + 祖先判定 + 仅安全 fast-forward / worktree reconcile / 缓存重建
   ├─ WikiService：页、来源、提交、历史、lint
   ├─ BranchResolver：可选 branch → 本地 refs/heads/<branch> + HEAD 快照
   └─ SearchIndex：每 (branch, head) 一份可重建 SQLite FTS 缓存
@@ -37,6 +38,8 @@ VicissitudePlume Host 服务 ←──────────────┘
 ```
 
 **多分支（v1.1）**：会话选库不变（一个会话仍只绑定一个仓库，不绑定分支）；五个模型工具都增加可选 `branch` 参数，省略时使用仓库默认分支（`repo.branch`）。读操作按目标本地分支的 HEAD 快照读取；写操作对 `refs/heads/<target>` 做 expected-old CAS，非 checked-out 分支不触碰当前 worktree/index。新分支不自动创建：`wiki_commit` 的 `createBranch: true` 必须同时给出不存在的 `branch`，从默认分支 HEAD 原子创建并提交。搜索缓存按 branch 分库，同步状态按 branch 保存在 `record.branchSync`（默认分支沿用 `record.sync`）。浏览页提供只读“查看分支”下拉。
+
+**远端自动同步（2026-12-25）**：`src/repo/remote-sync.ts` 通过既有 `RepoManager.gitForRepo()`（已存凭据/askpass）运行通用 `git fetch --no-tags origin`，比较本地分支与 `refs/remotes/origin/<branch>`。仅本地 HEAD 是远端 HEAD 祖先时以 expected-old CAS fast-forward；本地领先保留 pending；历史分叉标 `diverged`/严格调用报 `WIKI_REMOTE_DIVERGED`；fetch 认证/网络失败记状态且不宣称已同步、不吞本地 ahead。checked-out 分支复用 `pendingReconcile` + `git read-tree -m -u` 安全更新 worktree/index 并重建该分支 FTS 缓存；非 checked-out 分支仅 CAS 本地 ref 并重建该分支缓存、不 checkout；fast-forward 后刷新 `WikiPromptInjector`。触发点只有真实 DSH `agent/pre-step` 的每个新回合首步（`step === 1`，会话当前选中的仓库）、每次 `wiki_commit` 提交前预检（目标 branch；`createBranch` 为默认 HEAD 并拒绝远端已存在的同名目标分支）与 `retrySync` RPC；不使用定时器轮询，不写供应商 API/不按 URL host 分支，不自动 merge/rebase/force。
 
 可用的边界：
 
@@ -56,14 +59,14 @@ vicissitude-plume/
   src/
     index.ts                 # name / inject / Config / apply
     errors.ts  types.ts  prompt.ts  state.ts  service.ts  tools.ts
-    repo/                    # manager, branches, init, git, gitRepo, exec, credentials, reconcile
+    repo/                    # manager, branches, init, git, gitRepo, exec, credentials, reconcile, remote-sync
     session/                 # locator, bindings, tool-gate, prompt-injection
     wiki/                     # pages, snapshot, search, service, commit
     client/
       index.ts / api.ts / locales.ts / RepoPicker.tsx / WikiIcon.tsx
       SettingsPage.tsx / WikiBrowserPage.tsx
   tests/
-    host · prompt · injection · repo · wiki · session · recovery · integration · protocol · client · client-ui
+    host · prompt · injection · repo · wiki · session · recovery · integration · protocol · client · client-ui · sync
 ```
 
 所有工具、作用域过滤、监听器、Slot、RPC 都在 `ctx.effect` 内注册并释放。`apply()` 不阻塞在首次网络或 Git 操作上；耗时操作由服务状态和 UI 异步刷新。
@@ -120,10 +123,14 @@ stateDir/
 - 所有 Git 命令走统一子进程适配器：记录仓库、操作、开始时间与退出码；设置超时、可取消；避免在终端 prompt 上无限等待。
 - 分支解析统一走 `repo/branches.ts`：`validateBranchName` 用 `git check-ref-format refs/heads/<name>` 校验并拒绝 `-` 开头/`HEAD`/`@`/`refs/` 前缀等；`resolveBranch(manager, repoId, requested?)` 省略时取 `record.branch`，只查 `refs/heads/<branch>`（`git show-ref --verify --hash`），不存在时抛 `WIKI_BRANCH_NOT_FOUND` 并带 `availableBranches`；绝不把任意 rev 当 branch。
 - 读取从**目标分支 HEAD 提交**的 Git 对象（`listTree`/`git log <head>`/`readObject`）；不读取当前 worktree 文件，也不隐式用 worktree HEAD 替代目标分支。
-- 写入：先按目标分支计算父提交（新分支为默认分支 HEAD），在 `.cache/llm-wiki` 下的临时 index 上 `read-tree <parent>` → `hash-object -w`/`update-index --cacheinfo` → `write-tree` → `commit-tree -p <parent> -F <msg>`。随后对 `refs/heads/<target>` 执行 expected-old `update-ref`：已有分支以读取到的 old head 为 expected，新分支用空 old 值（expected-absent）原子创建，不能覆盖。
+- 远端同步（`src/repo/remote-sync.ts`）：`syncRemoteBranch({manager, search}, repoId, branch?, {strict, signal})` 先处理 `pendingReconcile`/`recovery`（必要时 `reconcileBeforeWrite`），再 `git fetch --no-tags origin`；`remoteBranchCommit` 读 `refs/remotes/origin/<branch>`，`isAncestor` 判定：相等 up-to-date；本地是远端祖先 → fast-forward；远端是本地祖先 → 本地领先，保留并记 `pending`（`commitsAhead` 用 `commitsBetween` 计算）；互不为祖先 → 记录 `diverged`/`WIKI_REMOTE_DIVERGED`；fetch 失败 → `WIKI_AUTH_FAILED`/`WIKI_GIT_FAILED`，保留原有本地 ahead 的 `pending`/`commitsAhead`，不得写 `synced`。无 origin → no-op（本地仓库照常）。不写任何供应商 API，URL 仅交给 git。
+- fast-forward：checked-out 分支先 `inspectWorktree`（index 必须等于 HEAD 树、无 unstaged、无 untracked；否则 `WIKI_WORKTREE_DIRTY`，不移动 ref、不覆盖文件），持久化 `pendingReconcile {oldHead: localHead, newHead: remoteHead}`，`git update-ref refs/heads/<target> <remoteHead> <localHead>` CAS，成功后用既有 `finishCommitReconcile`（`read-tree -m -u`、清 pending、`search.ensureFresh` 重建该分支缓存、写 recovery 警告）；阻塞时保留 pending/recovery 并记 `WIKI_RECOVERY_CONFLICT`。非 checked-out 分支仅做同样的 update-ref CAS（不写 pending、不 checkout/reset、不触碰 worktree/index），成功后 `search.ensureFresh(repoId, branch)` 重建该分支缓存。`fast-forward` 后由 service/commit 回调 `WikiPromptInjector.refreshAll()` 刷新提示词/总览缓存。`strict: true` 用于 `wiki_commit` 预检与 `retrySync`（失败抛结构化错误且“nothing was committed or overwritten”），`strict: false` 用于事件自动同步（返回结果、写状态、不抛给 pre-step）。
+- 事件触发：`VicissitudePlumeService.init()` 注册 `ctx.on('agent/pre-step', ...)`，仅当 `payload.step === 1` 时取该 Session 当前绑定仓库，在 `withRepoLock(repoId)` 内调用非严格 `syncRemoteBranch(..., undefined)`（默认分支），`changed` 后 `prompt.refreshAll()`，失败只记录并 `emitChange('repo-auto-synced'|'repo-sync-failed')`；任何异常在 `syncSessionRepository` 内吞掉，不阻塞 `next()`。同一回合后续 step 不重复 fetch；无定时器/轮询。DSH 在 pre-step 之前已完成该步 `systemPrompt.assemble()`，所以首步自动同步后的新总览从下一步提示词生效，而该步所有工具读取走最新 HEAD、搜索 `ensureFresh` 看到重建后的缓存，不会 stale。
+- 写入：先做提交前远端预检（见下条），再按预检后的目标分支计算父提交（新分支为预检后的默认分支 HEAD），在 `.cache/llm-wiki` 下的临时 index 上 `read-tree <parent>` → `hash-object -w`/`update-index --cacheinfo` → `write-tree` → `commit-tree -p <parent> -F <msg>`。随后对 `refs/heads/<target>` 执行 expected-old `update-ref`：已有分支以读取到的 old head 为 expected，新分支用空 old 值（expected-absent）原子创建，不能覆盖。
+- `wiki_commit` 预检：每次在写锁内、读取 HEAD 与计算请求指纹之前：已有目标分支用严格模式 `syncRemoteBranch` 同步该目标分支（省略 branch 即默认分支）；`createBranch:true` 同步默认分支 HEAD 并检查 `remoteBranchCommit(cwd, target)` 不存在（存在则 `WIKI_REMOTE_DIVERGED` 拒绝）；之后才用新 HEAD 做快照/`baseRevision`/幂等回放/`commit-tree`/push。本地领先继续提交；历史分叉、fetch 认证/网络失败、checked-out dirty/untracked 均拒绝且不产生 commit/不覆盖文件（状态已记录）。预检 fast-forward 后通过 `ctx.onRemoteAdvanced` 立即刷新提示词缓存，`service.toolCommit` 无论成功失败收尾都再次 `refreshAll`。
 - 只有目标分支正是当前 checked-out 分支时，才在 update-ref 前持久化 `pendingReconcile`，提交后用 `read-tree -m -u <old> <new>` 安全推进工作区/索引并重建该分支缓存；失败只记 recovery，不丢用户修改。目标为其它分支时不 checkout/reset、不碰工作区/索引、不写 `pendingReconcile`/`recovery`，提交后只为该目标分支刷新派生缓存（失败可延迟重建）；当前 worktree 可以 dirty。
 - 提交后同步：若配置了远程且 `autoPush`（有远程时默认 true），按目标 branch 执行 `git push origin refs/heads/<target>:refs/heads/<target>`，成功后更新 `refs/remotes/origin/<target>` 为该分支本地 head。push 失败/远程不可达/认证失败不回滚 commit；只把该 branch 的同步状态标为 pending（默认分支写 `sync`，其它写 `branchSync[branch]`）并显示可重试错误。
-- 远程非快进或目标分支分叉时停止，只把该分支标为 diverged；不自动 pull/merge/rebase，不 force push。保留本地提交与其它分支状态；由用户处理。`retrySync(repoId, branch?)` 省略 branch 重试默认分支。
+- push 时遇到远程非快进或目标分支分叉（例如预检后远端又移动）时停止，只把该分支标为 diverged（`WIKI_REMOTE_DIVERGED`）；不自动 merge/rebase，不 force push。保留本地提交与其它分支状态；由用户处理。`retrySync(repoId, branch?)` 先 `resolveBranch` 验证本地 branch，再严格 fetch/安全 fast-forward，最后非强制 push（省略 branch 为默认分支）并刷新提示词缓存；本地仓库无 origin 仍按旧行为报无 origin 错误。
 - Git 提交的作者/提交者来自仓库自身的 Git 配置（`user.name` / `user.email`，不再由插件注入固定身份或环境覆盖）；真实调用 Session 写入 commit trailer `Actor-Session:`；幂等键也写 trailer，用于重试找回同一 commit。
 
 ### 6.2 凭据模型
@@ -163,10 +170,10 @@ stateDir/
 
 - `src/prompt.ts` 定义逐字确认的 `DEFAULT_WIKI_MEMORY_PROMPT`、默认值工厂 `defaultRepositoryPrompt()`、旧状态归一化 `normalizeStoredPrompt` 与 RPC 校验 `validateRepositoryPrompt`/`mergeRepositoryPrompt`。每仓库仅保存 `prompt: { text: string }`，**没有 per-repo `enabled`，也不设 `MAX_WIKI_MEMORY_PROMPT_LENGTH` 等固定字符上限**。旧记录缺失/不可用 `prompt` 或 `text` 非字符串 → 默认文本；旧 round1 `{ enabled, text }` 迁移为 `{ text }`（空文本保留，不因关闭状态覆盖用户内容）；`validateRepositoryPrompt` 校验 `{ text: string }`（允许空文本与任意长度），`mergeRepositoryPrompt` 校验 `updateRepo` 的部分 `{ text? }` patch 并在未带 `text` 时保留当前值。
 - Host `WikiPromptInjector`（`src/session/prompt-injection.ts`）随服务 `init()` 启动：监听 `agent/created` / `agent/disposed` 并扫描已存在 live Agents；对每个 Agent 在 `agent.ctx.systemPrompt` 作用域内注册两个普通（非 complete）section：`vicissitude-plume:wiki-memory`（order 400）与 `vicissitude-plume:wiki-overview`（order 410，排在记忆提示词之后），均 `interpolate:false`、带独立 replacement/retirement 通知。`name`/`order` 稳定；空文本即撤回，DSH 不渲染空 section。
-- 同步 `text` 回调只读取按 sessionId 缓存的 `{ memoryText, overviewText }`；缓存仅在生命周期/配置 RPC/提交后重算（无轮询）：`attach` 用 `bindings.ensureBinding(sessionId, cwd)` → 仓库记录；`injectMemoryPrompt && record.prompt.text.trim() !== ''` 时 `memoryText = record.prompt.text`；`injectOverview` 时调用 `readWikiOverview(record)`（`src/wiki/overview.ts`）。`setSessionRepo`/`setSessionInjection` 后 `refreshSession`；`setRepoPrompt`/`updateRepo`/`addRepo`/`deleteRepo` 与 `toolCommit` 成功后 `refreshAll`。同一 sessionId 的串行 job 与 Agent 所有权校验避免 dispose/切换竞态。`dispose` 释放所有已注册的两个 section 并清空缓存；Agent 作用域释放也会清理自身注册。
+- 同步 `text` 回调只读取按 sessionId 缓存的 `{ memoryText, overviewText }`；缓存仅在生命周期/配置 RPC/提交或预检 fast-forward 后重算（无轮询）：`attach` 用 `bindings.ensureBinding(sessionId, cwd)` → 仓库记录；`injectMemoryPrompt && record.prompt.text.trim() !== ''` 时 `memoryText = record.prompt.text`；`injectOverview` 时调用 `readWikiOverview(record)`（`src/wiki/overview.ts`）。`setSessionRepo`/`setSessionInjection` 后 `refreshSession`；`setRepoPrompt`/`updateRepo`/`addRepo`/`deleteRepo`、`toolCommit` 成功/失败收尾、`retrySync` 与 `agent/pre-step` 自动同步 fast-forward 后 `refreshAll`。同一 sessionId 的串行 job 与 Agent 所有权校验避免 dispose/切换竞态。`dispose` 释放所有已注册的两个 section 并清空缓存；Agent 作用域释放也会清理自身注册。
 - `readWikiOverview(record)` 直接读取所选仓库默认分支 HEAD：`branchCommit` 解析 `refs/heads/<record.branch>` → `statInTree('wiki/overview.md')` → `readObject` 读取 Git blob → `parsePage`；仅当页面解析成功且 `meta.status === 'active'` 且正文非空白时返回未截断正文，否则返回 `''`；不读取 SQLite、不缓存内容到 state、不自动创建、不限制长度。失败（仓库缺失/分支不存在/读取异常）也返回 `''`，不破坏提示词组装。
 - 绑定与开关：`SessionBindings.ensureBinding` 对新会话仅从 `workspace-defaults.json` 继承 `repoId`，两个开关始终初始化为 `true`；`setSessionRepo` 只改 `repoId` 并保留已有开关、同时更新 workspace default 的 `repoId/updatedAt`（不写开关）；`setSessionInjections` 只更新该会话 `bindings[sessionId]` 的两个布尔字段并保留 `repoId`，不触碰 workspace defaults。`service.setSessionInjection` 校验提供的字段为布尔、`setSessionRepo` 返回 PickerSnapshot 含 `injectMemoryPrompt`/`injectOverview`；选库为 `null` 或记录缺失时 `effectiveTexts` 直接返回两段空文本。
-- 时机：DSH AgentLoop 在每步 `agent/pre-step` **之前**调用 `systemPrompt.assemble(context)` 求值两个 section 回调并固定该步文本，随后 `agent/pre-step` 监听器 `pinStep` 捕获绑定；`setSessionRepo` 已先写入新绑定并同步刷新缓存，因此下一次步骤组装与同一步骤的 pre-step pin/工具门控使用同一新绑定。已开始步骤保留旧 pin。提示词更新经 DSH 的 `system-message` 增量/替换通知/退役机制进入模型历史（`replacement`/`retirement` 为英文模型可见通知），不是新的用户消息。DSH 在记录 `compaction/summary` 后，下一次已接纳模型尝试的 `systemUpdates()` 会以同一份活跃 section 捕获生成 `source.reset` 重建头（并清空被压缩遮蔽的系统增量）；本插件使用普通非 complete section 而非一次性注入，因此压缩后系统头仍包含两个 section 的当前文本，后续编辑/提交仍按普通替换更新。
+- 时机：DSH AgentLoop 在每步 `agent/pre-step` **之前**调用 `systemPrompt.assemble(context)` 求值两个 section 回调并固定该步文本，随后 `agent/pre-step` 监听器 `pinStep` 捕获绑定；`setSessionRepo` 已先写入新绑定并同步刷新缓存，因此下一次步骤组装与同一步骤的 pre-step pin/工具门控使用同一新绑定。已开始步骤保留旧 pin。远端自动同步在每回合首步 `agent/pre-step` 才发生，晚于该步 `assemble()`：所以该步系统提示词可能仍带 fast-forward 前的总览，但同步后立即 `refreshAll`，后续步骤（含同回合下一步）的组装拿到新总览；该步工具读/搜/提交始终基于 fast-forward 后的 HEAD 与重建缓存，不返回 stale 数据。提示词更新经 DSH 的 `system-message` 增量/替换通知/退役机制进入模型历史（`replacement`/`retirement` 为英文模型可见通知），不是新的用户消息。DSH 在记录 `compaction/summary` 后，下一次已接纳模型尝试的 `systemUpdates()` 会以同一份活跃 section 捕获生成 `source.reset` 重建头（并清空被压缩遮蔽的系统增量）；本插件使用普通非 complete section 而非一次性注入，因此压缩后系统头仍包含两个 section 的当前文本，后续编辑/提交仍按普通替换更新。
 
 ## 8. 页面与数据
 
@@ -228,14 +235,15 @@ sources: [src_...]
 
 1. 解析并校验 schema、调用者 Session、当前绑定仓库、`branch` 类型/名字（`validateBranchName`）与 `createBranch` 布尔；未选仓库直接 `WIKI_NO_REPO_SELECTED`。
 2. 取该仓库写锁；列出本地可用分支，确定目标 branch；`createBranch` 缺 branch 报 `WIKI_BRANCH_REQUIRED`。
-3. 目标 branch 为当前 checked-out 分支时，先确认索引/工作区干净（`WIKI_WORKTREE_DIRTY`）并做旧版 `reconcileBeforeWrite`（pending/recovery 冲突照旧拒绝）；非 checked-out 分支跳过这些检查。
-4. 计算请求指纹：新提交的请求身份**固定包含目标 branch**（`{operations, note: 归一化 note ?? null, branch}`），并在 commit 写 `Target-Branch: <branch>` trailer。旧版无 branch 指纹（`{operations, note: 归一化 note ?? null}`）的兼容是显式判断：仅当候选 commit 无 `Target-Branch` trailer、存储指纹等于 legacy 公式、且目标 branch 等于 `record.legacyFingerprintBranch` 时接受；不能依赖可变的当前默认分支。未显式给 branch 的旧版请求在默认分支切换后仍从 `record.legacyFingerprintBranch` 的历史找回并按该冻结分支回放 legacy commit，保持升级前后重试行为一致。note 在两种公式里都必须使用与旧代码相同的归一化结果（换行/制表符→空格、trim、slice 500）。查目标分支历史中的 `Idempotency-Key`（含 `createBranch` 成功后的同键重试）：已成功则按 trailer 指纹回放，同键异指纹报错（跨 branch 同键不会重放）。
-5. 目标 branch 已存在 → 父提交为该分支 head；不存在且 `createBranch: true` → 默认分支必须存在且目标不能就是默认分支，父提交=默认分支 HEAD；不存在且未创建 → `WIKI_BRANCH_NOT_FOUND`；已存在却 `createBranch: true` → `WIKI_BRANCH_EXISTS`。
-6. 按目标父提交快照核对所有 `baseRevision`（blob OID）、路径、别名、来源、链接与归档状态；失败不创建 commit。
-7. 为 create 预分配 `pageId`、解析临时链接；临时 Git index 基于父提交写 tree/commit 对象，trailer 含 `Actor-Session:`、`Idempotency-Key:`、`Request-Fingerprint:`、`Target-Branch:`。
-8. 用 `update-ref` 对 `refs/heads/<target>` 做 CAS（已有=old head，新建=空 old）。竞争失败时：目标已有分支被并发移动或新分支被并发创建报 `WIKI_REF_CONFLICT`，不覆盖引用。
-9. 成功后的收尾：仅 checked-out 目标写/清 `pendingReconcile`、`read-tree -m -u` 安全更新工作区并重建缓存；非 checked-out 目标只刷新该分支缓存，不触碰 worktree/index。触发目标 branch 的 auto push；commit 一旦成功，工作区/缓存/同步失败不能报成提交失败。
-10. 响应丢失时同幂等键重试，按目标分支 trailer 找回原 commit；不产生第二次提交。
+3. 目标 branch 为当前 checked-out 分支时，先做 `reconcileBeforeWrite`（旧 pending/recovery 照旧处理，冲突拒绝且不改文件；非 checked-out 分支跳过）。
+4. **远端预检**（每次必做，无 origin 则 no-op）：已有目标 branch 用严格模式 `syncRemoteBranch(..., targetBranch, {strict:true})`；`createBranch:true` 先严格同步默认分支 HEAD，再确认 `refs/remotes/origin/<target>` 不存在（存在则 `WIKI_REMOTE_DIVERGED` 拒绝，不创建分叉分支）。预检只允许安全 fast-forward；分叉 `WIKI_REMOTE_DIVERGED`、fetch 认证/网络失败 `WIKI_AUTH_FAILED`/`WIKI_GIT_FAILED`、checked-out dirty/untracked `WIKI_WORKTREE_DIRTY`、reconcile 阻塞 `WIKI_RECOVERY_CONFLICT`，任何失败都不产生 commit/不覆盖文件；fast-forward 后立即回调刷新提示词缓存。
+5. 计算请求指纹：新提交的请求身份**固定包含目标 branch**（`{operations, note: 归一化 note ?? null, branch}`），并在 commit 写 `Target-Branch: <branch>` trailer。旧版无 branch 指纹（`{operations, note: 归一化 note ?? null}`）的兼容是显式判断：仅当候选 commit 无 `Target-Branch` trailer、存储指纹等于 legacy 公式、且目标 branch 等于 `record.legacyFingerprintBranch` 时接受；不能依赖可变的当前默认分支。未显式给 branch 的旧版请求在默认分支切换后仍从 `record.legacyFingerprintBranch` 的历史找回并按该冻结分支回放 legacy commit，保持升级前后重试行为一致。note 在两种公式里都必须使用与旧代码相同的归一化结果（换行/制表符→空格、trim、slice 500）。查目标分支历史中的 `Idempotency-Key`（含 `createBranch` 成功后的同键重试）：已成功则按 trailer 指纹回放，同键异指纹报错（跨 branch 同键不会重放）。幂等回放也发生在预检之后。
+6. 目标 branch 已存在 → 父提交为该分支（预检后）head；不存在且 `createBranch: true` → 默认分支必须存在且目标不能就是默认分支，父提交=预检后默认分支 HEAD；不存在且未创建 → `WIKI_BRANCH_NOT_FOUND`；已存在却 `createBranch: true` → `WIKI_BRANCH_EXISTS`。
+7. 按目标父提交快照核对所有 `baseRevision`（blob OID）、路径、别名、来源、链接与归档状态；失败不创建 commit。
+8. 为 create 预分配 `pageId`、解析临时链接；临时 Git index 基于父提交写 tree/commit 对象，trailer 含 `Actor-Session:`、`Idempotency-Key:`、`Request-Fingerprint:`、`Target-Branch:`。
+9. 用 `update-ref` 对 `refs/heads/<target>` 做 CAS（已有=old head，新建=空 old）。竞争失败时：目标已有分支被并发移动或新分支被并发创建报 `WIKI_REF_CONFLICT`，不覆盖引用。
+10. 成功后的收尾：仅 checked-out 目标写/清 `pendingReconcile`、`read-tree -m -u` 安全更新工作区并重建缓存；非 checked-out 目标只刷新该分支缓存，不触碰 worktree/index。触发目标 branch 的 auto push；commit 一旦成功，工作区/缓存/同步失败不能报成提交失败。
+11. 响应丢失时同幂等键重试，按目标分支 trailer 找回原 commit；不产生第二次提交。
 
 ### 9.2 错误边界
 
@@ -245,6 +253,11 @@ sources: [src_...]
 | 同幂等键不同请求指纹 | `WIKI_IDEMPOTENCY_MISMATCH` |
 | 未选仓库 / 仓库不可用 | `WIKI_NO_REPO_SELECTED` / `WIKI_REPO_UNAVAILABLE` |
 | 工作区有未提交相关修改 | `WIKI_WORKTREE_DIRTY`，不覆盖 |
+| 远端有更新且 checked-out 分支 dirty/untracked | fast-forward 拒绝 `WIKI_WORKTREE_DIRTY`，本地 ref/文件不变 |
+| 本地与远端历史分叉 | `WIKI_REMOTE_DIVERGED`，不提交、不 merge/rebase/force、不覆盖 |
+| fetch 认证/网络失败 | `WIKI_AUTH_FAILED`/`WIKI_GIT_FAILED`，记录状态并拒绝提交；不宣称同步成功 |
+| `createBranch` 目标在远端已存在而本地不存在 | `WIKI_REMOTE_DIVERGED`，不创建分叉分支 |
+| 事件触发自动同步失败/分叉/脏工作区 | 只记录 branch 同步状态与 `recovery`，不抛错阻塞 pre-step；下次 `wiki_commit` 仍按严格预检拒绝 |
 | 外部提交使 HEAD 改变 | `WIKI_REF_CONFLICT`，重读后重试 |
 | 目标 branch 不存在 | `WIKI_BRANCH_NOT_FOUND`，消息与 details 带 `availableBranches` |
 | `createBranch: true` 未显式给 branch | `WIKI_BRANCH_REQUIRED` |
@@ -287,11 +300,12 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 - 单元：仓库配置校验、凭据引用；空/已有/非法仓库初始化；页面 frontmatter、链接、别名、幂等/冲突、Git 临时 index/commit/update-ref；多分支解析（check-ref-format、默认分支回退、可用分支错误/details、createBranch 原子创建/重复/缺 branch/默认缺失）；绑定解析、工作区继承（含 `null`）、工具过滤算法；按 (branch, head) FTS 缓存隔离与重建；host 归一化与旧数据无 host 兼容。
 - 凭据登录：`tests/credential-login.spec.ts` 用临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper`（不触发真实 GCM）验证 `loginCredential` 成功保存 secret、username 补全、快照/状态不泄密、交互 env、失败保留凭据、缺 host/SSH/未知 id 的结构化错误。
 - 集成：临时 DSH profile 装载/卸载；没有 ElyH 其它插件时工作；有工具管理插件时其默认关闭/逐项开关不被破坏；两个 Session 绑不同仓库互不干扰；一个 Session 切换仓库从下一 step 生效。
-- Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、远端分叉不 force。
+- Git 验收：快进自动 push、push 失败留下本地 commit 并显示 pending、pull 前先 fetch 仅安全 fast-forward、提交前预检、本地领先保留、真正分叉拒绝且不 merge/rebase/force、checked-out dirty/untracked 不覆盖、非 checked-out 分支 fast-forward 不换 worktree；事件触发首步自动同步与缓存/提示词重建；无 origin 与通用非 GitHub URL（insteadOf）可用。
 - UI 验收：设置、凭据不回显、新会话与会话顶部选择器、侧栏只读浏览（两栏/自动加载/搜索/竞态/无障碍）、事件刷新无轮询。
 - 记忆提示词与总览验收：`tests/prompt.spec.ts` 覆盖默认提示词逐字、旧 state 缺失与 round1 `{enabled,text}` 迁移、`normalizeStoredPrompt` 保留空/长文本、`setRepoPrompt` 持久化重启、`updateRepo` 保留/部分 patch、空文本与超长文本允许、非法类型拒绝且不覆盖、会话双开关默认 true/旧 state 缺省/持久化/仅存 binding 不写 workspace-defaults/切仓库保留；`tests/injection.spec.ts` 用真实 DSH `SystemPrompt`+AgentLoop 覆盖未选库两 section 均无文本且无工具、选库/继承工作区选库的新 Agent 首次组装注入、两个开关独立控制记忆提示词与 Git `wiki/overview.md` 总览、`interpolate:false` 保留 `{{provider}}`、`wiki_commit` 创建/修订/归档/空正文/恢复总览后刷新且 25k+ 字符不截断、总览只读默认分支 HEAD blob（脏工作区不覆盖）、默认分支配置变更后刷新、切换仓库保留开关、置 null 隐藏且不注入、非法开关类型拒绝、pre-step pin 与下一步一致、dispose 清理两个 section 且之后新建 Agent 无残留；另以真实 DSH `SystemPrompt`/`Session` admission 与 `compaction/summary`+`replace`/`reset` 流程验证压缩后两个 section 都在、无重复更新、压缩后修改文本/总览仍生效；Client/UI 覆盖 `setRepoPrompt`/`setSessionInjection` endpoint/参数与归一化、中文/英文 locale、仓库卡片按钮位置与纯文本可访问弹窗（无启用开关，空文本可保存）、焦点陷阱/Escape/焦点还原、恢复默认、busy 与失败保留输入、编辑仓库弹窗不改提示词、顶部菜单双开关显示/隐藏/独立保存/切换仓库保留/保存失败保留原状态并可重试。
 - 多分支验收：`tests/branches.spec.ts` 覆盖默认 branch 回退；非 checked-out 分支上 search/read/history/lint/commit 不触碰 worktree 且不丢 dirty；两 branch 缓存/索引不混；branch 不存在列出 availableBranches；createBranch 成功/重放/重复/缺 branch/默认缺失/非法名字；non-checked-out 分支 CAS 与并发创建；per-branch push pending/diverged/重试；默认分支切换后的跨 branch 幂等拒绝与原 branch 显式重放、legacy 无 branch 指纹冻结分支、note 归一化/Target-Branch trailer、toolCommit change 事件。Client/UI 测试覆盖 5 工具 schema branch/createBranch、浏览页“查看分支”下拉与全请求 branch、切分支清理和旧响应保护、默认分支变化跟随/显式选择保留/HEAD 加载占位、Settings 逐分支 branchSync 状态和按 branch retrySync、中文/英文 locale。
-- 完整验收按[需求文档第 9 节](REQUIREMENTS.zh.md#9-验收)的 AC-01 至 AC-13；真实记忆库首次接入另需用户授权。
+- 远端同步验收：`tests/sync.spec.ts` 用两个独立 harness/state 共用裸远程覆盖：真实 DSH `agent/pre-step` 首步自动 fetch+FF 并重建 FTS 与总览缓存（同回合后续 step 不重复 fetch）、网络失败不抛错只记状态、`retrySync` 先 FF 再 push；未走事件直接 `wiki_commit` 先预检 FF 再提交（parent=远端新 HEAD、push 成功）；`createBranch` 预检默认 HEAD；本地领先保留 pending、真正分叉拒绝且 HEAD/worktree/裸远程可检查；checked-out dirty 与 untracked 分别阻塞 FF 且不覆盖；非 checked-out 分支 ref-only FF、分支缓存重建与定向提交；无 origin 照常；非 GitHub HTTPS URL 经 `url.*.insteadOf` 映射证明通用 git fetch。
+- 完整验收按[需求文档第 9 节](REQUIREMENTS.zh.md#9-验收)的 AC-01 至 AC-14（AC-08 含远端同步）；真实记忆库首次接入另需用户授权。
 
 ## 14. 实施顺序（不代表另一个架构）
 
@@ -305,22 +319,22 @@ Client 不直接读仓库或 SQLite，不轮询；数据由 RPC 快照/事件更
 
 ## 15. 实现状态与已知边界（2026-12-24）
 
-已按本设计与需求实现 @trisetide/vicissitude-plume（v0.3.0 + v1.1 多分支扩展 + 每仓库记忆提示词文本 + 会话级双开关记忆提示词/Git 短索引总览）：每仓库可编辑/恢复默认的 `prompt: {text}` 与每会话独立的 `injectMemoryPrompt`/`injectOverview` 经 DSH `systemPrompt` Agent 作用域两个 section 注入或撤回（旧状态迁移、空/长文本与默认分支 HEAD 总览、dispose 清理）；多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。v0.2.2 另补齐 `wiki_commit` 的 `createSource` 原子来源/raw 写入、200 条上限说明、`wiki_history` note 与模型侧 `[WIKI_CODE]` 错误前缀；插件已加入 Web profile 的依赖与 bundle 清单。
+已按本设计与需求实现 @trisetide/vicissitude-plume（v0.3.0 + v1.1 多分支扩展 + 每仓库记忆提示词文本 + 会话级双开关记忆提示词/Git 短索引总览 + 通用 Git 事件触发远端 fast-forward 与 `wiki_commit` 提交前预检）：每仓库可编辑/恢复默认的 `prompt: {text}` 与每会话独立的 `injectMemoryPrompt`/`injectOverview` 经 DSH `systemPrompt` Agent 作用域两个 section 注入或撤回（旧状态迁移、空/长文本与默认分支 HEAD 总览、dispose 清理）；多仓库配置与共享/独立 Git 凭据、本地/远程初始化与 `llm-wiki.json` 格式校验、自动 push/待同步/分叉停止、会话选库与工作区继承、五个普通全局工具 + 按会话 `tools.restrict` 门控与 step pin、Markdown+Git 权威与按 (branch, head) 隔离的 `.cache/llm-wiki/` FTS5 缓存重建、逐调用可选的 branch、显式 createBranch、按分支 sync 状态与 retrySync、浏览页“查看分支”下拉、只读浏览页、设置页、中英 locale、完整测试与 Client bundle。v0.3.0 新增 `agent/pre-step` 首步事件自动 fetch/仅安全 fast-forward、缓存与提示词刷新、每次 `wiki_commit` 的远端预检（含 `createBranch` 默认 HEAD）、`retrySync` 先 FF 再 push、`RemoteSync` 状态/错误语义与通用非 GitHub 远端覆盖。v0.2.2 另补齐 `wiki_commit` 的 `createSource` 原子来源/raw 写入、200 条上限说明、`wiki_history` note 与模型侧 `[WIKI_CODE]` 错误前缀；插件已加入 Web profile 的依赖与 bundle 清单。
 
 实现时明确的边界与偏差（完整版见[插件文档](../../plugins/vicissitude-plume.zh.md)）：
 
-- 记忆提示词与短索引总览：每仓库仅保存 `prompt: { text: string }`（无 per-repo `enabled`、无固定字符上限；旧 state 缺失/非法值默认文本，round1 `{enabled,text}` 迁移为文本，空文本保留）；两个会话级开关 `injectMemoryPrompt`/`injectOverview` 默认 `true`，仅存 `session-bindings.json`（不写 workspace-defaults、新会话不继承非默认值）。仅通过每 Agent 的 `ctx.systemPrompt.section` 注册 `vicissitude-plume:wiki-memory`（order 400）与 `vicissitude-plume:wiki-overview`（order 410，位于记忆提示词之后），均 `interpolate:false`；总览直接读取所选仓库默认分支 HEAD 的 active `wiki/overview.md` Git blob 正文（不缓存内容、不自动创建、不截断、无长度上限；缺失/空白/归档为空），`wiki_commit` 成功后与选库、开关、默认分支/配置变更时刷新；缓存刷新在 RPC 完成时同步，与下一步 `assemble()`/`agent/pre-step` pin 对齐，无轮询；DSH 压缩后按活跃 section 重建两个 section；插件/Agent 释放时清理注册。
+- 记忆提示词与短索引总览：每仓库仅保存 `prompt: { text: string }`（无 per-repo `enabled`、无固定字符上限；旧 state 缺失/非法值默认文本，round1 `{enabled,text}` 迁移为文本，空文本保留）；两个会话级开关 `injectMemoryPrompt`/`injectOverview` 默认 `true`，仅存 `session-bindings.json`（不写 workspace-defaults、新会话不继承非默认值）。仅通过每 Agent 的 `ctx.systemPrompt.section` 注册 `vicissitude-plume:wiki-memory`（order 400）与 `vicissitude-plume:wiki-overview`（order 410，位于记忆提示词之后），均 `interpolate:false`；总览直接读取所选仓库默认分支 HEAD 的 active `wiki/overview.md` Git blob 正文（不缓存内容、不自动创建、不截断、无长度上限；缺失/空白/归档为空），`wiki_commit` 成功后与选库、开关、默认分支/配置变更、预检或事件自动同步 fast-forward 后刷新；缓存刷新在 RPC 完成时同步，与下一步 `assemble()`/`agent/pre-step` pin 对齐，无轮询；回合首步 pre-step 自动同步晚于该步组装，因此新总览从下一步提示词生效，但该步工具读/搜/提交已经走新 HEAD 与重建缓存；DSH 压缩后按活跃 section 重建两个 section；插件/Agent 释放时清理注册。
 - UI 槽位：设置页仅保留 `settings.section` id `vicissitude-plume`（order 70，“Wiki 记忆”）；顶部会话选择器注册 `conversation.hero.options`（order 35）与 `conversation.session.header.utilities`（order 85），不注册 `conversation.input.left`；只读浏览页注册 `sidebar.panellist` 与 `main`（同 id `vicissitude-plume-browser`，sidebar order 32），不再放在 Settings。
 - 提交身份：不保存插件级 Git 提交身份（无身份字段/RPC/设置 UI）；commit 使用仓库自身 Git 配置，push 仍使用所选凭据；遗留 `git-identity.json` 忽略且不改写。
 - 系统 Git 登录：`host` 是可选 Git 服务器地址；`loginCredential` 通过系统 `git credential fill` 尝试登录（不覆盖 credential.helper、不借已存 secret askpass，允许系统交互），成功保存 secret 与 username；失败/取消/无 helper/超时保留凭据并走教程。真实 GCM/Keychain/libsecret 弹窗尚未人工验收，自动化测试用临时 git config + fake helper 覆盖。
 - 仓库 location 不可就地修改（需删除后重新添加）；SSH 仅使用系统 ssh-agent，不保存密码；来源文件 `sources/` 与 `raw/` 既可由用户通过 Git 添加，也可在 v0.2.2 起用 `wiki_commit` 的 `createSource` / `rawContent` 原子创建（写入后不可变，`wiki_commit` 也继续校验/引用已有来源）。
 - **FR-INDEX-02 实现修正**：v1 未物化 `log.md`、`catalog.json` 或 `links` 表；链接/反链从 HEAD 按需解析，历史来自 Git / `wiki_history`。
-- 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。
-- 多分支实现（v1.1）：`src/repo/branches.ts` 统一校验/解析；5 工具 schema 各有可选 `branch`，`wiki_commit` 另有 `createBranch`。读操作按目标 branch HEAD 对象；写操作对 `refs/heads/<target>` CAS；新分支以默认分支 HEAD 为父并用空 old 值原子创建；非 checked-out 目标不写 pendingReconcile、不碰工作区（dirty 也可），只在提交后重建该分支缓存；checked-out 目标沿用原 clean 检查 + pending reconcile。缓存默认分支保留旧路径，其它分支用 `branches/<slug>-<hash>/search.sqlite`；`repo.branchSync` 保存非默认分支同步状态、`repo.sync` 兼容默认分支；`retrySync(repoId, branch?)` 可按分支重试。设置页卡片显示 availableBranches 与逐分支 branchSync 状态/错误并提供按 branch 重试按钮。`service.toolCommit` 成功（含重放）后 emitChange(`tool-commit`, {repoId, branch, ...})。
+- 安全 reconcile：update-ref 前先持久化 `pendingReconcile`；之后只用 `git read-tree -m -u old new` 更新工作区/索引，绝不 force checkout。存在 recovery/pending 且工作区有用户改动时返回 `WIKI_RECOVERY_CONFLICT`，不覆盖文件；`repairRepo` 可显式重试安全恢复。远端 fast-forward 复用同一 pending + read-tree + cache 重建流程，且 fast-forward 前额外要求 `inspectWorktree` 干净（含 untracked）；checked-out dirty 直接 `WIKI_WORKTREE_DIRTY` 不移动 ref。
+- 多分支实现（v1.1）：`src/repo/branches.ts` 统一校验/解析；5 工具 schema 各有可选 `branch`，`wiki_commit` 另有 `createBranch`。读操作按目标 branch HEAD 对象；写操作对 `refs/heads/<target>` CAS；新分支以默认分支 HEAD 为父并用空 old 值原子创建；非 checked-out 目标不写 pendingReconcile、不碰工作区（dirty 也可），只在提交后重建该分支缓存；checked-out 目标沿用原 clean 检查 + pending reconcile。缓存默认分支保留旧路径，其它分支用 `branches/<slug>-<hash>/search.sqlite`；`repo.branchSync` 保存非默认分支同步状态、`repo.sync` 兼容默认分支；`retrySync(repoId, branch?)` 先 fetch/安全 FF 再按分支重试 push。每次 `wiki_commit` 先预检（目标 branch；`createBranch` 为默认 HEAD 并拒绝远端已存在同名分支）；非 checked-out 分支预检失步时只 CAS 本地 ref 并重建该分支缓存，不 checkout、不碰 worktree。设置页卡片显示 availableBranches 与逐分支 branchSync 状态/错误并提供按 branch 重试按钮。`service.toolCommit` 成功（含重放）后 emitChange(`tool-commit`, {repoId, branch, ...})。
 - 多分支兼容细节：**所有新提交的幂等指纹固定含目标 branch** 并写 `Target-Branch` trailer，跨 branch 同 key 拒绝而不重放；旧版无 branch 指纹仅按 state 持久化的 `legacyFingerprintBranch`（迁移时冻结、不随默认分支变化）用 legacy 公式接受，无 branch 旧请求在默认切换后仍按该冻结分支回放，且 note 统一归一化；旧 `repositories.json` 无 `branchSync`/`legacyFingerprintBranch` 时归一化为 `{}`/当前 branch；切换默认分支时同步状态在 `sync`/`branchSync` 间迁移不丢失；`WikiError.details`（availableBranches 等）经 RemoteError.details 到 Client 的 `VicissitudePlumeRemoteError.details`。
 - 已有合法 Wiki 的 HEAD `.gitignore` 缺少 `.cache/` 且工作区干净时，会自动追加 `.cache/` 并生成只含 `.gitignore` 的提交；脏工作区不改文件，仅用 `.git/info/exclude`。
-- 远程分支自动识别（`ls-remote --symref`，回退 main/master/唯一分支）；push 的 diverged 只匹配真实的 non-fast-forward / fetch-first / remote-ahead 文案。
+- 远程分支自动识别（`ls-remote --symref`，回退 main/master/唯一分支）；push 的 diverged 只匹配真实的 non-fast-forward / fetch-first / remote-ahead 文案，文案说明 automatic merge/rebase/force-push disabled 且 fast-forward 在下次提交/重试前自动发生。远端同步只走通用 `git fetch --no-tags origin` + tracking ref 比较，不按托管平台/URL host 分支、不调用供应商 API；失败/分叉/领先状态与 `commitsAhead` 按 branch 记录，fetch 失败不得覆盖本地 ahead pending 为 synced。
 - 通过可选 `ctx.inject(['relentlessSword'])` 调用 `registerToolName` 注册 5 个工具中文名（无该插件时不报错）。
-- 测试含真实 DSH ToolsService/AgentLoop starter（testkit）集成与真实 Git 仓库/裸远程 `file://`；系统 Git 登录只用临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper` 验证，未对真实 GCM/Keychain/libsecret 弹窗与真实托管远程认证做人工验收；**未做**运行中 GUI 的真实浏览器交互验收、真实进程 kill 注入与万页级压力测试（recovery 用测试钩子模拟崩溃窗口）。本机 Node 22.20 低于声明引擎并给出 `node:sqlite` ExperimentalWarning（测试仍通过）。
+- 测试含真实 DSH ToolsService/AgentLoop starter（testkit）集成与真实 Git 仓库/裸远程 `file://`，以及 `tests/sync.spec.ts` 的双独立 clone/state 共同步、真实 `agent/pre-step` 事件派发、dirty/untracked 保护、非 checked-out 分支、无 origin 与非 GitHub HTTPS URL（`insteadOf` 改写）覆盖；系统 Git 登录只用临时 `GIT_CONFIG_GLOBAL` + fake `credential.helper` 验证，未对真实 GCM/Keychain/libsecret 弹窗与真实托管远程认证做人工验收；**未做**运行中 GUI 的真实浏览器交互验收、真实进程 kill 注入与万页级压力测试（recovery 用测试钩子模拟崩溃窗口）。本机 Node 22.20 低于声明引擎并给出 `node:sqlite` ExperimentalWarning（测试仍通过）。
 
 `README.md` / `README.en.md` 已更新为实际可用状态，不再标示“规划/尚未实现”。
