@@ -14,7 +14,7 @@
 | 仓库 | `https://github.com/TriSeTide/dsh-vicissitude-plume` |
 | 角色 | 泛用 DSH 多仓库 LLM Wiki：仓库配置、顶部会话选库、每仓库可编辑的记忆提示词文本、会话级双开关控制的记忆提示词与 Git 短索引总览（DSH `systemPrompt` 双 section 注入）、5 个模型工具（逐调用可选 branch）、只读浏览页（查看分支）、设置页 |
 | DSH 兼容 | `^0.3.0-rc.4` / Node `^24.22.3 || >=26.13.1` |
-| 当前状态 | 已实现（v0.3.0；Host 服务 + Web Client；已加入 Web profile bundles） |
+| 当前状态 | 已实现（v0.4.0；Host 服务 + Web Client；已加入 Web profile bundles） |
 
 这是通用插件，不是 ElyH 专用组件。它不依赖 Daybreak-Sentinel、Relentless-Sword、Flawless-Ego 或会话群组，也不要求安装任何其它 ElyH 插件。
 
@@ -38,7 +38,7 @@
 - 不创建 Session，不管理预设，不做“记忆 Session / 学习 Session / 谁可以写”。
 - 不提供工具的逐项开关；现有工具管理插件的行为不变。
 - 不做 `wiki_request_review`、上下文事件订阅、时间引擎或 Daybreak-Sentinel 适配。
-- 不自动总结或生成记忆，不做向量/知识图谱，不跨仓库搜索，不写 `SOUL.md` / `USER.md` / `MEMORY.md`。
+- 不自动总结或生成记忆，不做向量检索或自动推断关系边，不跨仓库搜索，不写 `SOUL.md` / `USER.md` / `MEMORY.md`。
 - 不修改 `dsh/`，不做自动 merge/rebase/force push；自动 fetch 与安全 fast-forward 仅按第 4 节四个触发点（DSH 启动、每回合首步 `agent/pre-step`、两个手动按钮、`wiki_commit` 预检/`retrySync`）发生，且仅限本地 HEAD 是远端 HEAD 祖先；不自动迁移旧 `Data/workspace`。
 
 ## 3. 包内结构（实际）
@@ -54,7 +54,7 @@ vicissitude-plume/
     errors.ts  types.ts  prompt.ts  state.ts  service.ts  tools.ts
     repo/                   # manager, branches, init, git, gitRepo, exec, credentials, host, reconcile, remote-sync
     wiki/                   # pages, snapshot, overview, search, service, commit
-    client/                 # index, api, locales, RepoPicker, WikiIcon, SettingsPage, WikiBrowserPage
+    client/                 # index, api, locales, RepoPicker, WikiIcon, SettingsPage, WikiBrowserPage, WikiGraph, graph-layout
   tests/                    # host, prompt, injection, repo, wiki, recovery, session, integration, credential-login, sync, client/client-ui/protocol spec（真实 Git/状态/Cordis/DSH systemPrompt + jsdom）
 ```
 
@@ -89,7 +89,7 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - `state`、`addRepo`、`updateRepo`（patch 可选 `prompt: { text? }` 部分字段）、`setRepoPrompt({repoId, prompt:{text}})`（提示词文本专用保存入口；RPC 校验 `prompt` 对象且 `text` 为字符串，允许空文本与任意长度，拒绝缺 `text`/非字符串/只有 `enabled` 的旧半套）、`deleteRepo`、`retrySync(repoId, branch?)`（可选 branch，省略=默认分支；先验证本地 branch 存在，再在写锁内 fetch/安全 fast-forward，最后非强制 push，并刷新提示词/总览缓存）、`pullRepo(repoId, branch?)`（可选 branch，省略=默认分支；只拉取/安全 fast-forward 并强制重建该分支搜索索引 + 刷新提示词缓存，不 push；返回 HostSnapshot）、`repairRepo`（安全重试待修复状态）、`testConnection`、`testRepo`；
 - `addCredential`、`updateCredential`、`setCredentialSecret`、`clearCredentialSecret`、`deleteCredential`、`loginCredential`（系统 Git 凭据助手登录；返回 `{ok, message, code?, snapshot}`，不返回密码）；
 - `getSessionRepo`、`setSessionRepo`、`setSessionInjection({sessionId, injectMemoryPrompt?, injectOverview?})`（校验提供的字段为布尔，保存会话开关并刷新注入缓存，返回 PickerSnapshot）；`PickerSnapshot` 含 `repoId`、`workspaceKey`、`injectMemoryPrompt`、`injectOverview`、`repos`；
-- `browse`、`browserSearch`、`browserRead`、`browserHistory`、`browserLint`（只读浏览页使用；输入均带可选 `branch`，browse 另带 `includeArchived`，返回结果带 `branch`；browse 返回 `availableBranches`，lint 返回 `availableBranches`）。`RepoView` 含 `availableBranches`、`branchSync` 与 `prompt: {text}`。
+- `browse`、`browserSearch`、`browserRead`、`browserHistory`、`browserLint`、`browserGraph`（只读浏览页使用；`browserGraph` 输入 `{ input: { repoId, branch?, includeArchived? } }` 返回分支 HEAD 的节点/真实 wikilink 边/来源关系与统计；输入均带可选 `branch`，browse 另带 `includeArchived`，返回结果带 `branch`；browse 返回 `availableBranches`，lint 返回 `availableBranches`）。`RepoView` 含 `availableBranches`、`branchSync` 与 `prompt: {text}`。
 
 ## 6. standalone / managed
 
@@ -166,6 +166,13 @@ Host 用 `tsc` 构建到 `lib/index.js`；Client 由 `tsdown` 使用 vendored DS
 - SSH 凭据不保存密码，只使用系统 ssh-agent / 已知 key；HTTPS 才在 DSH credential 中保存访问令牌或密码。系统 Git 登录是可选辅助流程：没有可用 helper、无弹窗、取消或超时时保留凭据并由通用 Token 教程兜底，不宣称必然弹窗。
 - 没有专用的来源 UI；v0.2.2 起来源可由 `wiki_commit` 的 `createSource` 原子写入 `sources/<id>.json` 与可选 `rawContent` 原文快照（或继续由用户经 Git 添加）。来源写入后不可变，不存在编辑/删除操作；页面通过 `sourceRefs` 校验并引用已有来源。
 - 工作区身份优先 `workspaceRegistry` 的 workspace id（按成员或规范化路径匹配），否则以规范化真实路径作键。
-- 记忆提示词与总览：每仓库 `prompt: {text}` 默认带逐字默认文本、无每仓库启用开关与字符上限，可在设置页仓库卡片“记忆提示词”弹窗编辑/恢复默认/取消。注入由会话级 `injectMemoryPrompt`、`injectOverview` 两个独立开关（默认 true，持久化在 session binding，`workspace-defaults.json` 不保存）控制，仅经每个 Agent 的 `ctx.systemPrompt.section`（DSH 作用域覆盖/更新/退役语义由 DSH 管理）注册 `vicissitude-plume:wiki-memory`（order 400）与 `vicissitude-plume:wiki-overview`（order 410，排在记忆提示词之后），不使用 `agent.inject` 用户消息、不轮询、不写仓库。总览读取所选仓库默认分支 HEAD 的 active `wiki/overview.md` 正文（Git blob，不缓存内容、不自动创建、不截断、无字符上限；缺失/空/归档为空）。DSH 在每步 `agent/pre-step` 前组装提示词，缓存刷新在 RPC 完成（含 `pullRepo`/`retrySync`）、`wiki_commit` 成功/失败收尾、DSH 启动自动拉取或每回合首步 pre-step 的 fast-forward 后同步，因此文本/开关/换库/置空/默认分支变更与工具门控在下一步骤边界一致；本轮首步的同步晚于该步组装，新总览从下一步生效，该步工具读取仍是最新 HEAD；已开始步骤保持旧 pin；压缩后 DSH 按活跃 section 重建两个 section。删除仓库配置后绑定仍保留但记录缺失不注入两段文本，工具调用继续返回 `WIKI_REPO_UNAVAILABLE`。
+- 记忆提示词与总览：每仓库 `prompt: {text}` 默认带逐字默认文本（含「让记忆连成网」的 `[[pageId|文字]]` 正文引用指引）、无每仓库启用开关与字符上限，可在设置页仓库卡片“记忆提示词”弹窗编辑/恢复默认/取消。注入由会话级 `injectMemoryPrompt`、`injectOverview` 两个独立开关（默认 true，持久化在 session binding，`workspace-defaults.json` 不保存）控制，仅经每个 Agent 的 `ctx.systemPrompt.section`（DSH 作用域覆盖/更新/退役语义由 DSH 管理）注册 `vicissitude-plume:wiki-memory`（order 400）与 `vicissitude-plume:wiki-overview`（order 410，排在记忆提示词之后），不使用 `agent.inject` 用户消息、不轮询、不写仓库。总览读取所选仓库默认分支 HEAD 的 active `wiki/overview.md` 正文（Git blob，不缓存内容、不自动创建、不截断、无字符上限；缺失/空/归档为空）。DSH 在每步 `agent/pre-step` 前组装提示词，缓存刷新在 RPC 完成（含 `pullRepo`/`retrySync`）、`wiki_commit` 成功/失败收尾、DSH 启动自动拉取或每回合首步 pre-step 的 fast-forward 后同步，因此文本/开关/换库/置空/默认分支变更与工具门控在下一步骤边界一致；本轮首步的同步晚于该步组装，新总览从下一步生效，该步工具读取仍是最新 HEAD；已开始步骤保持旧 pin；压缩后 DSH 按活跃 section 重建两个 section。删除仓库配置后绑定仍保留但记录缺失不注入两段文本，工具调用继续返回 `WIKI_REPO_UNAVAILABLE`。
 - Host→Client 没有通用事件流订阅：同浏览器内本插件写入通过 window/BroadcastChannel 事件刷新，模型侧写入需要聚焦/手动刷新。
 - `pnpm` 引擎告警：本机 Node 22.20 低于声明的 Node `^24.22.3`，测试仍通过（内置 `node:sqlite` 给出 ExperimentalWarning）。
+## 知识图谱（只读浏览页，2026-12-26 增补）
+
+- **只读图谱数据**：`src/wiki/graph.ts` 的 `GraphService.graph(repoId, {branch?, includeArchived?})` 从所选分支 HEAD 的 snapshot 构建节点/边：节点为 active 页面（可选含归档），真实 wikilink 取自正文 `[[pageId|label]]`，同源/目标/文字去重，悬空目标忽略；输出 `degree`/`inDegree`/`outDegree`/`orphan`/`sourceCount`、kind 计数与整体统计，且只读、不写 state/SQLite。
+- **RPC**：`browserGraph`（Client `api.graph`）只读返回上述图；与 `browse` 共用分支解析。
+- **浏览页切换**：Wiki 只读浏览页头部有「页面 / 图谱」切换；图谱模式（`WikiGraph.tsx`）用零外部依赖的 2D SVG 展示：全局图与以当前页面为中心的局部图（深度 1–3）、kind 着色/按度缩放、kind/关键词筛选、显示孤立页/归档页、按钮缩放/拖拽平移/适配、悬停高亮邻居并显示连接数与来源数、点击节点打开原页面、快速跳转下拉。默认另有**同目录结构辅助线**（浅色虚线，可在侧栏关闭，明确不是真实引用；每目录按度选一个锚点，跳过已有真实边的节点对）。布局由 `graph-layout.ts` 确定性力导向计算；无第三方图库或 CDN。
+- **提示词引用指引**：`DEFAULT_WIKI_MEMORY_PROMPT` 新增「让记忆连成网」段：写到已有且相关页面时正文用 `[[目标页面的 pageId|显示文字]]` 引用，先确认 pageId，只链接真实存在且相关的页面，修订时保留并补齐引用；不自动改写已保存的自定义提示词（可在仓库设置恢复默认或手改）。
+- **测试**：`tests/graph.spec.ts` 覆盖图数据/分支/归档/度数与布局/局部图；`tests/client.spec.ts` 与 `tests/client-ui.spec.ts` 追加 endpoint 与图谱模式 UI 测试（切换、真实边/虚线、节点打开页面、kind/搜索/孤立/辅助线/归档过滤、缩放/适配、局部图与错误重试）。图谱本身只读，不改 Wiki。
