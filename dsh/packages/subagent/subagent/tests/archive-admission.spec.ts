@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentCancelCause, AgentStatus, CancelOptions } from '@deepseek-ai/dsh-agent'
-import { createLiveSession, unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, unsupportedModel, unsupportedInbox, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { type SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import type { Session } from '@deepseek-ai/dsh-session'
@@ -46,6 +46,7 @@ async function liveAgent(ctx: Context, session: Session, initial: AgentStatus): 
     ctx,
     send: () => {},
     followup: () => {},
+    wake: () => {},
     steer: () => {},
     inject: () => {},
     cancel: (cause, options) => { cancels.push([cause, options]) },
@@ -54,7 +55,7 @@ async function liveAgent(ctx: Context, session: Session, initial: AgentStatus): 
     cancels,
     setStatus: (next) => { status = next },
   }
-  await ctx.agents.register(agent)
+  await registerTestAgent(ctx, agent)
   return agent
 }
 
@@ -71,8 +72,8 @@ function ask(ctx: Context, sessionId: SessionId): Promise<readonly SessionActivi
   return ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([]))
 }
 
-function stop(ctx: Context, sessionId: SessionId): Promise<void> {
-  return ctx.parallel('workspace/session-stop', { sessionId })
+function stop(ctx: Context, ...sessionIds: SessionId[]): Promise<void> {
+  return ctx.parallel('workspace/session-stop', { sessionIds })
 }
 
 function proposed(ctx: Context, agent: Agent) {

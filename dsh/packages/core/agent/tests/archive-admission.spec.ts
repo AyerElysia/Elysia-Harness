@@ -1,4 +1,4 @@
-import { createUnpublishedSession, MemorySessionDataService, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService, unsupportedModel, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -27,6 +27,7 @@ async function liveAgent(ctx: Context, rawId: string, initial: AgentStatus): Pro
     ctx,
     send: () => {},
     followup: () => {},
+    wake: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
     inject: () => {},
     cancel: (cause, options) => { cancels.push([cause, options]) },
@@ -35,7 +36,7 @@ async function liveAgent(ctx: Context, rawId: string, initial: AgentStatus): Pro
     cancels,
     setStatus: (next) => { status = next },
   }
-  await ctx.agents.register(agent)
+  await registerTestAgent(ctx, agent)
   return agent
 }
 
@@ -43,8 +44,8 @@ function ask(ctx: Context, sessionId: SessionId): Promise<readonly SessionActivi
   return ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([]))
 }
 
-function stop(ctx: Context, sessionId: SessionId): Promise<void> {
-  return ctx.parallel('workspace/session-stop', { sessionId })
+function stop(ctx: Context, ...sessionIds: SessionId[]): Promise<void> {
+  return ctx.parallel('workspace/session-stop', { sessionIds })
 }
 
 describe('Turn archive admission', () => {
@@ -73,10 +74,11 @@ describe('Turn archive admission', () => {
     const running = await liveAgent(ctx, 'stop-me', 'running')
     const idle = await liveAgent(ctx, 'already-idle', 'idle')
 
-    await stop(ctx, running.id)
-    await stop(ctx, idle.id)
-    await stop(ctx, brandString<SessionId>('nobody'))
+    const second = await liveAgent(ctx, 'stop-me-too', 'running')
+
+    await stop(ctx, running.id, idle.id, brandString<SessionId>('nobody'), second.id)
     expect(running.cancels).toEqual([[{ kind: 'user' }, undefined]])
+    expect(second.cancels).toEqual([[{ kind: 'user' }, undefined]])
     expect(idle.cancels).toEqual([])
   })
 
