@@ -1,6 +1,6 @@
-# ElyH 插件开发规范（v3.3）
+# ElyH 插件开发规范（v3.4）
 
-> 状态：2026-12-10。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
+> 状态：2026-12-29（v3.4：新增所有未来插件的 GitHub Actions 发布接入要求）。旧版 `capability-core` / `capability-host` / 全局工具开关方案已废弃；旧代码已归档到
 > `archive/_archive-elysium-v1/`，只作为迁移参考。
 >
 > 本文是今后 根目录下各插件包的模板与验收基线。与本文冲突时，以本文为准。
@@ -22,6 +22,7 @@
 - 能在 profile 中单独添加、单独移除；
 - 移除后不留下工具、事件 kind、槽位、监听器、定时器或写文件句柄；
 - 有自己的测试，覆盖挂载与卸载；
+- **可发布性与新插件同样强制**：仓库根有 `.github/workflows/publish.yml`（由标准模板 [`elyh-plugin-publish.workflow.yml`](elyh-plugin-publish.workflow.yml) 复制，包含完整质量门与 `pnpm publish`），并在首次发布前给插件仓库配置 Actions secret `NPM_TOKEN`；没有这些不算具备发布条件。所有 ElyH 插件（现有与今后新建）的统一发布流程见根 [`AGENTS.md`](../../AGENTS.md) 的 Releasing any ElyH plugin to npm 与 §3.1；
 - 在 [`docs/plugins/`](../plugins/README.md) 有独立文档，写清它提供什么、挂到哪里、权限、失败行为和状态位置；
 - 如果支持 standalone，还必须写清 manager、manage 开关和切换失败行为。
 
@@ -176,6 +177,7 @@ standalone / managed
 
 ```text
 <name>/（父仓库根目录；独立 git 子模块）
+  .github/workflows/publish.yml  # 统一 GitHub Actions 发布工作流（新插件必须，复制标准模板）
   package.json
   cordis.patch.yml
   README.md
@@ -206,6 +208,7 @@ standalone / managed
 - `cordis.patch.yml` 只放一个 bundle row。
 - `lib/` 与 `pnpm-lock.yaml` 提交，保证 GitHub 安装和可复现构建；`node_modules/` 不提交。`lib/client.js` 由 `bundle` 生成后再提交。
 - 每个 `<name>/` 是独立仓库的子模块；父仓库只记录 `.gitmodules` 与 gitlink，不复制插件源码。
+- 每个插件仓库（现有与今后新建）都必须有 `.github/workflows/publish.yml`；新插件从 [`elyh-plugin-publish.workflow.yml`](elyh-plugin-publish.workflow.yml) 原样复制并按自身是否有 client / 多包能力微调，禁止缺省。
 
 ### 3.1 独立仓库、子模块与发布
 
@@ -223,15 +226,24 @@ cd <name> && git fetch && git checkout <tag-or-commit> && cd ..
 git add <name> && git commit -m "chore(submodule): <name> -> <commit>"
 ```
 
-版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内完成：
+版本、依赖锁、`lib/` 构建产物和 npm 发布都在插件仓库内完成。**ElyH 所有插件（含今后每个新建插件）的发布只走 GitHub Actions**，详见根 [`AGENTS.md`](../../AGENTS.md) 的 “Releasing any ElyH plugin to npm”；本节是新建插件的接入规范。
+
+### 新插件首次发布前必须做的一次性接入
+
+1. **加入统一 publish workflow**：将父仓库标准模板 [`elyh-plugin-publish.workflow.yml`](elyh-plugin-publish.workflow.yml) 复制到新插件仓库的 `<name>/.github/workflows/publish.yml`。模板包含 `workflow_dispatch` 和 `release: published` 触发、`environment: npm-publish`、pnpm `11.28.5`、Node `24.22.3`（须与 `package.json` 的 `engines.node` 对齐）、`pnpm install --frozen-lockfile` → `pnpm run typecheck` → `pnpm test` → `pnpm run build` → `pnpm run bundle` → 配置 `NPM_TOKEN` 回退 → `pnpm publish --access public --no-git-checks`。没有 client 的 Host-only 插件按模板去掉 `pnpm run bundle`；有额外平台包的插件（如 `trickster-contraption`）在同一 workflow 里扩展构建和依次发布并逐个等待，不得手工分包发布。
+2. **配置新仓库的 Actions secret `NPM_TOKEN`（一次）**：在 GitHub Actions repository secrets 中设置（或经有权限的 `gh secret set` 注入）；值不得写入文件、聊天或日志。当前 TriSeTide 没有可继承的组织级 `NPM_TOKEN`（组织级查询返回 404），所以新仓库首次发布前都要配置一次自己的 repository secret；现有六个插件仓库已全部配置。OIDC/Trusted Publishing（`id-token: write`）可在以后配置，当前未接通，workflow 的实际有效凭据是 `NPM_TOKEN` 回退。
+3. **本地验证并推送**：`pnpm install --frozen-lockfile`、`pnpm run typecheck`、`pnpm test`、`pnpm run build`、`pnpm run bundle`（有 client）通过；把 `lib/`、`package.json`、`.github/workflows/publish.yml` 等提交并推送到插件独立仓库的 `main`。
+
+### 每次发布（现有插件与新插件相同）
 
 ```sh
 cd <name>
-pnpm install --frozen-lockfile
-pnpm run typecheck && pnpm test && pnpm run build && pnpm run bundle
-npm publish --access public
+gh workflow run publish.yml -R TriSeTide/dsh-<name>   # 一次只触发一个仓库
+gh run view <run-id> -R TriSeTide/dsh-<name>         # 等运行绿色；dispatch 成功不等于 publish 成功
+npm view @trisetide/<name> dist-tags --json --prefer-online   # 确认 latest 已到新版本
 ```
 
+禁止常规使用本地 `npm publish`、`npm login`、npmjs 网页临时令牌或 `Confirm Password to Continue`。同一时间只允许一个插件仓库的发布在途；必须等 npm `latest` 确认可见后再升/发下一个插件。若 npm 报账号暂时 suspended / risk control / E403，所有仓库立即停止触发，等用户明确确认解封后再只触发一次。发布只在用户明确要求时进行。
 父仓库不发布 npm 包，只钉住可运行的提交。消费者可以钉不同提交；版本或 DSH 兼容性不满足时由插件在启动时显式报错，不静默降级。
 
 ## 4. package.json
@@ -739,5 +751,6 @@ Event Adapter 至少覆盖：
 - [ ] 状态目录在 home 下，并加入 `.gitignore`。
 - [ ] `typecheck`、`test`、`build`、`bundle` 通过。
 - [ ] README 按统一章节顺序（这个插件是什么 / 用途 / 优势 / 功能 / 环境要求 / 安装 / 配置 / 使用 / 数据与权限 / 开发 / English / License），`README.en.md` 结构对应。
-- [ ] 已执行 `npm publish --access public` 并用 `npm view` 验证版本。
+- [ ] `.github/workflows/publish.yml` 已按 `elyh-plugin-publish.workflow.yml` 配齐（含 `typecheck` / `test` / `build` / `bundle` 与 `pnpm publish --access public --no-git-checks`，Node 版本与 `engines.node` 对齐）；新插件仓库首次发布前已配置 repository Actions secret `NPM_TOKEN`。
+- [ ] 发布只经一次 `gh workflow run publish.yml -R TriSeTide/dsh-<name>` 完成，运行绿色且 `npm view @trisetide/<name> dist-tags --json --prefer-online` 已确认新版本；未使用本地 `npm login`、网页临时令牌或本地 `npm publish`。
 - [ ] 架构文档和插件文档已同步。

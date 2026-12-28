@@ -47,7 +47,7 @@ All plugin work follows the project template and acceptance baseline:
 A new plugin needs: a `package.json` whose name is `@trisetide/<name>`, the
 `dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a local
 `tsconfig.json` / `tsconfig.base.json` that does not reach into `dsh/`, rows in
-the profile that mount it, and a submodule entry in the parent repository.
+the profile that mount it, a submodule entry in the parent repository, and its release wiring — `.github/workflows/publish.yml` copied from `docs/architecture/elyh-plugin-publish.workflow.yml` plus one repository Actions secret `NPM_TOKEN` before first publish (all existing and future plugins are covered by the release section below).
 It also needs its own document under [`docs/plugins/`](docs/plugins/README.md),
 covering identity, responsibilities, events, tools, state, failure behavior,
 and standalone/managed mode when applicable.
@@ -147,7 +147,7 @@ pnpm run bundle     # only when the package has dsh.client
 
 ## Releasing any ElyH plugin to npm
 
-**This is the one release workflow for every ElyH plugin repository, not only `vicissitude-plume`.** Every routine plugin release goes through that plugin repository's active GitHub Actions workflow `.github/workflows/publish.yml` (`workflow_dispatch` or a published release); the workflow is authoritative for its repository's packages. Do not use local interactive npm login, the npmjs token-creation page, `Confirm Password to Continue`, ad-hoc `--userconfig` tokens, or local `npm publish` for a routine release — those interactive/bypass-2FA temporary-token flows are forbidden here, repeat password prompts, and caused npm account risk control.
+**This is the mandatory release workflow for every ElyH plugin — all six present-day repositories and every new plugin added from now on; it is not limited to the table below and not limited to `vicissitude-plume`.** Every routine plugin release goes through that plugin repository's active GitHub Actions workflow `.github/workflows/publish.yml` (`workflow_dispatch` or a published release); the workflow is authoritative for its repository's packages. The plugin template `docs/architecture/elyh-plugin-spec.zh.md` includes `.github/workflows/publish.yml` in the mandatory layout and delivery checklist, so a new plugin repository is not release-ready without it. Do not use local interactive npm login, the npmjs token-creation page, `Confirm Password to Continue`, ad-hoc `--userconfig` tokens, or local `npm publish` for a routine release — those interactive/bypass-2FA temporary-token flows are forbidden here, repeat password prompts, and caused npm account risk control.
 
 | ElyH plugin directory | GitHub repository | Publish workflow |
 |---|---|---|
@@ -158,7 +158,7 @@ pnpm run bundle     # only when the package has dsh.client
 | `trickster-contraption/` | `TriSeTide/dsh-trickster-contraption` | `.github/workflows/publish.yml` (builds binaries + platform packages + main) |
 | `vicissitude-plume/` | `TriSeTide/dsh-vicissitude-plume` | `.github/workflows/publish.yml` |
 
-A new ElyH plugin must add the same publish workflow (and the repository Actions secret `NPM_TOKEN`) before its first npm release. The normal workflow runs on the GitHub runner (pnpm 11.28.5 / Node 24.22.3) and executes `pnpm install --frozen-lockfile`, `pnpm run typecheck`, `pnpm test`, `pnpm run build`, `pnpm run bundle` (when the package has a client), then `pnpm publish --access public --no-git-checks`. `trickster-contraption` additionally builds platform binaries, runs Python tests, publishes its five platform packages one by one with waits, then the main package — all inside one workflow run.
+The six rows above are the current inventory, not the rule's boundary: any new `<name>/` plugin directory at the repository root is covered by this rule from its first commit and must copy the canonical `docs/architecture/elyh-plugin-publish.workflow.yml` to `<name>/.github/workflows/publish.yml`, then add the repository Actions secret `NPM_TOKEN` once before its first npm release. (TriSeTide has no organization-level NPM_TOKEN secret yet; until one exists, a new repository needs its own repository-level `NPM_TOKEN` secret — set out of band, never committed or printed.) The normal workflow runs on the GitHub runner (pnpm 11.28.5 / Node 24.22.3) and executes `pnpm install --frozen-lockfile`, `pnpm run typecheck`, `pnpm test`, `pnpm run build`, `pnpm run bundle` (when the package has a client), then `pnpm publish --access public --no-git-checks`. `trickster-contraption` additionally builds platform binaries, runs Python tests, publishes its five platform packages one by one with waits, then the main package — all inside one workflow run.
 
 1. **Release only on the user's explicit request and only after the npm account is healthy.** For each repository bump its own version files/tooling to a version not already on npm (check `npm view @trisetide/<name> dist-tags --json --prefer-online`; for `trickster-contraption` keep main + platform packages in sync via its version tooling). Make sure tests and committed `lib/` output are current, then commit and push that plugin repository's `main`. Do not bump or trigger the same version again while it is already in flight.
 2. **Trigger that one repository's workflow once from its repository root:**
