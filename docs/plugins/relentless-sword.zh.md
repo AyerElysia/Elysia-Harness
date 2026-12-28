@@ -19,6 +19,7 @@
 
 - 读取当前 Agent 的真实工具定义；
 - 安装会话级 `tools.restrict()` 全局工具 deny mask；
+- 按 `origin: 'subagent'` 的 `parentSession` 解析会话树根，把根会话的工具编辑模式与工具开关作为整棵树的有效设置，向所有存活子/孙代理同步实际工具面，并在子代理释放时只清理它自己的掩码；
 - 锁定官方预设静态工具；
 - 对自定义预设静态工具做 `tools/pre-execute` 门禁；
 - 为会话挂载扩展工具套件；
@@ -76,6 +77,13 @@ Relentless-Sword 挂载的扩展工具
 工具启用状态变化只改变“已启用/未启用”，不算新增或移除。
 开启工具编辑模式时，动态工具初始全部关闭，只有预设静态锁定工具固定存在；每次从关闭切回开启都会清空上一轮的全局工具勾选。
 关闭工具编辑模式后，工具面仍会注入，告诉模型当前生效的是默认工具面；普通模式下全局工具默认开启。
+
+### 4.1.1 子代理会话树
+
+- 读取会话 lineage 时只沿 `header.origin === 'subagent'` 且有 `parentSession` 的会话向上追溯（支持多层嵌套，visited 防环）；普通 fork 与无 `parentSession` 不继承。
+- 子代理不维护独立开关，读取有效根会话的 `orchestrated` 与 `enabledTools` / `disabledTools`；对子代理调用 `setMode` / `setTool` / `updateSessionTools` 时写入根会话状态。
+- 根会话的开关、模式切换与新建子代理都会为该会话树内每个存活 Agent 重新计算并安装/更新/释放 deny 掩码、刷新 tool-face 上下文，并同步扩展工具挂载的 gate。
+- 每个 Agent 只释放自己安装的 `tools.restrict()` 掩码；其他插件（如 Wiki 的会话仓库门控）的掩码继续取交集，不会被覆盖或解除。
 
 ### 4.2 模型查看/修改会话工具
 
@@ -168,6 +176,10 @@ pnpm run bundle
 - 工具组预设；
 - legacy 状态字段被忽略；
 - 卸载清理；
+- 子代理/孙代理继承根会话开关，根会话切换与新建子代理时实时同步；
+- 普通 fork/无 `parentSession` 不误继承；
+- 与外部 `tools.restrict()` 掩码取交集，插件卸载或释放后外部掩码仍在；
+- 子代理释放后的清理与同 id 再创建；
 - 工具/预设视图；
 - `session_tools_list` 与 UI 同范围；
 - `session_tools_update` 批量校验、越界整批拒绝；
