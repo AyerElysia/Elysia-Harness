@@ -22,7 +22,7 @@
 	path = vicissitude-plume
 	url = https://github.com/TriSeTide/dsh-vicissitude-plume.git
 	branch = main
-[submodule "session-memory"]
-	path = session-memory
-	url = https://github.com/TriSeTide/dsh-session-memory.git
+[submodule "bodhi-eye"]
+	path = bodhi-eye
+	url = https://github.com/TriSeTide/dsh-bodhi-eye.git
 	branch = main

@@ -1,6 +1,6 @@
-# 会话分页记忆（Session-Memory）需求与设计
+# 善法之瞳（Elysium/Bodhi-Eye）需求与设计
 
-> 状态：2026-12-29（含当日更正），需求已记录；核心实现（分页/摘要/工具/权限/压缩目录/中文）完成，typecheck、2 文件 12 项测试与 build 通过；独立仓库、pnpm-lock、profile 挂载与发布待后续。
+> 状态：2026-12-29（含当日更正与命名），需求已记录；核心实现（分页/摘要/工具/权限/压缩目录/中文）完成，typecheck、2 文件 12 项测试与 build 通过；独立仓库已建并推送；pnpm-lock、profile 挂载与发布待后续。
 > 关联：[ElyH 插件开发规范](../elyh-plugin-spec.zh.md) · 官方参考实现：`@deepseek-ai/dsh-tool-session-query`、`@deepseek-ai/dsh-session-query`、`@deepseek-ai/dsh-session-search`、`@deepseek-ai/dsh-tool-session-list`、`@deepseek-ai/dsh-session-title-llm`、`@deepseek-ai/dsh-auxiliary-model`。
 
 ## 1. 目标与定位
@@ -13,7 +13,7 @@
 
 名词按对话中确定的口径：`context` 指实际模型收到的提示词；`session` 指一个会话里所有 turn 的 trajectory（conversation log）。
 
-插件不自动把会话内容写进 Wiki，不修改会话日志，不编辑 `dsh/`；工作名 `session-memory`（中文「会话记忆」）。
+插件按 Elysium 主题插件规范命名：显示名 **Elysium/Bodhi-Eye**（善法之瞳），包名 `@trisetide/bodhi-eye`，插件 id `bodhi-eye`，目录 `bodhi-eye/`，仓库 `TriSeTide/dsh-bodhi-eye`。插件不自动把会话内容写进 Wiki，不修改会话日志，不编辑 `dsh/`。
 
 ## 2. 用户需求清单（2026-12-29 原始列表）
 
@@ -31,6 +31,7 @@
 ## 2.1 2026-12-29 用户补充与更正
 
 - **列会话工具改名**：本插件的列会话工具原名 `session_list`，与 `daybreak-sentinel` 已注册的工具 `session_list`（「列出会话群组成员」）重名；现改名为 **`session_memory_list`**（显示名仍是「列出会话」），不再注册 `session_list`。
+- **命名（2026-12-29）**：按 Elysium 主题插件规范命名为 **Elysium/Bodhi-Eye（善法之瞳）**：包名 `@trisetide/bodhi-eye`、插件 id `bodhi-eye`、目录 `bodhi-eye/`、仓库 `TriSeTide/dsh-bodhi-eye`、bundle 行 `elysia-bodhi-eye`、辅助模型槽 `auxiliary-model-bodhi-eye-pages`（任务 `bodhi-eye-pages`）、系统提示 section `bodhi-eye:guide` / `bodhi-eye:directory`；早期工作名 `session-memory` 作废。
 - **权限更正（群组为独占边界）**：当会话已加入一个 ElyH 会话群组（有 `daybreak-sentinel` 且查询到群组）时，可读范围**只有自己和同一群组的成员会话**，不再叠加同 cwd 的会话；未加入群组（或没有 `daybreak-sentinel`）时按同 cwd 的会话。`session_recall` 与 `session_memory_list` 共用这一规则。
 
 ## 3. 设计
@@ -56,9 +57,9 @@
 
 ### 3.3 摘要、目录与存储
 
-- 每页摘要：1–3 句中文（约 ≤220 字），说明这一页聊了什么、关键结论/约定/事实/决定/待办。由官方辅助模型机制生成：`AuxiliaryModel.bindSlot(ctx, { id: 'session-pages', defaultModel: 'auxiliary', defaultEffort: 'lowest', ... }, 'bundle')`，`ctx.llm.prepareCall` + `call.stream`；配套偏好行 `auxiliary-model-session-pages`（`@deepseek-ai/dsh-auxiliary-model/slot`）。
+- 每页摘要：1–3 句中文（约 ≤220 字），说明这一页聊了什么、关键结论/约定/事实/决定/待办。由官方辅助模型机制生成：`AuxiliaryModel.bindSlot(ctx, { id: 'bodhi-eye-pages', defaultModel: 'auxiliary', defaultEffort: 'lowest', ... }, 'bundle')`，`ctx.llm.prepareCall` + `call.stream`；配套偏好行 `auxiliary-model-bodhi-eye-pages`（`@deepseek-ai/dsh-auxiliary-model/slot`）。
 - 无辅助模型 / 调用失败 / 超时时退化：用可读预览（首个人类提示 + 结尾回复摘句）充当临时候选，并标明摘要尚未生成；不失败整个工具调用。
-- 摘要缓存：存在插件状态目录（`stateDir`，由 `dshHomePath('session-memory')` 给出）下的 JSON 文件；按「页号 + 内容指纹（hash）」判新旧，旧内容失效重建；摘要生成请求记录（route/model/prompt 摘要/hash）也记录在状态里可追溯。
+- 摘要缓存：存在插件状态目录（`stateDir`，由 `dshHomePath('bodhi-eye')` 给出）下的 JSON 文件；按「页号 + 内容指纹（hash）」判新旧，旧内容失效重建；摘要生成请求记录（route/model/prompt 摘要/hash）也记录在状态里可追溯。
 - 后台生成队列：工具被调用 / 收到会话事件 / 压缩发生时，对已封页的缺摘要页排队生成；目录调用等待一小段预算（`summaryWaitMs`），未完成的显示预览并在后续调用补齐。摘要文字不写回会话日志。
 - 目录：按页列出 `第N页 · 轮a–b · seqx–y · 摘要`；支持 `from_page` 分页，默认每批 `directoryPageSize`（默认 30）页，带"还有更多，传 from_page=…"提示。
 
@@ -85,7 +86,7 @@
 
 ### 3.7 压缩后目录系统提示词注入
 
-- 每个 live Agent 注册一个系统提示 section（`name='session-memory:directory'`，`interpolate: false`，固定 order，带 replacement/retirement 通知），文案初始为空；另有一条固定的中文使用说明 section（三层记忆定位 + 何时用 `session_recall`）。
+- 每个 live Agent 注册一个系统提示 section（`name='bodhi-eye:directory'`，`interpolate: false`，固定 order，带 replacement/retirement 通知），文案初始为空；另有一条固定的中文使用说明 section（三层记忆定位 + 何时用 `session_recall`）。
 - 监听 `session/event`：记住 `compaction/summary` 的 `shadowedRange`/`shadowedSeqs`；在 `compaction/end` 无 error 时（压缩完成一次）刷新该会话的目录文本，注入到 system prompt：说明上下文已压缩，并列出**压缩前本会话记录的页目录**（页号、轮次/seq 范围、摘要），提示模型缺细节用 `session_recall` 读原页/按轮读。
 - 目录 text 在回调里读取当前缓存，压缩时更新一次；插件启动/Agent 创建时若会话已有压缩记录则同样注入。卸载时移除 section。
 - 目录文本有字符上限，超出按页截断并提示用工具看完整目录。
