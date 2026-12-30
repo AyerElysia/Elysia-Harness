@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Boot the web surface against this repository's own harness home.
 #
-# Each surface gets its own home: they mount different bundle sets and keep
-# separate session histories. Both read this machine's model providers through
-# homes/shared, which the home-level patch layer applies over every profile.
+# The DSH installation lives in dsh/dsh-0.4.0-rc.1 and its harness home in
+# dsh/home. The home-level cordis.patch.yml there carries this machine's model
+# providers; it is ignored by git and written by the Models settings page.
 #
 # DSH_HOME is bootstrap-only — app-boot refuses a DSH_* name from any discovered
 # .env — so this script is the one place that sets it.
@@ -14,8 +14,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # Prefer Node 24 for the current DSH runtime, with Node 22 available for the prior release.
 export PATH="$HOME/.local/share/node-v24/bin:$HOME/.local/share/node-v22/bin:$PATH"
-export DSH_HOME="$ROOT/homes/web"
-export DSH_AGENTS_HOME="$ROOT/homes/web/agents"
+export DSH_HOME="$ROOT/dsh/home"
+export DSH_AGENTS_HOME="$ROOT/dsh/home/agents"
 
 # KOOK channel: the bot account still comes from Elysium's existing adapter
 # config. Since 2026-10-23 the Python kook_adapter is disabled, and KOOK is
@@ -56,5 +56,5 @@ fi
 TRUSTED_ARGS+=(--trusted-host 127.0.0.1:3299)
 TRUSTED_ARGS+=(--trusted-host localhost:3299)
 
-cd "$ROOT/dsh"
+cd "$ROOT/dsh/dsh-0.4.0-rc.1"
 exec node apps/cli/lib/bin.js --profile web "${TRUSTED_ARGS[@]}" "$@"

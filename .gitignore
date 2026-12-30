@@ -1,17 +1,19 @@
-# Elysium-Harness: the repository around a vendored DSH checkout.
+# Elysium-Harness: the repository around a vendored DSH installation and its harness home.
 #
-# `dsh/` is a plain folder holding DSH source. Its own ignore rules arrive with
-# the source, so this file covers what this repository adds on top of it.
+# `dsh/dsh-0.4.0-rc.1/` is the plain DSH source tree. Its own ignore rules arrive
+# with the source, so this file covers what this repository adds on top of it.
+# `dsh/home/` is the DSH_HOME for the web surface: profile definitions are
+# tracked, while everything a run writes or that describes one machine is not.
 #
 # Two rules run through the whole file:
 #   - track what a clone needs to reproduce the setup (profile definitions,
-#     examples of machine-local files);
+#     plugin enablement, examples of machine-local files);
 #   - ignore what a run writes or what describes one machine.
 
 # ── Build output and dependencies ────────────────────────────────────────────
-# Reproducible from dsh/pnpm-lock.yaml plus a build.
+# Reproducible from dsh/dsh-0.4.0-rc.1/pnpm-lock.yaml plus a build.
 **/node_modules/
-dsh/**/lib/
+dsh/dsh-0.4.0-rc.1/**/lib/
 /daybreak-sentinel/lib/
 /flawless-ego/lib/
 /hoarding-calico/lib/
@@ -20,56 +22,56 @@ dsh/**/lib/
 **/.pnpm-store/
 **/.cache/
 **/coverage/
-dsh/apps/web/dist/
-dsh/.dsh-build/
-dsh/.dsh-report/
-# The plugins are importers in dsh/pnpm-lock.yaml, so that workspace lockfile
-# already pins them. One written inside a plugin is the leftover of running
-# `pnpm install` in the wrong directory, not a second source of truth.
+dsh/dsh-0.4.0-rc.1/apps/web/dist/
+dsh/dsh-0.4.0-rc.1/.dsh-build/
+dsh/dsh-0.4.0-rc.1/.dsh-report/
+# The plugins are importers in the profile, and the profile lockfile pins them.
+# One written inside a plugin is the leftover of running `pnpm install` in the
+# wrong directory, not a second source of truth.
 /daybreak-sentinel/pnpm-lock.yaml
 /flawless-ego/pnpm-lock.yaml
 /hoarding-calico/pnpm-lock.yaml
 /relentless-sword/pnpm-lock.yaml
 
-# ── Per-surface harness homes ───────────────────────────────────────────────
-# Everything a surface writes at runtime.
-homes/*/sessions/
-homes/*/storages/
-homes/*/logs/
-homes/*/cache/
-homes/*/attachments/
-homes/*/themes/
-homes/*/agents/
-homes/*/requests/
-homes/*/.anonymous-user-id
-homes/*/remote-web-ui-*.json
-homes/*/remote-web-ui-registry/
+# ── The harness home (dsh/home) ──────────────────────────────────────────────
+# Everything DSH and its plugins write at runtime lives beside the tracked
+# profile definition. None of it is reproducible from the repository.
+dsh/home/sessions/
+dsh/home/storages/
+dsh/home/logs/
+dsh/home/cache/
+dsh/home/attachments/
+dsh/home/themes/
+dsh/home/agents/
+dsh/home/requests/
+dsh/home/.anonymous-user-id
+dsh/home/remote-web-ui-*.json
+dsh/home/remote-web-ui-registry/
 
 # Credentials never enter history. The example shows the file's shape.
-homes/*/.credentials.yaml
-!homes*/.credentials.example.yaml
+dsh/home/.credentials.yaml
+!dsh/home/.credentials.example.yaml
 
 # Environment files are operator-local too; only examples are tracked.
 **/.env
 **/.env.*
 !**/.env.*.example
 
-# The prompt bodies are the subject's own, not repository content. A surface
-# symlinks them in from wherever they actually live.
-homes/*/standing-prompts
+# The prompt bodies are the subject's own, not repository content.
+dsh/home/standing-prompts
+dsh/home/standing-prompt-backups/
 
-# The fixed main-session cwd alias and prompt revision backups are local data.
-homes/web/conscious-mind
-homes/*/standing-prompt-backups/
+# The fixed main-session cwd alias is local data.
+dsh/home/conscious-mind
 
 # ── Machine-local model configuration ───────────────────────────────────────
 # Provider ids, endpoints, and default-model choices are operator-local. They
-# live in the per-surface home patch (`homes/<surface>/cordis.patch.yml`) or in
-# the shared file; the tracked profile patch stays plugin composition only.
-homes/*/cordis.patch.yml
-homes/shared/models.patch.yml
+# live in the home-level patch (`dsh/home/cordis.patch.yml`), the layer DSH
+# applies after every profile and the same document the Models settings page
+# writes. The tracked profile patch stays plugin composition only.
+dsh/home/cordis.patch.yml
 # The example is the contract: a clone reads it to build its own real file.
-!homes/shared/models.patch.example.yml
+!dsh/home/cordis.patch.example.yml
 
 # ── Local instruction overlay ───────────────────────────────────────────────
 # A machine's private session context: DSH injects `AGENTS.local.md` (and
@@ -79,39 +81,24 @@ homes/shared/models.patch.yml
 
 # ── Profile internals ───────────────────────────────────────────────────────
 # A profile's definition (package.json, cordis.patch.yml) is tracked: it is the
-# composition this repository exists to describe. What pnpm and the loader
-# generate beside it is not.
-homes/*/profiles/*/node_modules/
-homes/*/profiles/*/cordis.yml
-
-# The shared dependency tree is the exception: it pins the upstream versions the
-# plugin stack is built against, so its lockfile is the reproducible artifact
-# every profile links to. A profile's own lockfile is generated and stays out.
-homes/*/profiles/*/pnpm-lock.yaml
-!homes/*/profiles/_core/pnpm-lock.yaml
-homes/*/profiles/*/.dsh-module-fallback/
-homes/*/profiles/*/.plugin-manager/
+# composition this repository exists to describe, including which bundles are
+# enabled. What pnpm and the loader generate beside it is not.
+dsh/home/profiles/*/node_modules/
+dsh/home/profiles/*/cordis.yml
+dsh/home/profiles/*/pnpm-lock.yaml
+dsh/home/profiles/*/.dsh-module-fallback/
+dsh/home/profiles/*/.plugin-manager/
+dsh/home/profiles/*/.dsh-market/
 
 # Writers serialize profile edits with a `<file>.lock` sibling beside the
 # manifest file and the home patch; boot also records version exemptions in
 # compatibility.json. They are run artifacts, not profile definitions.
-homes/*/cordis.patch.yml.lock
-homes/*/profiles/*/package.json.lock
-homes/*/profiles/*/compatibility.json
-homes/*/profiles/*/compatibility.json.lock
-
-# ── dsh-tui's own preference directory ──────────────────────────────────────
-# dsh-tui keeps UI preferences and history under a hardcoded $HOME/.dsh-tui;
-# the launchers point HOME at a surface's home so that tree lands here. Ship an
-# example of the preferences; ignore the real file and everything a run writes.
-homes/*/.dsh-tui/*
-!homes/*/.dsh-tui/settings.example.json
+dsh/home/cordis.patch.yml.lock
+dsh/home/profiles/*/package.json.lock
+dsh/home/profiles/*/compatibility.json
+dsh/home/profiles/*/compatibility.json.lock
 
 # ── Vendored third-party plugins ────────────────────────────────────────────
-# Kept outside dsh/ so an upstream update cannot touch them. Everything here is
-# tracked, including their lib/ directories: unlike the packages under dsh/,
-# these hold hand-written source rather than compiler output. The blanket
-# dsh/**/lib/ rule above deliberately does not reach here.
 vendor/*/node_modules/
 
 # ── Personal Elysium data mirror ────────────────────────────────────────────
@@ -123,8 +110,6 @@ data/elysia/
 *.log
 *.orig
 *.bak
-# Local staged copies used by subconscious refactor verification.
-
 tmp/
 .DS_Store
 
@@ -132,10 +117,9 @@ tmp/
 # Codex / Claude backends, agent presets, and the per-profile node_modules
 # symlink. None of it is reproducible from the repository; all of it is written
 # by a run.
-homes/*/.codex/
-homes/*/.claude/
-homes/*/.agent-presets/
-homes/*/profiles/*/node_modules
+dsh/home/.codex/
+dsh/home/.claude/
+dsh/home/.agent-presets/
 
 # ── 两人在服务器上的对接区 ──────────────────────────────────────────────────
 # One machine's current hand-off state between the two people working on it.
@@ -143,49 +127,70 @@ homes/*/profiles/*/node_modules
 handoff/
 
 # Local market indexes and retained session backups are runtime state.
-homes/*/profiles/*/.dsh-market/
-# The market loader also materialises installed bundles beside the home, one
-# directory per surface; it is downloaded state, not a source of the build.
-homes/*/dsh-market/
-homes/*/session-backups/
+dsh/home/dsh-market/
+dsh/home/session-backups/
 
 # Upstream livestream operational settings include a private stage capability.
-homes/*/dsh-livestream/
+dsh/home/dsh-livestream/
 
 # Local Ayla login and refresh state.
-homes/*/ayla-app/
+dsh/home/ayla-app/
 
-# The Ayla CLI bridge keeps its state beside the surface home: CLI config,
+# The Ayla CLI bridge keeps its state beside the harness home: CLI config,
 # session, state database, and the runtime unpacked from the bundled executable.
-homes/*/trickster-contraption/
+dsh/home/trickster-contraption/
 
 # Vicissitude-Plume per-session repository bindings and workspace defaults are
-# runtime state owned by each surface home.
-homes/*/vicissitude-plume/
+# runtime state owned by the harness home.
+dsh/home/vicissitude-plume/
 
 # Remote access state: device keys, server credentials, trusted peers, and the
 # one-shot migration staging copy are secrets belonging to one machine.
-homes/*/ds-harness-remote/
-homes/*/.ds-harness-remote-migration/
+dsh/home/ds-harness-remote/
+dsh/home/.ds-harness-remote-migration/
+
+# Plugin state documents: subscriptions, queues, presets, tool faces, channel
+# accounts, session memory. They are per-machine runtime state.
+dsh/home/bodhi-eye/
+dsh/home/daybreak-sentinel/
+dsh/home/flawless-ego/
+dsh/home/hoarding-calico/
+dsh/home/relentless-sword/
+
+# Legacy state kept only for migration/reference.
+dsh/home/capability-core/
+dsh/home/capability-host/
+dsh/home/preset-manager/
+# Local profile backups kept by the archived v1 package.
+archive/_archive-elysium-v1/_profile-backups/
+
+# Ad-hoc scripts that poke one host's request archive; they hardcode that host's
+# absolute paths. A diagnostic that outlives its run belongs in scripts/ with the
+# paths taken from the environment.
+dsh/home/*.mjs
+
+# One surface's one-off DSH update verification tree: probe scripts, raw logs,
+# UI screenshots, and a pre-update backup. Not read by any build.
+dsh/home/tmp-update-test/
 
 # ── TypeScript emit beside the vendored sources ─────────────────────────────
-# Several packages under dsh/ compile in place: `tsc -b` writes x.js,
+# Several packages under the DSH tree compile in place: `tsc -b` writes x.js,
 # x.js.map, x.d.ts and x.d.ts.map next to x.ts, and a single full build left
 # ~300 of them untracked. Only those four shapes are ignored here. The
 # hand-written ambient declarations are real source, so each one is re-included
 # by name — a new ambient declaration belongs on this list.
-dsh/**/src/**/*.js
-dsh/**/src/**/*.js.map
-dsh/**/src/**/*.d.ts
-dsh/**/src/**/*.d.ts.map
-!dsh/**/src/**/asset-imports.d.ts
-!dsh/**/src/**/assets.d.ts
-!dsh/**/src/**/css-modules.d.ts
-!dsh/**/src/**/ripgrep.d.ts
-!dsh/**/src/**/styles.d.ts
-!dsh/**/src/**/turndown-plugin-gfm.d.ts
-!dsh/**/src/**/use-sync-external-store.d.ts
-!dsh/**/src/**/vite-env.d.ts
+dsh/dsh-0.4.0-rc.1/**/src/**/*.js
+dsh/dsh-0.4.0-rc.1/**/src/**/*.js.map
+dsh/dsh-0.4.0-rc.1/**/src/**/*.d.ts
+dsh/dsh-0.4.0-rc.1/**/src/**/*.d.ts.map
+!dsh/dsh-0.4.0-rc.1/**/src/**/asset-imports.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/assets.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/css-modules.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/ripgrep.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/styles.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/turndown-plugin-gfm.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/use-sync-external-store.d.ts
+!dsh/dsh-0.4.0-rc.1/**/src/**/vite-env.d.ts
 
 # ── Breeze C++ review ───────────────────────────────────────────────────────
 # The unpacked checkout is ignored; the tarball beside it is deliberately not.
@@ -207,48 +212,16 @@ dsh/**/src/**/*.d.ts.map
 archive/breeze-realtime-review/Breeze-TTS-2.cpp/
 
 # ── One machine's listening and measurement output ──────────────────────────
-# A .wav only proves something was played; the .capture.json beside it carries
-# the text, seed and duration, and that is what a later comparison reads, so the
-# JSON stays tracked. The benchmark runner's raw per-chunk results and the
-# scratch from unpacking a third-party package are the same kind of leftover:
-# conclusions belong in docs/report/, not in history.
 archive/breeze-realtime-review/**/*.wav
 breeze-realtime-benchmark/
 modsearch-review/
 
-# Ad-hoc scripts that poke one host's request archive; they hardcode that host's
-# absolute paths. A diagnostic that outlives its run belongs in scripts/ with the
-# paths taken from the environment.
-homes/*/*.mjs
-
 # ── Build scratch and one-off backups ───────────────────────────────────────
-# A CMake module copied beside the project that used it is build scratch, not
-# source. Same for the hand-made .bak files left behind when a profile was
-# edited in place: the commit history is the real backup.
 archive/breeze-realtime-review/FindCUDAToolkit.cmake
 archive/breeze-realtime-review/results/
 *.bak-*
 *.bak
 .backup-*/
 
-# One surface's one-off DSH update verification tree: probe scripts, raw logs,
-# UI screenshots, and a pre-update backup. Not read by any build.
-homes/*/tmp-update-test/
-
 # ── Browser-automation run artifacts ────────────────────────────────────────
-# A Playwright MCP session started from the repo root drops its console log and
-# page snapshot here. They describe one run of one page, not anything the build
-# reads, so they stay out of history.
 .playwright-mcp/
-
-# Orchestration and preset documents are per-home runtime state.
-homes/*/relentless-sword/
-homes/*/flawless-ego/
-homes/*/daybreak-sentinel/
-homes/*/hoarding-calico/
-# Legacy state kept only for migration/reference.
-homes/*/capability-core/
-homes/*/capability-host/
-homes/*/preset-manager/
-# Local profile backups kept by the archived v1 package.
-archive/_archive-elysium-v1/_profile-backups/

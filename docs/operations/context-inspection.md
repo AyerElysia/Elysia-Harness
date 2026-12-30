@@ -96,7 +96,7 @@ plugins/context-inspector/tokenizers/PROVENANCE.md。
   未加载本插件投影时保留原生圆环；累计会话用量不能代替单次输入规模。
 
 此版普通 Chat 明确隐藏 system-prompt 与普通 context 行：
-dsh/packages/client/ui-chat/src/client/contract/chat-visibility.ts。
+dsh/dsh-0.4.0-rc.1/packages/client/ui-chat/src/client/contract/chat-visibility.ts。
 不能因聊天页没显示就断定系统提示词或注入上下文不存在。
 
 原生轨迹是持久事件视图，可按当时 header、system/message、消息及替换事件还原状态，
@@ -106,7 +106,7 @@ dsh/packages/client/ui-chat/src/client/contract/chat-visibility.ts。
 ## 逐次模型输入归档
 
 当前运行配置写入：
-/home/ayerelysia/Elysia/Elysium/Elysium-Harness/homes/web/requests/
+/home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh/home/requests/
 
 这是本项目 request-archive 插件提供的能力，不是 DSH 原生逐次 HTTP 抓包。
 每个 JSON 的 request.messages、request.tools、request.toolHistory 和生成参数对应

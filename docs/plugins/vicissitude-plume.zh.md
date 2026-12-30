@@ -39,7 +39,7 @@
 - 不提供工具的逐项开关；现有工具管理插件的行为不变。
 - 不做 `wiki_request_review`、上下文事件订阅、时间引擎或 Daybreak-Sentinel 适配。
 - 不自动总结或生成记忆，不做向量检索或自动推断关系边，不跨仓库搜索，不写 `SOUL.md` / `USER.md` / `MEMORY.md`。
-- 不修改 `dsh/`，不做自动 merge/rebase/force push；自动 fetch 与安全 fast-forward 仅按第 4 节四个触发点（DSH 启动、每回合首步 `agent/pre-step`、两个手动按钮、`wiki_commit` 预检/`retrySync`）发生，且仅限本地 HEAD 是远端 HEAD 祖先；不自动迁移旧 `Data/workspace`。
+- 不修改 `dsh/dsh-0.4.0-rc.1/`，不做自动 merge/rebase/force push；自动 fetch 与安全 fast-forward 仅按第 4 节四个触发点（DSH 启动、每回合首步 `agent/pre-step`、两个手动按钮、`wiki_commit` 预检/`retrySync`）发生，且仅限本地 HEAD 是远端 HEAD 祖先；不自动迁移旧 `Data/workspace`。
 
 ## 3. 包内结构（实际）
 

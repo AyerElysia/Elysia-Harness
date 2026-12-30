@@ -1,34 +1,37 @@
 # AGENTS.md
 
-Constraints for work in this repository. `dsh/` carries its own upstream rules
-at `dsh/AGENTS.md`; read those before changing anything inside it.
+Constraints for work in this repository. `dsh/dsh-0.4.0-rc.1/` carries its own
+upstream rules at `dsh/dsh-0.4.0-rc.1/AGENTS.md`; read those before changing
+anything inside it.
 
 ## What "ElyH" means
 
 **ElyH** is the shorthand for this project (this repository directory:
 `Elysium-AyerElysia/Elysium/Elysium-Harness`). Whenever an instruction, doc, or
 conversation mentions ElyH, it means **this project directory's DSH** — the
-application assembled from this checkout's `dsh/` vendored source, the plugin
-packages at the repository root, and `homes/`. It does not mean upstream DSH, a global npm package, another
-machine's install, or the desktop profile under the user's `.dsh` directory.
+application assembled from this checkout's `dsh/dsh-0.4.0-rc.1/` vendored source,
+the plugin packages at the repository root, and `dsh/home/`. It does not mean
+upstream DSH, a global npm package, another machine's install, or the desktop
+profile under the user's `.dsh` directory.
 
 ## Where things live
 
 | Path | Owns |
 |---|---|
-| `dsh/` | Vendored DSH source. Treat as a dependency: prefer adapting around it over patching it, and record any patch that is unavoidable. |
-| `<plugin>/` | Our packages at the repository root (`daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`, `trickster-contraption/`, `vicissitude-plume/`), each a git submodule pinned in `.gitmodules` to its own repository. Clone with `--recurse-submodules`; each is a standalone Cordis package with its own `package.json`, version, `dsh.bundle.patch` and npm release, so it mounts and unmounts independently. |
-| `homes/web`, `homes/tui` | One harness home per surface. Profile definitions are tracked; sessions, logs, credentials, and installed plugin deps are not. |
-| `homes/shared` | Configuration both surfaces read, such as model providers. |
+| `dsh/` | Container for the DSH part: one installation directory and one harness home. |
+| `dsh/dsh-0.4.0-rc.1/` | Vendored DSH source (the whole installation). Treat as a dependency: prefer adapting around it over patching it, and record any patch that is unavoidable. |
+| `dsh/home/` | The harness home (`DSH_HOME`) of the web surface. The profile definition under `profiles/web/` is tracked, including which bundles are enabled; sessions, logs, credentials, plugin state, and installed plugin deps are not. The machine-local model configuration lives in `cordis.patch.yml` here (ignored, written by the Models settings page). |
+| `<plugin>/` | Our packages at the repository root (`bodhi-eye/`, `daybreak-sentinel/`, `flawless-ego/`, `hoarding-calico/`, `relentless-sword/`, `trickster-contraption/`, `vicissitude-plume/`), each a git submodule pinned in `.gitmodules` to its own repository. Clone with `--recurse-submodules`; each is a standalone Cordis package with its own `package.json`, version, `dsh.bundle.patch` and npm release, so it mounts and unmounts independently. |
 | `docs/` | Architecture notes. `docs/architecture.md` is the current ElyH extension architecture: Tool Provider, Event Adapter, Service, Policy, and UI over the DSH base. It is not a session-level "conscious mind" design. Read it before adding a tool, channel ingress, context provider, or orchestration behavior. |
 
 ## Rules
 
-- **A plugin never edits `dsh/`.** If the harness needs different behavior, add a
+- **A plugin never edits `dsh/dsh-0.4.0-rc.1/`.** If the harness needs different behavior, add a
   bundle row or a patch layer above it.
-- **A setting belongs to one surface or to both, never implicitly.** Model
-  providers go in `homes/shared`; anything one surface alone needs stays in its
-  own home.
+- **Model providers stay in the home layer.** They go in `dsh/home/cordis.patch.yml`
+  (untracked), the layer DSH applies after the profile and the same document the
+  Models settings page writes. Plugin composition and enablement stay in the
+  tracked `dsh/home/profiles/web/` definition.
 - **Tracked means reproducible.** If a file changes when a surface runs, it is not
   tracked. `.gitignore` states which paths those are and why.
 - **Never commit credentials.** `.credentials.yaml` and `.env` stay ignored in
@@ -46,7 +49,7 @@ All plugin work follows the project template and acceptance baseline:
 [`docs/architecture/elyh-plugin-spec.zh.md`](docs/architecture/elyh-plugin-spec.zh.md).
 A new plugin needs: a `package.json` whose name is `@trisetide/<name>`, the
 `dsh.bundle.patch` field pointing at its `cordis.patch.yml`, a local
-`tsconfig.json` / `tsconfig.base.json` that does not reach into `dsh/`, rows in
+`tsconfig.json` / `tsconfig.base.json` that does not reach into `dsh/dsh-0.4.0-rc.1/`, rows in
 the profile that mount it, a submodule entry in the parent repository, and its release wiring — `.github/workflows/publish.yml` copied from `docs/architecture/elyh-plugin-publish.workflow.yml` plus one repository Actions secret `NPM_TOKEN` before first publish (all existing and future plugins are covered by the release section below).
 It also needs its own document under [`docs/plugins/`](docs/plugins/README.md),
 covering identity, responsibilities, events, tools, state, failure behavior,

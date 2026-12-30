@@ -14,7 +14,7 @@
 
 实现原则：
 
-- 不修改 `dsh/`；
+- 不修改 `dsh/dsh-0.4.0-rc.1/`；
 - 一个插件一个包，一个 bundle row；
 - 所有注册、socket、timer、listener、slot 都通过 `ctx.effect()` 或 `ctx.on()` 管理，卸载可清理；
 - 状态在 `dshHomePath('hoarding-calico')`，secret 在 `ctx.credentials`；

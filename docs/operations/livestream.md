@@ -19,7 +19,7 @@
 
 Windows 已添加的 `/source` 地址可以保留，但切换后必须刷新浏览器源一次。旧自写页的事件和音频协议与原版舞台不同，仅等待旧页面自动接回不够。原版控制台的舞台完整地址带 token；无需把该地址或运行设置贴到共享文档。
 
-固定会话使用 `elysia-livestream` 与 `homes/web/livestream`，走原生持久化。Spark 的 Web profile 为直播只装配 `SOUL.md` 和 `LIVE.md`。没有独立人物、观众记忆库、人格蒸馏或自动观众打分。空闲注意窗口允许主体选择回应或略过。
+固定会话使用 `elysia-livestream` 与 `dsh/home/livestream`，走原生持久化。Spark 的 Web profile 为直播只装配 `SOUL.md` 和 `LIVE.md`。没有独立人物、观众记忆库、人格蒸馏或自动观众打分。空闲注意窗口允许主体选择回应或略过。
 
 ## 接入和验证声音
 
@@ -44,7 +44,7 @@ Breeze 沿用本机固定音色，无云端语音回退。控制台「已配置�
 
 无 token 的 `/audio`、`/subtitles`、`/source`、`/stage` 本机跳转只接受直接回环客户端和实际端口的精确回环 Host；带 `Forwarded`、`CF-Connecting-IP` 或 `X-Forwarded-*` 的请求不能领取舞台能力。公开代理上的请求仍需已有有效 capability，不应为适配浏览器源关闭 DSH 鉴权或扩大舞台监听。
 
-`homes/web/dsh-livestream` 中的 `settings.json`、舞台 token、运行状态与媒体缓存属于本机运行数据，目录已被忽略。主体会话历史由原生持久化管理；诊断仅记录时间、状态、序号、音频大小/时长等工程信息，不输出私聊、提示词或凭据。
+`dsh/home/dsh-livestream` 中的 `settings.json`、舞台 token、运行状态与媒体缓存属于本机运行数据，目录已被忽略。主体会话历史由原生持久化管理；诊断仅记录时间、状态、序号、音频大小/时长等工程信息，不输出私聊、提示词或凭据。
 
 ## 定位与回滚
 

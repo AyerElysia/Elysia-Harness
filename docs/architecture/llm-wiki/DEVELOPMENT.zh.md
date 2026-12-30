@@ -7,7 +7,7 @@
 
 包名 `@trisetide/vicissitude-plume`，插件 id `vicissitude-plume`，仓库 `dsh-vicissitude-plume`，目录 `vicissitude-plume/`（ElyH 根目录下的独立 git 子模块）。
 
-它是泛用 DSH 插件：一个 Host 服务 + 同包 Web Client，凭 DSH 标准工具注册、会话作用域、凭据、Connection RPC 和 Slot 工作；可单独安装，不依赖 Daybreak-Sentinel、Relentless-Sword、Flawless-Ego 或任何 ElyH 专有服务。实现遵守 [ElyH 插件开发规范](../elyh-plugin-spec.zh.md)：不修改 `dsh/`、一个包、一条 bundle row、所有注册可释放、Client 不直接读文件、不轮询。
+它是泛用 DSH 插件：一个 Host 服务 + 同包 Web Client，凭 DSH 标准工具注册、会话作用域、凭据、Connection RPC 和 Slot 工作；可单独安装，不依赖 Daybreak-Sentinel、Relentless-Sword、Flawless-Ego 或任何 ElyH 专有服务。实现遵守 [ElyH 插件开发规范](../elyh-plugin-spec.zh.md)：不修改 `dsh/dsh-0.4.0-rc.1/`、一个包、一条 bundle row、所有注册可释放、Client 不直接读文件、不轮询。
 
 本插件的职责到此为止：**仓库配置、Git 凭据、初始化与同步、会话绑定与继承、5 个模型工具、Markdown+Git 存储、SQLite 派生搜索、只读浏览页**。Session 预设、工具逐项开关、谁可以写、`wiki_request_review` 和记忆 Session 都不在插件内。
 

@@ -4,7 +4,7 @@
 
 ## 工具与定向测试
 
-Spark 当前使用 Node `v22.20.0` 和 pnpm `11.28.5`；pnpm 版本与 `dsh/package.json` 的 `packageManager` 一致。工具位于 `/home/ayerelysia/.local/share/node-v22/bin`。
+Spark 当前使用 Node `v22.20.0` 和 pnpm `11.28.5`；pnpm 版本与 `dsh/dsh-0.4.0-rc.1/package.json` 的 `packageManager` 一致。工具位于 `/home/ayerelysia/.local/share/node-v22/bin`。
 
 插件位于仓库根目录的 `<plugin>/`，不在 DSH 默认测试范围内。使用专用配置：
 
@@ -18,7 +18,7 @@ pnpm exec vitest run --config vitest.elysia.config.ts --maxWorkers=1 --no-file-p
 
 ## 改动边界
 
-`dsh/` 是依赖源码。插件通过自己的 Cordis bundle/patch 层适配，不为插件功能顺手修改上游源码、依赖版本或锁文件；不可避免的上游改动必须单独说明并先阅读 `dsh/AGENTS.md`。本仓库的 `dsh/vitest.elysia.config.ts` 是插件测试入口，不代表应改动 DSH 运行逻辑。
+`dsh/dsh-0.4.0-rc.1/` 是依赖源码。插件通过自己的 Cordis bundle/patch 层适配，不为插件功能顺手修改上游源码、依赖版本或锁文件；不可避免的上游改动必须单独说明并先阅读 `dsh/dsh-0.4.0-rc.1/AGENTS.md`。本仓库的 `dsh/dsh-0.4.0-rc.1/vitest.elysia.config.ts` 是插件测试入口，不代表应改动 DSH 运行逻辑。
 
 构建生成在 `src/` 旁的 `.js`、`.js.map`、`.d.ts`、`.d.ts.map` 不作为本次源码变更提交。会话、日志、备份、安装缓存、`node_modules`、私有模型配置与凭据同样不提交。不得删除或覆盖共享工作树中的未知文件来清理状态。
 

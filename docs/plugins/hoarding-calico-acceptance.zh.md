@@ -25,7 +25,7 @@
 |---|---|
 | 仓库 | `E:\Elysium-AyerElysia\Elysium\Elysium-Harness` |
 | 插件目录 | `hoarding-calico/` |
-| Web profile | `homes/web/profiles/web` |
+| Web profile | `dsh/home/profiles/web` |
 | 启动命令 | 按项目现有 Web 启动方式；确认当前 GUI 地址 |
 | Daybreak Sentinel | 已挂载 |
 | Relentless-Sword | 已挂载 |
@@ -202,7 +202,7 @@ pnpm run bundle
 期望全部通过。若改动了 profile，还需确认：
 
 ```powershell
-cd homes/web/profiles/web
+cd dsh/home/profiles/web
 pnpm install
 ```
 
@@ -218,7 +218,7 @@ pnpm install
 | 单元测试 | 通过 | 6 个 spec、14 个 test 全部通过，含 QQ Adapter 端到端 spec |
 | Host build | 通过 | `tsc -p tsconfig.build.json` 无输出，生成 `lib/index.js`、`lib/service.js` 等 |
 | Client bundle | 通过 | `tsdown` 生成 `lib/client.js`（约 49.5 kB） |
-| Web profile 挂载 | 通过 | `homes/web/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysium/hoarding-calico/client.js` |
+| Web profile 挂载 | 通过 | `dsh/home/profiles/web` 已加入依赖和 bundle row；启动测试实例后页面 boot 包含 `@elysium/hoarding-calico/client.js` |
 | 设置页渲染 | 通过 | 无头 Edge 打开 DSH 设置模态，左侧显示“消息入站”，进入后 tab 顺序为订阅/概览/飞书/KOOK/QQ/配置教程；managed 下订阅隐藏，显示已注册事件 3/3 |
 | Host 服务状态 | 通过 | `hoardingCalico/state` 返回 `managerAvailable:true`、`managerStatus:ready`、`gateDelivery:direct` |
 | QQ 反向监听 | 通过 | 本地 `127.0.0.1:8098` 监听；模拟 OneBot 客户端可连接并收到 `get_login_info` |

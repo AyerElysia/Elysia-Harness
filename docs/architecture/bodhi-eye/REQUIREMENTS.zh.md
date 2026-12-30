@@ -13,7 +13,7 @@
 
 名词按对话中确定的口径：`context` 指实际模型收到的提示词；`session` 指一个会话里所有 turn 的 trajectory（conversation log）。
 
-插件按 Elysium 主题插件规范命名：显示名 **Elysium/Bodhi-Eye**（善法之瞳），包名 `@trisetide/bodhi-eye`，插件 id `bodhi-eye`，目录 `bodhi-eye/`，仓库 `TriSeTide/dsh-bodhi-eye`。插件不自动把会话内容写进 Wiki，不修改会话日志，不编辑 `dsh/`。
+插件按 Elysium 主题插件规范命名：显示名 **Elysium/Bodhi-Eye**（善法之瞳），包名 `@trisetide/bodhi-eye`，插件 id `bodhi-eye`，目录 `bodhi-eye/`，仓库 `TriSeTide/dsh-bodhi-eye`。插件不自动把会话内容写进 Wiki，不修改会话日志，不编辑 `dsh/dsh-0.4.0-rc.1/`。
 
 ## 2. 用户需求清单（2026-12-29 原始列表）
 
@@ -100,7 +100,7 @@
 ## 4. 非目标与边界
 
 - 不自动向 Wiki / 其他会话写入任何内容；只读。
-- 不修改 DSH `session` 事件、`compaction` 行为或 `dsh/` 源码。
+- 不修改 DSH `session` 事件、`compaction` 行为或 `dsh/dsh-0.4.0-rc.1/` 源码。
 - 不做新的全文索引（复用 `session-query` / `session-search`；缺索引时扫描退化）。
 - 不跨群组、不跨 cwd 越权；无 daybreak-sentinel 时独立运行。
 - 不把原始工具结果全文放进工具返回。
