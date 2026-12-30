@@ -11,7 +11,7 @@
     "@trisetide/trickster-contraption": "link:../../../../trickster-contraption",
     "@trisetide/vicissitude-plume": "link:../../../../vicissitude-plume",
     "ds-harness-remote": "0.6.13",
-    "dshmarket": "1.89.1"
+    "dshmarket": "1.89.3"
   },
   "dsh": {
     "profile": {

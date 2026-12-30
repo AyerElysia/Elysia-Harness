@@ -17,4 +17,4 @@ minimumReleaseAgeExclude:
   - '@linxin666/dsh-client-ui-skill-explorer@0.4.41'
   - '@liustack/modsearch@5.10.19'
   - ds-harness-remote@0.6.13
-  - dshmarket@1.89.1
+  - dshmarket@1.89.1 || 1.89.3
