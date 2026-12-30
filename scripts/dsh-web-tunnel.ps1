@@ -1,20 +1,24 @@
-﻿<#
+<#
   dsh web + SSH 隧道：一次执行完成「建隧道 → 起远端 web → 打开页面」。
   幂等：隧道已在且能连通就复用；端口上有失效 ssh 就按端口精确清理。
   隧道用 Start-Process 分离启动，因此关掉本窗口不会断。
-  用法：  ./dsh-web-tunnel.ps1            默认端口 3299
-          ./dsh-web-tunnel.ps1 -NoOpen  只打印地址，不自动开浏览器
+  服务器地址与端口不入库：用 -SshHost / -SshPort 或环境变量
+  ELYH_SSH_HOST / ELYH_SSH_PORT 提供。
+  用法：  ./dsh-web-tunnel.ps1 -SshHost user@host -SshPort 22
+          ./dsh-web-tunnel.ps1 -SshHost user@host -SshPort 22 -NoOpen  只打印地址
 #>
 param(
     [int]$Port = 3299,
-    [string]$SshHost = 'ayerelysia@frp.volx.top',
-    [string]$SshPort = '6020',
+    [string]$SshHost = $env:ELYH_SSH_HOST,
+    [string]$SshPort = $env:ELYH_SSH_PORT,
     [string]$RemoteScript = '/home/ayerelysia/Elysia/Elysium/Elysium-Harness/scripts/dsh-web-start.sh',
     [switch]$NoOpen
 )
 
 $ErrorActionPreference = 'Continue'
 $SshExe = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+if (-not $SshHost) { throw '缺少 -SshHost（或环境变量 ELYH_SSH_HOST），例如 -SshHost user@host' }
+if (-not $SshPort) { throw '缺少 -SshPort（或环境变量 ELYH_SSH_PORT）' }
 
 function Get-TunnelListener {
     Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue

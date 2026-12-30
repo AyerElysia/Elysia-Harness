@@ -9,7 +9,7 @@ Spark 当前使用 Node `v22.20.0` 和 pnpm `11.28.5`；pnpm 版本与 `dsh/dsh-
 插件位于仓库根目录的 `<plugin>/`，不在 DSH 默认测试范围内。使用专用配置：
 
 ```sh
-cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh
+cd /home/ayerelysia/Elysia/Elysium/Elysium-Harness/dsh/dsh-0.4.0-rc.1
 export PATH=/home/ayerelysia/.local/share/node-v22/bin:/usr/local/bin:/usr/bin:/bin
 pnpm exec vitest run --config vitest.elysia.config.ts --maxWorkers=1 --no-file-parallelism
 ```

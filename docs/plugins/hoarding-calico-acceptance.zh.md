@@ -36,7 +36,7 @@
 | 项 | 值 |
 |---|---|
 | 主机 | `spark-f3b0` |
-| SSH | `ssh -p 6020 ayerelysia@frp.volx.top` |
+| SSH | `ssh -p <port> <user>@<host>` |
 | NapCat 容器 | `napcat` |
 | 配置目录 | `/home/ayerelysia/napcat/config` |
 | WebUI | `http://127.0.0.1:6099` |

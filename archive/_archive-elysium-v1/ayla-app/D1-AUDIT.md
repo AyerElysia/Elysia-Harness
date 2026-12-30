@@ -15,7 +15,7 @@
 | 代码 grep 范围 | `Ayla/backend/{apps,config,tests,launcher.py}`，`--include=*.py`，排除 `__pycache__`、`.venv` |
 | 前端 grep 范围 | `Ayla/web/src`、`Ayla/flutter/lib`（当前工作树 + `git show HEAD:` 基线） |
 | 跨仓库 grep 范围 | `Elysium-Harness/plugins/*`、`Elysium-Harness/homes`、`Elysium-Harness/docs` |
-| 服务器 | `ssh ayerelysia`（frp.volx.top:6020），**只读**：`ls` / `cat` / `grep` / `docker ps` / `docker logs` / `mysql -N -e SELECT` |
+| 服务器 | `ssh ayerelysia`（<host>:<port>），**只读**：`ls` / `cat` / `grep` / `docker ps` / `docker logs` / `mysql -N -e SELECT` |
 | 数据库 | 本地 MySQL `ayla`（dbhub `elysia` 源）+ 生产容器 `ayla-mysql`，**只读 SELECT** |
 | 未做 | 任何写操作、任何 `git add/commit/checkout/stash/reset`、任何服务重启、任何配置改动 |
 
@@ -553,7 +553,7 @@ $ grep -rn -F "ELYSIA_BASE_URL" Elysium-Harness/plugins
 
 ### 2.6 服务器侧证据（C，只读）
 
-服务器：`ayerelysia@frp.volx.top:6020`，路径 `/home/ayerelysia/Elysia/ayla-deploy`。
+服务器：`<user>@<host>:<port>`，路径 `/home/ayerelysia/Elysia/ayla-deploy`。
 
 #### `backend/.env`（容器 `env_file`，**含桥接 5 键 + 1 个语音键**）
 

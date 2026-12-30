@@ -93,6 +93,9 @@ cd dsh/dsh-0.4.0-rc.1 && pnpm install && pnpm run build:artifacts && cd ../..
 bash scripts/dsh-web.sh --no-open --port 3299
 ```
 
+Local Windows and server launch commands (including the SSH tunnel) are listed in
+[`docs/operations/startup.zh.md`](docs/operations/startup.zh.md).
+
 ## License and attribution
 
 `dsh/dsh-0.4.0-rc.1/` is MIT-licensed, copyright DeepSeek. The license text is
