@@ -10,6 +10,12 @@ $env:DSH_HOME = "E:\Elysium-AyerElysia\Elysium\Elysium-Harness\dsh\home"
 node .\dsh\dsh-0.4.0-rc.1\apps\cli\lib\bin.js --profile web --port 49729
 ```
 
+- 关闭本机（前台运行时 Ctrl+C；后台/分离进程按端口结束）：
+
+```powershell
+Get-NetTCPConnection -LocalPort 49729 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+```
+
 - 等价相对写法：`$env:DSH_HOME = "$PWD\dsh\home"`。
 - `DSH_HOME` 只在启动 shell 里设置；不要写进 `.env`（app-boot 拒绝任何发现的 `DSH_*` 变量）。
 - 本机模型提供商、端点与默认模型在 `dsh/home/cordis.patch.yml`（被忽略，由「设置 → 模型」页面写入）。
